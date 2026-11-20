@@ -1,0 +1,13 @@
+{
+  "id": "mipsel-malta-system",
+  "backend": "qemu-system",
+  "target": "mipsel_24kc",
+  "machine": "malta",
+  "cpu": "24Kc",
+  "kernel": "emu/images/openwrt-malta-vmlinux",
+  "rootfs": "emu/images/openwrt-malta-rootfs.cpio",
+  "serial": "stdio",
+  "timeout_s": 300,
+  "expected_uart": ["hiawan: ready", "procd: hiawan started"],
+  "cmd": "qemu-system-mipsel -M malta -cpu 24Kc -kernel <kernel> -initrd <rootfs> -nographic -append 'console=ttyS0'"
+}

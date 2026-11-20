@@ -1,0 +1,26 @@
+[package]
+name = "hiawan-steerd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Library-side logic of the hiawan-steerd daemon: minisign verification and DNS result correlation"
+autobins = false
+
+[[bin]]
+name = "hiawan-steerd"
+path = "src/bin/hiawan-steerd.rs"
+
+[dependencies]
+hiawan-core = { path = "../hiawan-core", version = "0.1.0" }
+base64 = "0.22"
+blake2 = "0.10"
+ed25519-dalek = "2.1"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+default = []
+# Hardened-релиз: внешние .pub-ключи полностью запрещены.
+strict-embedded-keys-only = []

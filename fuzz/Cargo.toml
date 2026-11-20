@@ -1,0 +1,46 @@
+[package]
+name = "hiawan-fuzz"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Изолированный workspace: не загрязняет Cargo.lock основного релиза.
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+hiawan-core = { path = "../crates/hiawan-core" }
+hiawan-steerd = { path = "../crates/hiawan-steerd" }
+
+[profile.release]
+panic = "abort"
+debug = 1
+
+[[bin]]
+name = "fuzz_tls_sni"
+path = "fuzz_targets/fuzz_tls_sni.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_quic_initial"
+path = "fuzz_targets/fuzz_quic_initial.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_minisign"
+path = "fuzz_targets/fuzz_minisign.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_netlink_ipc"
+path = "fuzz_targets/fuzz_netlink_ipc.rs"
+test = false
+doc = false

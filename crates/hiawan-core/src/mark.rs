@@ -1,0 +1,90 @@
+//! Жёсткая битовая карта `ctmark` / `fwmark` (§19 ТЗ).
+//! Одна ответственность: чистые побитовые операции, без ввода-вывода.
+//! Единый источник истины для `steerd`, `hiawan-ctl`, генератора `nftables`
+//! и C-заголовка `include/hiawan_mark.h` (для опциональных `kmod-*`).
+//!
+//! ```text
+//! 31        30        29..24      23..16      15..0
+//! Drop      Bypass    DPI Tag     Route ID    OpenWrt (НЕ ТРОГАТЬ)
+//! 0x8000…   0x4000…   0x3F00…     0x00FF…     0x0000FFFF
+//! ```
+
+/// Маска владения Hiawan: биты 16..31.
+pub const HIAWAN_MARK_MASK: u32 = 0xFFFF_0000;
+/// Биты 0..15 зарезервированы OpenWrt (`mwan3`, `qosify`, `banip`, …).
+/// Никогда не читаем их как свои и никогда не перезаписываем.
+pub const HIAWAN_OPENWRT_MASK: u32 = 0x0000_FFFF;
+/// Routing Target ID: 0 = default/wan, 1 = WARP, 2..255 = прочие туннели.
+pub const HIAWAN_ROUTE_MASK: u32 = 0x00FF_0000;
+/// Service / DPI Tag: 6 бит, биты 24..29.
+pub const HIAWAN_TAG_MASK: u32 = 0x3F00_0000;
+/// Соединение классифицировано, больше не отправлять пакеты в `steerd`.
+pub const HIAWAN_BYPASS_BIT: u32 = 0x4000_0000;
+/// Соединение заблокировано, сбрасывать пакеты в ядре.
+pub const HIAWAN_DROP_BIT: u32 = 0x8000_0000;
+pub const HIAWAN_ROUTE_SHIFT: u32 = 16;
+pub const HIAWAN_TAG_SHIFT: u32 = 24;
+/// Инверсия `HIAWAN_ROUTE_MASK` = `0xFF00FFFF`: что сохраняется в `fwmark`
+/// при трансляции маршрутных битов (шаг 3 правил nftables).
+pub const HIAWAN_FWMARK_KEEP_MASK: u32 = !HIAWAN_ROUTE_MASK;
+
+/// Безопасная модификация метки: сохраняем младшие 16 бит, полностью
+/// пересобираем принадлежащие Hiawan биты 16..31. Аналог C-функции
+/// `hiawan_apply_mark` из `include/hiawan_mark.h`.
+///
+/// `tag` — 8 бит, но в поле помещается только 6 (биты 24..29); маскирование
+/// `HIAWAN_TAG_MASK` гарантирует, что `tag = 0xFF` не затрёт Bypass/Drop.
+pub fn apply_mark(current_ctmark: u32, route_id: u8, tag: u8, bypass: bool, drop: bool) -> u32 {
+    let mut m = current_ctmark & HIAWAN_OPENWRT_MASK;
+    m |= ((route_id as u32) << HIAWAN_ROUTE_SHIFT) & HIAWAN_ROUTE_MASK;
+    m |= ((tag as u32) << HIAWAN_TAG_SHIFT) & HIAWAN_TAG_MASK;
+    if bypass {
+        m |= HIAWAN_BYPASS_BIT;
+    }
+    if drop {
+        m |= HIAWAN_DROP_BIT;
+    }
+    m
+}
+
+pub fn route_id(mark: u32) -> u8 {
+    ((mark & HIAWAN_ROUTE_MASK) >> HIAWAN_ROUTE_SHIFT) as u8
+}
+
+pub fn tag(mark: u32) -> u8 {
+    ((mark & HIAWAN_TAG_MASK) >> HIAWAN_TAG_SHIFT) as u8
+}
+
+pub fn is_bypass(mark: u32) -> bool {
+    mark & HIAWAN_BYPASS_BIT != 0
+}
+
+pub fn is_drop(mark: u32) -> bool {
+    mark & HIAWAN_DROP_BIT != 0
+}
+
+/// Младшие 16 бит «как есть» — для проверки, что чужие метки не пострадали.
+pub fn openwrt_bits(mark: u32) -> u32 {
+    mark & HIAWAN_OPENWRT_MASK
+}
+
+/// Старшие 16 бит — владение Hiawan.
+pub fn hiawan_bits(mark: u32) -> u32 {
+    mark & HIAWAN_MARK_MASK
+}
+
+/// Чистый эквивалент правила шага 3:
+/// `meta mark set (meta mark & 0xff00ffff) | (ct mark & 0x00ff0000)`.
+/// Копируются **только** биты маршрутизации; чужие младшие биты и уже
+/// выставленные флаги Hiawan в `fwmark` сохраняются.
+pub fn translate_fwmark(fwmark: u32, ctmark: u32) -> u32 {
+    (fwmark & HIAWAN_FWMARK_KEEP_MASK) | (ctmark & HIAWAN_ROUTE_MASK)
+}
+
+/// Значение `fwmark` для `ip rule`: `<route_id << 16>`.
+pub fn fwmark_for_route(route_id: u8) -> u32 {
+    ((route_id as u32) << HIAWAN_ROUTE_SHIFT) & HIAWAN_ROUTE_MASK
+}
+
+#[cfg(test)]
+mod tests;

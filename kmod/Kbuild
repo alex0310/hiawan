@@ -1,0 +1,9 @@
+obj-m += hiawan.o
+hiawan-y := hiawan_main.o
+
+ccflags-y += -Wall -Wextra -Werror -DCONFIG_HIAWAN_612
+ccflags-y += -I$(src)/../include
+
+# Linux 6.12: nf_ct_get_id() / nf_conntrack_event_cache(IPCT_MARK, ct) доступны
+# при CONFIG_NF_CONNTRACK_MARK. Сборка идёт из OpenWrt SDK 25.12:
+#   make -C "$(LINUX_DIR)" M="$(PKG_BUILD_DIR)/kmod" modules

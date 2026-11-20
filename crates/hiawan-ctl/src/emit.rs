@@ -1,0 +1,86 @@
+//! Обёртки `hiawan-ctl` над генератором `hiawan-core::rules`.
+//! CLI печатает готовый текст, не вызывая `nft`/`ip` напрямую.
+
+use hiawan_core::rules;
+
+pub fn emit_nft() -> String {
+    rules::render_nftables(&rules::DEFAULT_NFT)
+}
+
+pub fn emit_nft_with_sets(route_id: u8) -> String {
+    rules::render_nftables_with_sets(&rules::DEFAULT_NFT, route_id)
+}
+
+pub fn emit_ip_rules(routes: &[(u8, u32, u32)]) -> Vec<String> {
+    let converted: Vec<rules::PbrRule> = routes
+        .iter()
+        .map(|(route_id, table, priority)| rules::PbrRule {
+            route_id: *route_id,
+            table: *table,
+            priority: *priority,
+        })
+        .collect();
+    rules::render_ip_rules(&converted)
+}
+
+pub fn emit_dnsmasq_nftset(domains: &[&str], family: u8, table: &str, set: &str) -> String {
+    rules::render_dnsmasq_nftset(domains, family, table, set)
+}
+
+/// `hiawan-ctl logs` → JSON-RPC `get_logs` к ring-buffer в `steerd`.
+/// Уровень: 0 = ERROR, 1 = WARN, 2 = INFO, 3 = DEBUG.
+pub fn render_get_logs_request(min_level: u8, limit: usize) -> String {
+    std::format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"get_logs\",\"params\":{{\"min_level\":{},\"limit\":{}}}}}",
+        min_level,
+        limit
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emit_nft_contains_mangle_priority() {
+        let s = emit_nft();
+        assert!(s.contains("table inet hiawan"));
+        assert!(s.contains("priority mangle"));
+        assert!(s.contains("queue num 0 bypass"));
+    }
+
+    #[test]
+    fn emit_nft_with_sets_has_fast_path() {
+        let s = emit_nft_with_sets(1);
+        assert!(s.contains("set hiawan_v4"));
+        assert!(s.contains("# Step 0 - DNS fast-path"));
+    }
+
+    #[test]
+    fn emit_ip_rules_has_mandatory_mask() {
+        let out = emit_ip_rules(&[(1, 101, 1000), (2, 102, 1010)]);
+        assert_eq!(out.len(), 4);
+        assert!(out.iter().all(|s| s.contains("/0x00ff0000")));
+        assert!(out[0].contains("lookup 101"));
+        assert!(out[3].starts_with("ip -6 rule"));
+        assert!(emit_ip_rules(&[]).is_empty());
+    }
+
+    #[test]
+    fn emit_dnsmasq_nftset_is_canonical() {
+        assert_eq!(
+            emit_dnsmasq_nftset(&["example.com"], 4, "hiawan", "hiawan_v4"),
+            "nftset=/example.com/4#inet#hiawan#hiawan_v4"
+        );
+    }
+
+    #[test]
+    fn get_logs_request_is_json_rpc() {
+        let r = render_get_logs_request(1, 100);
+        let v: serde_json::Value = serde_json::from_str(&r).unwrap();
+        assert_eq!(v["method"], "get_logs");
+        assert_eq!(v["params"]["min_level"], 1);
+        assert_eq!(v["params"]["limit"], 100);
+        assert_eq!(v["jsonrpc"], "2.0");
+    }
+}

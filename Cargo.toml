@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/hiawan-core", "crates/hiawan-steerd", "crates/hiawan-ctl"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+overflow-checks = false

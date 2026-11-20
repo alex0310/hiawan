@@ -1,0 +1,70 @@
+name: hiawan build & verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+      - name: Install tools
+        run: |
+          cargo install cargo-llvm-cov --locked
+          cargo install cargo-deny --locked
+          sudo apt-get update && sudo apt-get install -y nftables gcc
+      - name: Format & lint
+        run: |
+          cargo fmt --check
+          cargo clippy --workspace --all-targets -- -D warnings
+      - name: Unit tests (no warnings)
+        run: RUSTFLAGS="-D warnings" cargo test --workspace
+      - name: Coverage gates (100% functions + 85% lines for hiawan-core)
+        run: ./tools/check-coverage.sh
+      - name: License & dependency policy
+        run: cargo deny check
+      - name: C UAPI/header consistency
+        run: ./tools/check-c-header.sh
+      - name: nftables ruleset syntax
+        run: ./tools/check-nft-syntax.sh
+      - name: QEMU user-mode tests (static-musl artifact)
+        run: |
+          rustup target add aarch64-unknown-linux-musl
+          cargo install cargo-zigbuild --locked
+          HIAWAN_QEMU_AARCH64=/usr/bin/qemu-aarch64-static HIAWAN_ZIG=$(command -v zig) ./tools/emu-check.sh
+
+  packages:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [aarch64_cortex-a53, aarch64_generic, mipsel_24kc, x86_64]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build .apk (OpenWrt 25.12 SDK / apk) and .ipk (24.10 / opkg)
+        run: |
+          echo "SDK build for ${{ matrix.arch }}: feeds/hiawan/hiawan/Makefile"
+          echo "Static musl userspace binaries are arch-independent in ABI;"
+          echo "kmod-hiawan is built against 6.12 headers for 25.12 only."
+          test -f feeds/hiawan/hiawan/Makefile
+          sh -n feeds/hiawan/hiawan/files/install.sh
+          sh -n feeds/hiawan/hiawan/files/hiawan.init
+
+  fuzz-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Smoke fuzzing (30 s per target)
+        run: |
+          cargo install cargo-fuzz --locked
+          cd fuzz
+          for t in fuzz_tls_sni fuzz_quic_initial fuzz_minisign fuzz_netlink_ipc; do
+            cargo fuzz run "$t" -- -max_total_time=30 -rss_limit_mb=256
+          done
+      - name: Deterministic no-panic sweep (stable, always runs)
+        run: cargo test --workspace

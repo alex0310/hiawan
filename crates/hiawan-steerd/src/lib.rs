@@ -1,0 +1,22 @@
+//! Библиотечная часть демона `hiawan-steerd`.
+//! Здесь живущая в userspace логика, требующая libc/файлов/сокетов:
+//! верификация minisign-подписей, корреляция DNS-результатов и клиент
+//! Generic Netlink к `kmod-hiawan`. Сам исполняемый демон (`entry.rs`,
+//! `epoll`-цикл) — итерация B; этот крейт специально **lib-only**, чтобы
+//! вся логика покрывалась unit-тестами без запуска демона.
+
+pub mod config;
+pub mod control;
+pub mod dns_ipc;
+pub mod error;
+pub mod genl;
+pub mod keys;
+pub mod minisig;
+pub mod verifier;
+
+pub use error::VerifyError;
+pub use genl::GenlClient;
+pub use hiawan_core::dns_cache;
+pub use keys::{extra_keys_allowed, KeyPool, PubKey, TRUSTED_PUBKEYS};
+pub use minisig::{parse_signature_file, ArtifactType, SignatureFile, TrustedMeta};
+pub use verifier::{verify_artifact, VerifiedMetadata};

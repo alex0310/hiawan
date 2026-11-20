@@ -1,0 +1,10 @@
+{
+  "id": "aarch64-virt",
+  "backend": "qemu-user",
+  "target": "aarch64-unknown-linux-musl",
+  "machine": "virt",
+  "cpu": "cortex-a53",
+  "timeout_s": 120,
+  "expected_uart": ["hiawan: ready", "metrics: listening"],
+  "cmd": "cargo zigbuild --target aarch64-unknown-linux-musl --tests && qemu-aarch64 <test-binary>"
+}

@@ -1,0 +1,44 @@
+#!/usr/sbin/nft -f
+# Hiawan traffic marking (§19). Rendered from `hiawan-ctl emit-nft`.
+# DO NOT EDIT: source of truth = crates/hiawan-core/src/mark.rs + rules.rs
+# Hook priority `mangle` = -150, i.e. BEFORE the routing decision.
+# `type route` on output triggers a re-route check after fwmark changed.
+# HARD REQUIREMENT: hardware AND software flow offloading MUST be off.
+#
+# Bit map (ctmark / fwmark), see docs/marking.md:
+#   0x0000FFFF  OpenWrt (mwan3/qosify/banip) - NEVER touched
+#   0x00FF0000  Routing Target ID (shift 16)
+#   0x3F000000  Service / DPI Tag (shift 24)
+#   0x40000000  Bypass / Analyzed
+#   0x80000000  Drop / Reject
+
+table inet hiawan {
+    chain prerouting {
+        type filter hook prerouting priority mangle; policy accept;
+
+        # Step 1 - Drop / Reject Flag (bit 31): drop before any work
+        ct mark & 0x80000000 != 0 drop
+
+        # Step 2 - Classification: only unanalyzed connections
+        # queue ... bypass: if steerd is not listening, packet is accepted.
+        # steerd MUST return NF_REPEAT after writing ctmark, so the packet
+        # re-traverses this hook and reaches Step 3 with the Bypass bit set.
+        ct mark & 0x40000000 == 0 queue num 0 bypass
+
+        # Step 3 - copy ONLY routing bits from ctmark into fwmark
+        meta mark set (meta mark & 0xff00ffff) | (ct mark & 0x00ff0000)
+    }
+
+    chain output {
+        type route hook output priority mangle; policy accept;
+
+        # Step 1 - Drop / Reject Flag (bit 31)
+        ct mark & 0x80000000 != 0 drop
+
+        # Step 2 - Classification: only unanalyzed connections
+        ct mark & 0x40000000 == 0 queue num 0 bypass
+
+        # Step 3 - copy ONLY routing bits from ctmark into fwmark
+        meta mark set (meta mark & 0xff00ffff) | (ct mark & 0x00ff0000)
+    }
+}

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Восстановление PBR и цепочек nftables при поднятии WAN (§22).
+[ "$ACTION" = "ifup" ] || exit 0
+case "$INTERFACE" in
+    wan|wan6|wwan|*) /etc/init.d/hiawan reload >/dev/null 2>&1 ;;
+esac
+exit 0

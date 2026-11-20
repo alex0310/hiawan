@@ -1,0 +1,125 @@
+#
+# Hiawan — OpenWrt 25.12 (kernel 6.12, apk) с сохранением userspace-совместимости
+# с 24.10 (kernel 6.6, opkg). Статические musl-бинарники steerd/ctl не требуют
+# пересборки между ветками; kmod собирается строго под заголовки ядра 6.12.
+#
+include $(TOPDIR)/rules.mk
+
+PKG_NAME:=hiawan
+PKG_VERSION:=0.1.0
+PKG_RELEASE:=1
+PKG_LICENSE:=GPL-3.0-only
+PKG_LICENSE_FILES:=LICENSE
+
+PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
+
+# Путь к исходникам/пресобранным артефактам репозитория hiawan (локальная сборка).
+# По умолчанию — /home/vasek/hiawan; можно переопределить: make package/hiawan/compile HIAWAN_SRC=...
+HIAWAN_SRC?=/home/vasek/hiawan
+RUST_TARGET:=aarch64-unknown-linux-musl
+PREBUILT_STEERD:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/hiawan-steerd
+PREBUILT_CTL:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/hiawan-ctl
+PREBUILT_KMOD:=$(HIAWAN_SRC)/kmod/hiawan.ko
+
+include $(INCLUDE_DIR)/package.mk
+include $(INCLUDE_DIR)/kernel.mk
+
+define Package/hiawan-steerd
+  SECTION:=net
+  CATEGORY:=Network
+  TITLE:=Hiawan steerd daemon
+  URL:=https://github.com/hiawan/hiawan
+  # Статический musl-бинарник: libnetfilter-queue/libmnl/zlib/ca-bundle не нужны как .so.
+  DEPENDS:=+nftables +kmod-nft-queue +kmod-nft-netdev +ip-full
+endef
+
+define Package/hiawan-steerd/description
+  Userspace-демон классификации трафика: ctmark/fwmark, DNS-кэш, genl к kmod-hiawan,
+  TCP 127.0.0.1:9842 для метрик. Без TLS/QUIC-стека в самом демоне.
+endef
+
+define Package/hiawan-ctl
+  SECTION:=net
+  CATEGORY:=Network
+  TITLE:=Hiawan control CLI
+  DEPENDS:=+hiawan-steerd +ip-full +nftables
+endef
+
+define Package/hiawan-ctl/description
+  CLI: emit-nft / emit-ip-rules / logs / warp register|up|down|status|scan,
+  автоопределение apk(25.12) / opkg(24.10).
+endef
+
+define Build/Prepare
+	mkdir -p $(PKG_BUILD_DIR)
+	$(CP) $(HIAWAN_SRC)/kmod $(PKG_BUILD_DIR)/kmod
+	$(CP) $(HIAWAN_SRC)/include $(PKG_BUILD_DIR)/include
+endef
+
+# Userspace собирается заранее (static musl, stripped) в репозитории hiawan:
+#   cargo build --release --target aarch64-unknown-linux-musl -p hiawan-steerd -p hiawan-ctl --bins
+# kmod-hiawan собирается как KernelPackage под заголовки целевого ядра 6.12.
+define Build/Compile
+	:
+endef
+
+define Package/hiawan-steerd/install
+	$(INSTALL_DIR) $(1)/usr/sbin
+	$(INSTALL_BIN) $(PREBUILT_STEERD) $(1)/usr/sbin/hiawan-steerd
+	$(INSTALL_DIR) $(1)/etc/init.d
+	$(INSTALL_BIN) ./files/hiawan.init $(1)/etc/init.d/hiawan
+	$(INSTALL_DIR) $(1)/etc/config
+	$(INSTALL_CONF) ./files/hiawan.config $(1)/etc/config/hiawan
+	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
+	$(INSTALL_BIN) ./files/hiawan.hotplug $(1)/etc/hotplug.d/iface/95-hiawan
+	$(INSTALL_DIR) $(1)/etc/hiawan
+	$(INSTALL_DIR) $(1)/run/hiawan
+	$(INSTALL_DIR) $(1)/usr/share/hiawan/nftables.d
+	$(INSTALL_DATA) ./files/hiawan.nft $(1)/usr/share/hiawan/nftables.d/
+endef
+
+define Package/hiawan-ctl/install
+	$(INSTALL_DIR) $(1)/usr/bin
+	$(INSTALL_BIN) $(PREBUILT_CTL) $(1)/usr/bin/hiawan-ctl
+	$(INSTALL_DIR) $(1)/usr/sbin
+	$(INSTALL_BIN) ./files/install.sh $(1)/usr/sbin/hiawan-install
+endef
+
+define Package/hiawan-steerd/conffiles
+/etc/config/hiawan
+endef
+
+define Package/hiawan-steerd/postinst
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] || /etc/init.d/hiawan enable
+exit 0
+endef
+
+# --- kmod-hiawan (Linux 6.12 / OpenWrt 25.12) -------------------------------
+define KernelPackage/hiawan
+  SUBMENU:=Network Support
+  TITLE:=Hiawan thin netfilter hook (genl)
+  KCONFIG:=CONFIG_NF_CONNTRACK=y CONFIG_NETFILTER=y CONFIG_NF_CONNTRACK_MARK=y
+  FILES:=$(PKG_BUILD_DIR)/kmod/hiawan.ko
+  AUTOLOAD:=$(call AutoLoad,90,hiawan)
+  DEPENDS:=+kmod-nft-queue +kmod-nft-netdev +kmod-nfnetlink
+endef
+
+define KernelPackage/hiawan/description
+  Тонкий хук NF_INET_PRE_ROUTING/LOCAL_OUT: не хранит таблиц потоков, работает
+  только с ct->mark и отправляет первые пакеты в steerd через HIAWAN_GENL.
+  Собирается только под заголовки ядра 6.12 (nf_ct_* API).
+endef
+
+define Build/Compile/kmod
+	$(MAKE) -C "$(LINUX_DIR)" \
+		M="$(PKG_BUILD_DIR)/kmod" \
+		ARCH="$(LINUX_KARCH)" \
+		CROSS_COMPILE="$(TARGET_CROSS)" \
+		EXTRA_CFLAGS="-Wall -Wextra -Werror" \
+		modules
+endef
+
+$(eval $(call BuildPackage,hiawan-steerd))
+$(eval $(call BuildPackage,hiawan-ctl))
+$(eval $(call KernelPackage,hiawan))

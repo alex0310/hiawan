@@ -1,0 +1,41 @@
+# §12/§14: только GPL-3.0-совместимые лицензии в графе зависимостей.
+# Проверка не ослабляется: неизвестная лицензия = ошибка сборки.
+
+[graph]
+all-features = false
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+# Ровно те лицензии, что реально встречаются в графе (cargo deny list):
+# Apache-2.0, GPL-3.0-only, MIT, Unicode-3.0, BSD-3-Clause
+# (curve25519-dalek / ed25519-dalek / x25519-dalek / subtle).
+# Лишних разрешений нет — иначе cargo-deny выдаёт warning[license-not-encountered],
+# а §17 запрещает предупреждения.
+allow = [
+    "GPL-3.0-only",
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+    "BSD-3-Clause",
+]
+exceptions = []
+
+# Лицензия workspace-пакета задана в Cargo.toml (license.workspace = true),
+# отдельное clarify не требуется.
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

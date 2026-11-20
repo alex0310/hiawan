@@ -1,0 +1,177 @@
+//! Конфигурация демона (§22/§26). Чистый парсер UCI-подобного файла
+//! `/etc/config/hiawan`: никаких syscalls и зависимостей от `uci`.
+//! Неизвестные/opaque строки игнорируются — сохраняется совместимость с
+//! будущими версиями конфига и чужими секциями.
+
+use crate::dns_ipc::DNS_SOCKET_PATH;
+use std::fmt;
+use std::string::String;
+
+pub const DEFAULT_CTL_SOCKET: &str = "/run/hiawan/ctl.sock";
+pub const DEFAULT_METRICS_LISTEN: &str = "127.0.0.1:9842";
+pub const DEFAULT_GENL_FAMILY: &str = "HIAWAN_GENL";
+pub const DEFAULT_LOG_LEVEL: &str = "warn";
+pub const DEFAULT_LOG_BUFFER_KB: usize = 64;
+/// Минимум ~64 слота по 256 Б: хватает на последние ~150 записей коротких строк.
+pub const MIN_LOG_BUFFER_KB: usize = 16;
+/// Жёсткий потолок (~5% от бюджета steerd при 4,9 МБ ядра), защита от OOM через конфиг.
+pub const MAX_LOG_BUFFER_KB: usize = 256;
+pub const DEFAULT_MAX_CACHE_ENTRIES: usize = 4096;
+pub const DEFAULT_MIN_TTL: u64 = 60;
+pub const DEFAULT_MAX_INSPECT_PACKETS: u8 = 5;
+pub const MAX_CONFIG_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConfigError {
+    TooLarge(usize),
+    BadValue { key: &'static str, value: String },
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ConfigError::TooLarge(n) => write!(f, "конфиг слишком большой: {n} байт"),
+            ConfigError::BadValue { key, value } => {
+                write!(f, "некорректное значение {key}: '{value}'")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+/// Уровень лога как число для JSON-RPC `get_logs`: 0=ERROR..3=DEBUG.
+pub fn parse_log_level(s: &str) -> Option<u8> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "error" | "err" => Some(0),
+        "warn" | "warning" => Some(1),
+        "info" => Some(2),
+        "debug" | "trace" => Some(3),
+        _ => None,
+    }
+}
+
+fn parse_bool(s: &str) -> Option<bool> {
+    match s.trim() {
+        "1" | "true" | "on" | "yes" => Some(true),
+        "0" | "false" | "off" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DaemonConfig {
+    pub enabled: bool,
+    pub log_level: u8,
+    pub log_buffer_kb: usize,
+    pub metrics_listen: String,
+    pub dns_socket: String,
+    pub ctl_socket: String,
+    pub genl_family: String,
+    pub max_cache_entries: usize,
+    pub min_ttl: u64,
+    pub max_inspect_packets: u8,
+}
+
+impl Default for DaemonConfig {
+    fn default() -> DaemonConfig {
+        DaemonConfig {
+            enabled: true,
+            log_level: 1,
+            log_buffer_kb: DEFAULT_LOG_BUFFER_KB,
+            metrics_listen: String::from(DEFAULT_METRICS_LISTEN),
+            dns_socket: String::from(DNS_SOCKET_PATH),
+            ctl_socket: String::from(DEFAULT_CTL_SOCKET),
+            genl_family: String::from(DEFAULT_GENL_FAMILY),
+            max_cache_entries: DEFAULT_MAX_CACHE_ENTRIES,
+            min_ttl: DEFAULT_MIN_TTL,
+            max_inspect_packets: DEFAULT_MAX_INSPECT_PACKETS,
+        }
+    }
+}
+
+fn unquote(s: &str) -> &str {
+    let s = s.trim();
+    if s.len() >= 2
+        && ((s.starts_with('\'') && s.ends_with('\'')) || (s.starts_with('"') && s.ends_with('"')))
+    {
+        &s[1..s.len() - 1]
+    } else {
+        s
+    }
+}
+
+/// Разбор содержимого `/etc/config/hiawan`. Пустой текст = значения по умолчанию.
+pub fn parse_config(text: &str) -> Result<DaemonConfig, ConfigError> {
+    if text.len() > MAX_CONFIG_BYTES {
+        return Err(ConfigError::TooLarge(text.len()));
+    }
+    let mut cfg = DaemonConfig::default();
+    for raw in text.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        let mut words = line.split_whitespace();
+        if words.next() != Some("option") {
+            continue; // config/list/пустые строки — не наши ключи
+        }
+        let (Some(key), Some(value)) = (words.next(), words.next()) else {
+            continue;
+        };
+        let value = unquote(value);
+        match key {
+            "enabled" => {
+                cfg.enabled = parse_bool(value).ok_or_else(|| ConfigError::BadValue {
+                    key: "enabled",
+                    value: value.into(),
+                })?;
+            }
+            "log_level" => {
+                cfg.log_level = parse_log_level(value).ok_or_else(|| ConfigError::BadValue {
+                    key: "log_level",
+                    value: value.into(),
+                })?;
+            }
+            "log_buffer_kb" => {
+                let kb: usize = value.parse().map_err(|_| ConfigError::BadValue {
+                    key: "log_buffer_kb",
+                    value: value.into(),
+                })?;
+                // Строгая валидация: диапазон + степень двойки, чтобы ring-buffer
+                // мог использовать маску & (slots-1) без медленного % на MIPS32.
+                if !(MIN_LOG_BUFFER_KB..=MAX_LOG_BUFFER_KB).contains(&kb) || !kb.is_power_of_two() {
+                    return Err(ConfigError::BadValue {
+                        key: "log_buffer_kb",
+                        value: value.into(),
+                    });
+                }
+                cfg.log_buffer_kb = kb;
+            }
+            "metrics_listen" => cfg.metrics_listen = value.into(),
+            "dns_socket" => cfg.dns_socket = value.into(),
+            "ctl_socket" => cfg.ctl_socket = value.into(),
+            "genl_family" => cfg.genl_family = value.into(),
+            "max_cache_entries" => {
+                cfg.max_cache_entries = value.parse().map_err(|_| ConfigError::BadValue {
+                    key: "max_cache_entries",
+                    value: value.into(),
+                })?;
+            }
+            "min_ttl" => {
+                cfg.min_ttl = value.parse().map_err(|_| ConfigError::BadValue {
+                    key: "min_ttl",
+                    value: value.into(),
+                })?;
+            }
+            "max_inspect_packets" => {
+                cfg.max_inspect_packets = value.parse().map_err(|_| ConfigError::BadValue {
+                    key: "max_inspect_packets",
+                    value: value.into(),
+                })?;
+            }
+            _ => {} // forward-совместимость
+        }
+    }
+    Ok(cfg)
+}
+
+#[cfg(test)]
+mod tests;

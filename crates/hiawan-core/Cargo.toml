@@ -1,0 +1,11 @@
+[package]
+name = "hiawan-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "no_std JSON spec parser, validator and deterministic compile-plan generator for hiawan"
+
+[dependencies]
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }

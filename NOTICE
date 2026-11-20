@@ -1,0 +1,23 @@
+hiawan
+Copyright (C) 2026
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License version 3 as published by the Free
+Software Foundation. See the LICENSE file for the full text.
+
+Third-party notices
+-------------------
+
+* fptn-client-rs v0.1.8 — MIT
+  Copyright (C) 2026 developed by volunteers
+  SPDX-License-Identifier: MIT
+  Used as the vendored `plugins/fptn/vendor/fptn-client-rs/` plugin (§10.1 of
+  own-core-prompt.md). MIT is compatible with GPL-3.0-only.
+
+* FPTN upstream (fptn-project/fptn) — MIT
+  Used as a protocol reference and golden-test oracle only; the C++ client is
+  NOT shipped in the image.
+
+* Steer (splify2/steer) — GPL-3.0-only
+  Architectural reference for rule compilation and signed plugins. No code
+  copied; ideas reimplemented in Rust.
