@@ -30,7 +30,9 @@ define Package/hiawan-steerd
   TITLE:=Hiawan steerd daemon
   URL:=https://github.com/hiawan/hiawan
   # Статический musl-бинарник: libnetfilter-queue/libmnl/zlib/ca-bundle не нужны как .so.
-  DEPENDS:=+nftables +kmod-nft-queue +kmod-nft-netdev +ip-full
+  # hiawan-ctl нужен init-скрипту для emit-nft/warp down; зависимость в эту
+  # сторону (а не ctl->steerd) исключает цикл и гарантирует порядок установки.
+  DEPENDS:=+hiawan-ctl +nftables +kmod-nft-queue +kmod-nft-netdev +ip-full
 endef
 
 define Package/hiawan-steerd/description
@@ -42,7 +44,7 @@ define Package/hiawan-ctl
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Hiawan control CLI
-  DEPENDS:=+hiawan-steerd +ip-full +nftables
+  DEPENDS:=+ip-full +nftables
 endef
 
 define Package/hiawan-ctl/description

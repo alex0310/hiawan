@@ -319,6 +319,14 @@ pub fn run() -> i32 {
         },
     );
 
+    // /run/hiawan — общий каталог IPC (dns.sock, ctl.sock, сокеты плагинов).
+    if let Err(e) = fs::create_dir_all("/run/hiawan") {
+        eprintln!("hiawan-steerd: mkdir /run/hiawan: {e}");
+        return 1;
+    }
+    let _ = fs::Permissions::from_mode(0o755);
+    let _ = fs::set_permissions("/run/hiawan", fs::Permissions::from_mode(0o755));
+
     let _ = fs::remove_file(&cfg.dns_socket); // stale socket после перезапуска
     let dns = match DnsListener::bind(&cfg.dns_socket) {
         Ok(l) => l,

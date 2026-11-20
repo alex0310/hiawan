@@ -12,6 +12,11 @@
 #   0x40000000  Bypass / Analyzed
 #   0x80000000  Drop / Reject
 
+# Идемпотентная перезагрузка: без flush повторный `nft -f -` добавляет
+# правила в конец существующей таблицы вместо замены.
+add table inet hiawan
+flush table inet hiawan
+
 table inet hiawan {
     chain prerouting {
         type filter hook prerouting priority mangle; policy accept;
@@ -26,7 +31,19 @@ table inet hiawan {
         ct mark & 0x40000000 == 0 queue num 0 bypass
 
         # Step 3 - copy ONLY routing bits from ctmark into fwmark
-        meta mark set (meta mark & 0xff00ffff) | (ct mark & 0x00ff0000)
+        # Linux 6.12 / nftables compatibility: clear route bits in fwmark
+        # (preserve OpenWrt 0x0000FFFF + tag 0x3F000000), then copy each
+        # route bit from ctmark (ct mark in match, meta mark in action) to
+        # avoid mixing meta mark/ct mark sources in one RHS (EOPNOTSUPP).
+        meta mark set meta mark & 0xff00ffff
+        ct mark & 0x00010000 != 0 meta mark set meta mark | 0x00010000
+        ct mark & 0x00020000 != 0 meta mark set meta mark | 0x00020000
+        ct mark & 0x00040000 != 0 meta mark set meta mark | 0x00040000
+        ct mark & 0x00080000 != 0 meta mark set meta mark | 0x00080000
+        ct mark & 0x00100000 != 0 meta mark set meta mark | 0x00100000
+        ct mark & 0x00200000 != 0 meta mark set meta mark | 0x00200000
+        ct mark & 0x00400000 != 0 meta mark set meta mark | 0x00400000
+        ct mark & 0x00800000 != 0 meta mark set meta mark | 0x00800000
     }
 
     chain output {
@@ -39,6 +56,18 @@ table inet hiawan {
         ct mark & 0x40000000 == 0 queue num 0 bypass
 
         # Step 3 - copy ONLY routing bits from ctmark into fwmark
-        meta mark set (meta mark & 0xff00ffff) | (ct mark & 0x00ff0000)
+        # Linux 6.12 / nftables compatibility: clear route bits in fwmark
+        # (preserve OpenWrt 0x0000FFFF + tag 0x3F000000), then copy each
+        # route bit from ctmark (ct mark in match, meta mark in action) to
+        # avoid mixing meta mark/ct mark sources in one RHS (EOPNOTSUPP).
+        meta mark set meta mark & 0xff00ffff
+        ct mark & 0x00010000 != 0 meta mark set meta mark | 0x00010000
+        ct mark & 0x00020000 != 0 meta mark set meta mark | 0x00020000
+        ct mark & 0x00040000 != 0 meta mark set meta mark | 0x00040000
+        ct mark & 0x00080000 != 0 meta mark set meta mark | 0x00080000
+        ct mark & 0x00100000 != 0 meta mark set meta mark | 0x00100000
+        ct mark & 0x00200000 != 0 meta mark set meta mark | 0x00200000
+        ct mark & 0x00400000 != 0 meta mark set meta mark | 0x00400000
+        ct mark & 0x00800000 != 0 meta mark set meta mark | 0x00800000
     }
 }

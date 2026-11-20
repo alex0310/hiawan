@@ -10,11 +10,31 @@ fn argv(parts: &[&str]) -> Vec<String> {
 fn emits_nft_and_ip_rules() {
     assert_eq!(
         parse(&argv(&["emit-nft"])).unwrap(),
-        Command::EmitNft { route_id: None }
+        Command::EmitNft {
+            route_id: None,
+            check: false
+        }
     );
     assert_eq!(
         parse(&argv(&["emit-nft", "--route", "1"])).unwrap(),
-        Command::EmitNft { route_id: Some(1) }
+        Command::EmitNft {
+            route_id: Some(1),
+            check: false
+        }
+    );
+    assert_eq!(
+        parse(&argv(&["emit-nft", "--check"])).unwrap(),
+        Command::EmitNft {
+            route_id: None,
+            check: true
+        }
+    );
+    assert_eq!(
+        parse(&argv(&["emit-nft", "--route", "1", "--check"])).unwrap(),
+        Command::EmitNft {
+            route_id: Some(1),
+            check: true
+        }
     );
     assert_eq!(
         parse(&argv(&[

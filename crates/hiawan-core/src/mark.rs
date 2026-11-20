@@ -73,10 +73,11 @@ pub fn hiawan_bits(mark: u32) -> u32 {
     mark & HIAWAN_MARK_MASK
 }
 
-/// Чистый эквивалент правила шага 3:
-/// `meta mark set (meta mark & 0xff00ffff) | (ct mark & 0x00ff0000)`.
-/// Копируются **только** биты маршрутизации; чужие младшие биты и уже
-/// выставленные флаги Hiawan в `fwmark` сохраняются.
+/// Чистый эквивалент правила шага 3 (трансляция `ctmark -> fwmark`):
+/// очищаются route-биты в `fwmark` с сохранением `0xFF00FFFF` (OpenWrt младшие
+/// 16 бит + tag 0x3F000000), затем в `fwmark` вносятся только route-биты из
+/// `ctmark` (`0x00FF0000`). В nftables это атомарные statement'ы без смешивания
+/// `meta mark`/`ct mark` в одном RHS (совместимость с Linux 6.12/OpenWrt 25.12).
 pub fn translate_fwmark(fwmark: u32, ctmark: u32) -> u32 {
     (fwmark & HIAWAN_FWMARK_KEEP_MASK) | (ctmark & HIAWAN_ROUTE_MASK)
 }

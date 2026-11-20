@@ -7,20 +7,24 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::Command as Process;
+use std::process::{Command as Process, Stdio};
 
 const EMU_CHECK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/emu-check.sh");
 const AWG_MODULE: &str = "/lib/modules/amneziawg.ko";
 
 pub fn execute(cmd: Command) -> i32 {
     match cmd {
-        Command::EmitNft { route_id } => {
+        Command::EmitNft { route_id, check } => {
             let text = match route_id {
                 Some(id) => emit::emit_nft_with_sets(id),
                 None => emit::emit_nft(),
             };
-            println!("{text}");
-            0
+            if check {
+                check_nft(&text)
+            } else {
+                println!("{text}");
+                0
+            }
         }
         Command::EmitIpRules { v4_table, v6_table } => {
             let rules = emit::emit_ip_rules(&[(1, v4_table, 1000), (2, v6_table, 1010)]);
@@ -79,6 +83,44 @@ fn ctl_logs(min_level: u8, limit: usize) -> i32 {
         }
         Err(e) => {
             eprintln!("hiawan-ctl: {e}");
+            1
+        }
+    }
+}
+
+/// Диагностика: dry-run применения ruleset через `nft -c -f -`.
+/// Позволяет выявить ошибки синтаксиса и `Not supported` от ядра (EOPNOTSUPP)
+/// до перезапуска сервиса/загрузки таблицы.
+fn check_nft(ruleset: &str) -> i32 {
+    let mut child = match Process::new("nft")
+        .args(["-c", "-f", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) => {
+            eprintln!("hiawan-ctl: nft: {e}");
+            return 1;
+        }
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        if let Err(e) = stdin.write_all(ruleset.as_bytes()) {
+            eprintln!("hiawan-ctl: nft stdin: {e}");
+            let _ = child.wait();
+            return 1;
+        }
+    }
+    match child.wait() {
+        Ok(status) => {
+            if status.success() {
+                eprintln!("hiawan-ctl: nft check OK");
+            }
+            status.code().unwrap_or(1)
+        }
+        Err(e) => {
+            eprintln!("hiawan-ctl: nft: {e}");
             1
         }
     }

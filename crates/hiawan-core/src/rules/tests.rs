@@ -76,12 +76,35 @@ fn step1_drop_step2_classify_step3_translate_are_exact() {
         2,
         "шаг 1 должен быть в prerouting и output"
     );
-    assert_eq!(g.matches("meta mark set").count(), 2);
-    assert!(g.contains(&format!(
-        "meta mark set (meta mark & {}) | (ct mark & {})",
-        hex(mark::HIAWAN_FWMARK_KEEP_MASK),
-        hex(mark::HIAWAN_ROUTE_MASK)
-    )));
+    // Шаг 3 (Linux 6.12 / nftables, OpenWrt 25.12): очистить route-биты в
+    // fwmark (сохранив 0xFF00FFFF: OpenWrt 0x0000FFFF + tag 0x3F000000), затем
+    // перенести каждый route-бит из ctmark отдельно (ct mark в match, meta mark
+    // в action). Никакого чтения ct mark и meta mark в одном RHS (EOPNOTSUPP).
+    assert_eq!(
+        g.matches(&format!(
+            "meta mark set meta mark & {}",
+            hex(mark::HIAWAN_FWMARK_KEEP_MASK)
+        ))
+        .count(),
+        2
+    );
+    for bit in 0..8u32 {
+        let m = hex(1u32 << (mark::HIAWAN_ROUTE_SHIFT + bit));
+        let line = format!("ct mark & {m} != 0 meta mark set meta mark | {m}");
+        assert_eq!(
+            g.matches(&line).count(),
+            2,
+            "route bit {m} должен копироваться в prerouting и output"
+        );
+    }
+    assert!(
+        !g.contains("meta mark set meta mark | (ct mark &"),
+        "нельзя смешивать ct mark и meta mark в одном RHS"
+    );
+    assert!(
+        !g.contains("meta mark set (meta mark & 0xff00ffff) | (ct mark & 0x00ff0000)"),
+        "старое комбинированное выражение не должно генерироваться"
+    );
 }
 
 #[test]
@@ -91,9 +114,15 @@ fn masks_come_from_mark_module_not_hardcoded() {
         mark::HIAWAN_DROP_BIT,
         mark::HIAWAN_BYPASS_BIT,
         mark::HIAWAN_FWMARK_KEEP_MASK,
-        mark::HIAWAN_ROUTE_MASK,
     ] {
         assert!(g.contains(&hex(value)), "{value:#x}");
+    }
+    // Route mask 0x00ff0000 разбита на 8 per-bit переносов (совместимость 6.12):
+    // каждый бит внутри HIAWAN_ROUTE_MASK должен присутствовать.
+    for bit in 0..8u32 {
+        let b = 1u32 << (mark::HIAWAN_ROUTE_SHIFT + bit);
+        assert_eq!(b & mark::HIAWAN_ROUTE_MASK, b);
+        assert!(g.contains(&hex(b)), "{b:#x}");
     }
     assert_eq!(hex(mark::HIAWAN_ROUTE_MASK), "0x00ff0000");
     assert_eq!(hex(mark::HIAWAN_FWMARK_KEEP_MASK), "0xff00ffff");

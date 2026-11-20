@@ -52,6 +52,9 @@ impl EmuAction {
 pub enum Command {
     EmitNft {
         route_id: Option<u8>,
+        /// Dry-run: проверить сгенерированный ruleset через `nft -c -f -`
+        /// (выявляет ошибки синтаксиса и `Not supported` от ядра до применения).
+        check: bool,
     },
     EmitIpRules {
         v4_table: u32,
@@ -173,8 +176,12 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
     let command = match cmd.as_str() {
         "emit-nft" => {
             let route = a.value("--route")?.map(|s| num::<u8>(&s)).transpose()?;
+            let check = a.flag("--check");
             a.finish("emit-nft")?;
-            Command::EmitNft { route_id: route }
+            Command::EmitNft {
+                route_id: route,
+                check,
+            }
         }
         "emit-ip-rules" => {
             let v4 = a
@@ -265,7 +272,7 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
 }
 
 pub fn usage() -> &'static str {
-    "hiawan-ctl <emit-nft|emit-ip-rules|logs|warp|emu|help|version> [options]\n  emit-nft [--route ID]              сгенерировать nftables\n  emit-ip-rules [--v4-table N] [--v6-table N]\n  logs [--min-level 0..3] [--limit N]\n  warp <register|up|down|status|scan> [--profile P] [--license K] [--obfuscation] [--apply]\n  emu <list|check|run|trace> [--profile ID] [--json] [-- <QEMU args>]\n  --json                              JSON в stdout (CI)\n  -s -S для QEMU передаются после `--` в `emu run`"
+    "hiawan-ctl <emit-nft|emit-ip-rules|logs|warp|emu|help|version> [options]\n  emit-nft [--route ID] [--check]    сгенерировать nftables (--check: nft -c -f -)\n  emit-ip-rules [--v4-table N] [--v6-table N]\n  logs [--min-level 0..3] [--limit N]\n  warp <register|up|down|status|scan> [--profile P] [--license K] [--obfuscation] [--apply]\n  emu <list|check|run|trace> [--profile ID] [--json] [-- <QEMU args>]\n  --json                              JSON в stdout (CI)\n  -s -S для QEMU передаются после `--` в `emu run`"
 }
 
 /// Одинарные кавычки для `sh -c`: тело JSON и URL не должны интерпретироваться.

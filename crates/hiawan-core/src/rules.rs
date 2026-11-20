@@ -78,7 +78,7 @@ fn chain_body(config: &NftConfig, hook: &str, chain_type: &str) -> Vec<String> {
     let keep = hex(mark::HIAWAN_FWMARK_KEEP_MASK);
     let route = hex(mark::HIAWAN_ROUTE_MASK);
     let classify = config.classify.render();
-    alloc::vec![
+    let mut lines = alloc::vec![
         format!("    chain {} {{", hook),
         format!(
             "        {} hook {} priority {}; policy accept;",
@@ -92,12 +92,29 @@ fn chain_body(config: &NftConfig, hook: &str, chain_type: &str) -> Vec<String> {
         format!("        ct mark & {} == 0 {}", bypass, classify),
         String::new(),
         "        # Step 3 - copy ONLY routing bits from ctmark into fwmark".to_string(),
-        format!(
-            "        meta mark set (meta mark & {}) | (ct mark & {})",
-            keep, route
-        ),
-        "    }".to_string(),
-    ]
+        // Linux 6.12 / nftables (OpenWrt 25.12) can reject expressions that mix
+        // `meta mark` and `ct mark` sources in one RHS (EOPNOTSUPP). Clear route
+        // bits in fwmark while preserving OpenWrt (0x0000FFFF) and tag
+        // (0x3F000000) bits, then OR in each route bit from ctmark separately
+        // (ct mark in match, meta mark in action) — no cross-register RHS.
+        format!("        meta mark set meta mark & {}", keep),
+    ];
+    // Route ID occupies 8 bits at shift 16 (0x00FF0000). Copy bit-by-bit so we
+    // never read ct mark and meta mark in the same RHS expression.
+    let mut bit: u32 = 1 << mark::HIAWAN_ROUTE_SHIFT;
+    let route_hi = mark::HIAWAN_ROUTE_MASK;
+    while bit != 0 && (bit & route_hi) != 0 {
+        lines.push(format!(
+            "        ct mark & {} != 0 meta mark set meta mark | {}",
+            hex(bit),
+            hex(bit)
+        ));
+        bit <<= 1;
+    }
+    // Keep the full route mask referenced for generator-contract tests/docs.
+    let _ = route;
+    lines.push("    }".to_string());
+    lines
 }
 
 /// Полный ruleset. Приоритет хуков `mangle` (-150); `type route` в `output`
@@ -111,6 +128,11 @@ pub fn render_nftables(config: &NftConfig) -> String {
         "# Hook priority `mangle` = -150, i.e. BEFORE the routing decision.".to_string(),
         "# `type route` on output triggers a re-route check after fwmark changed.".to_string(),
         "# HARD REQUIREMENT: hardware AND software flow offloading MUST be off.".to_string(),
+        String::new(),
+        // Идемпотентная перезагрузка: без flush повторный `nft -f -` добавляет
+        // правила в конец существующей таблицы вместо замены.
+        format!("add table inet {}", config.table),
+        format!("flush table inet {}", config.table),
         String::new(),
         format!("table inet {} {{", config.table),
     ];
