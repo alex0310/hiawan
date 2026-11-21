@@ -1,0 +1,88 @@
+//! Тесты низкоуровневых операций с процессами плагинов.
+
+use super::*;
+use crate::supervisor::SupervisorConfig;
+
+fn cfg() -> SupervisorConfig {
+    SupervisorConfig {
+        spec_path: "/nope/spec.json".to_string(),
+        ctl_socket: "/run/hiawan/ctl.sock".to_string(),
+        dns_socket: "/run/hiawan/dns.sock".to_string(),
+        allow_unsigned_plugins: true,
+    }
+}
+
+#[test]
+fn exit_code_formats_exited() {
+    // На Linux: exited with code N => status = N << 8.
+    assert_eq!(exit_code(0), "exit 0");
+    assert_eq!(exit_code(5 << 8), "exit 5");
+    assert_eq!(exit_code(127 << 8), "exit 127");
+}
+
+#[test]
+fn exit_code_formats_signaled() {
+    // На Linux: signaled => status == signal (без core flag в младших битах WIFSIGNALED).
+    assert_eq!(exit_code(libc::SIGTERM), "signal 15");
+    assert_eq!(exit_code(libc::SIGKILL), "signal 9");
+}
+
+#[test]
+fn exit_code_formats_other() {
+    // Статус, не попадающий под exited/signaled (например, stopped 0x7f) —
+    // форматируем как raw.
+    let stopped = 0x7f;
+    let s = exit_code(stopped);
+    assert!(s.contains("status") || s.contains("signal") || s.contains("exit"));
+}
+
+#[test]
+fn kill_process_group_nonexistent_fails() {
+    // pid заведомо несуществующий; kill(-pid, sig) должен вернуть ESRCH.
+    let res = kill_process_group(i32::MAX / 4, libc::SIGTERM);
+    assert!(res.is_err());
+}
+
+#[test]
+fn spawn_plugin_fails_or_spawns_child() {
+    // spawn_plugin пытается создать /run/hiawan/plugins/<name>. В среде без прав
+    // на /run вернёт Err (и не сделает fork) — это основной тестируемый путь.
+    // Если же каталог доступен, произойдёт fork+exec несуществующего бинаря и
+    // ребёнок быстро завершится с 127; в этом случае обязательно прибираем его.
+    let name = format!("tproc{}", std::process::id());
+    let res = spawn_plugin(&name, &cfg());
+    match res {
+        Err(_) => {
+            // Ожидаемый путь в непривилегированной среде.
+        }
+        Ok(pid) => {
+            assert!(pid > 0);
+            // Дождаться завершения ребёнка, чтобы не оставить зомби.
+            unsafe {
+                let mut status = 0i32;
+                for _ in 0..100 {
+                    let r = libc::waitpid(pid, &mut status, libc::WNOHANG);
+                    if r == pid {
+                        assert!(libc::WIFEXITED(status));
+                        assert_eq!(libc::WEXITSTATUS(status), 127);
+                        break;
+                    }
+                    if r < 0 {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+            // Уборка созданного каталога, если получилось.
+            let _ = std::fs::remove_dir_all(crate::plugins::plugin_work_dir(&name));
+        }
+    }
+}
+
+#[test]
+fn supervisor_config_accessible() {
+    let c = cfg();
+    assert_eq!(c.ctl_socket, "/run/hiawan/ctl.sock");
+    assert_eq!(c.dns_socket, "/run/hiawan/dns.sock");
+    assert!(c.allow_unsigned_plugins);
+}

@@ -1,0 +1,76 @@
+//! Низкоуровневые операции с процессами плагинов: spawn/kill/wait helpers.
+//! Отдельный модуль для соблюдения лимита размера файлов и изоляции unsafe.
+
+use crate::plugins::{plugin_env, plugin_exec_path, plugin_work_dir, RLIMIT_AS_BYTES};
+use crate::supervisor::SupervisorConfig;
+use std::ffi::CString;
+use std::fs;
+use std::io;
+use std::os::unix::fs::PermissionsExt;
+
+/// Формат кода завершения для логов.
+pub fn exit_code(status: i32) -> String {
+    if libc::WIFEXITED(status) {
+        format!("exit {}", libc::WEXITSTATUS(status))
+    } else if libc::WIFSIGNALED(status) {
+        format!("signal {}", libc::WTERMSIG(status))
+    } else {
+        format!("status {status}")
+    }
+}
+
+/// Отправить сигнал группе процессов (pid используется как pgid после setsid).
+pub fn kill_process_group(pid: i32, sig: i32) -> io::Result<()> {
+    let rc = unsafe { libc::kill(-pid, sig) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Запуск плагина: fork + setsid + setrlimit(RLIMIT_AS) + chdir + execve.
+/// Возвращает PID ребёнка.
+pub fn spawn_plugin(name: &str, cfg: &SupervisorConfig) -> io::Result<i32> {
+    let exec = plugin_exec_path(name);
+    let workdir = plugin_work_dir(name);
+    fs::create_dir_all(&workdir)?;
+    let _ = fs::set_permissions(&workdir, fs::Permissions::from_mode(0o750));
+
+    let c_exec = CString::new(exec.to_string_lossy().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "bad exec path"))?;
+    let c_work = CString::new(workdir.to_string_lossy().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "bad workdir"))?;
+    let env_pairs = plugin_env(name, &cfg.ctl_socket, &cfg.dns_socket);
+    let c_env: Vec<CString> = env_pairs
+        .iter()
+        .filter_map(|(k, v)| CString::new(format!("{k}={v}")).ok())
+        .collect();
+    let mut env_ptrs: Vec<*const libc::c_char> = c_env.iter().map(|s| s.as_ptr()).collect();
+    env_ptrs.push(std::ptr::null());
+    let arg0 = c_exec.clone();
+    let mut argv: Vec<*const libc::c_char> = vec![arg0.as_ptr(), std::ptr::null()];
+
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if pid == 0 {
+        unsafe {
+            // Новый сеанс/группа для группового SIGTERM/SIGKILL.
+            let _ = libc::setsid();
+            let lim = libc::rlimit {
+                rlim_cur: RLIMIT_AS_BYTES as libc::rlim_t,
+                rlim_max: RLIMIT_AS_BYTES as libc::rlim_t,
+            };
+            let _ = libc::setrlimit(libc::RLIMIT_AS, &lim);
+            let _ = libc::chdir(c_work.as_ptr());
+            libc::execve(c_exec.as_ptr(), argv.as_mut_ptr(), env_ptrs.as_mut_ptr());
+            libc::_exit(127);
+        }
+    }
+    Ok(pid)
+}
+
+#[cfg(test)]
+mod tests;

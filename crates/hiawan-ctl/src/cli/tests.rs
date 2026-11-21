@@ -102,6 +102,15 @@ fn logs_defaults_and_validation() {
 }
 
 #[test]
+fn apply_command() {
+    assert_eq!(parse(&argv(&["apply"])).unwrap(), Command::Apply);
+    assert!(matches!(
+        parse(&argv(&["apply", "extra"])),
+        Err(CliError::ExtraArgs(_))
+    ));
+}
+
+#[test]
 fn warp_parses_all_actions_and_flags() {
     let cmd = parse(&argv(&[
         "warp",
@@ -209,6 +218,7 @@ fn top_level_commands_and_errors() {
         Err(CliError::UnknownCommand(_))
     ));
     assert!(usage().contains("emu <list|check|run|trace>"));
+    assert!(usage().contains("apply"));
     assert!(!usage().contains("gdb-stub"));
 }
 

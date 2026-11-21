@@ -1,0 +1,12 @@
+[package]
+name = "hiawan-plugin-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Minimal std-only SDK for hiawan resident plugins"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

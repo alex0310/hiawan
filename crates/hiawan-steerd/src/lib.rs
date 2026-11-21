@@ -9,9 +9,15 @@ pub mod config;
 pub mod control;
 pub mod dns_ipc;
 pub mod error;
+pub mod fptn_rpc;
+pub mod fptn_runtime;
 pub mod genl;
 pub mod keys;
 pub mod minisig;
+pub mod plugins;
+pub mod rtnetlink;
+pub mod supervisor;
+pub mod supervisor_proc;
 pub mod verifier;
 
 pub use error::VerifyError;

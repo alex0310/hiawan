@@ -40,6 +40,10 @@ fn parses_defaults_and_status() {
         parse_request(r#"{"method":"status"}"#).unwrap(),
         ControlRequest::Status
     );
+    assert_eq!(
+        parse_request(r#"{"method":"apply"}"#).unwrap(),
+        ControlRequest::Apply
+    );
     let req = parse_request(r#"{"method":"get_logs","params":{"min_level":0}}"#).unwrap();
     assert_eq!(
         req,
@@ -96,6 +100,18 @@ fn status_and_error_responses_are_json_rpc() {
     assert_eq!(v["result"]["metrics_listen"], "127.0.0.1:9842");
     assert_eq!(v["result"]["logs_dropped"], 2);
     assert_eq!(v["result"]["version"], env!("CARGO_PKG_VERSION"));
+
+    let a = render_apply_response(true, Some(42), false, "applied");
+    let v: Value = serde_json::from_str(&a).unwrap();
+    assert_eq!(v["result"]["ok"], true);
+    assert_eq!(v["result"]["generation"], 42);
+    assert_eq!(v["result"]["degraded"], false);
+    assert_eq!(v["result"]["message"], "applied");
+    let a = render_apply_response(false, None, true, "bad spec");
+    let v: Value = serde_json::from_str(&a).unwrap();
+    assert_eq!(v["result"]["ok"], false);
+    assert!(v["result"]["generation"].is_null());
+    assert_eq!(v["result"]["degraded"], true);
 
     let e = render_error(ControlError::BadJson);
     let v: Value = serde_json::from_str(&e).unwrap();

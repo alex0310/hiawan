@@ -18,6 +18,7 @@ pub const MAX_LOG_LIMIT: usize = 1000;
 pub enum ControlRequest {
     GetLogs { min_level: u8, limit: usize },
     Status,
+    Apply,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +69,7 @@ pub fn parse_request(line: &str) -> Result<ControlRequest, ControlError> {
             })
         }
         "status" => Ok(ControlRequest::Status),
+        "apply" => Ok(ControlRequest::Apply),
         _ => Err(ControlError::BadMethod),
     }
 }
@@ -112,6 +114,29 @@ pub fn render_status_response(
             "dns_cache_entries": dns_cache_len,
             "metrics_listen": metrics_listen,
             "logs_dropped": log_dropped,
+        }
+    })
+    .to_string()
+}
+
+/// Результат применения спеки/плана (JSON-RPC `apply`).
+/// `ok=false` означает отказ валидации/компиляции или отсутствие спеки;
+/// деградация плагинов отражается в `degraded`/`message`, но `ok` остаётся true
+/// если план принят и состояние не откатывалось.
+pub fn render_apply_response(
+    ok: bool,
+    generation: Option<u32>,
+    degraded: bool,
+    message: &str,
+) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+            "ok": ok,
+            "generation": generation,
+            "degraded": degraded,
+            "message": message,
         }
     })
     .to_string()

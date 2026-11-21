@@ -24,6 +24,8 @@ fn empty_config_is_default() {
     assert_eq!(cfg.log_buffer_kb, 64);
     assert_eq!(cfg.metrics_listen, "127.0.0.1:9842");
     assert_eq!(cfg.genl_family, "HIAWAN_GENL");
+    assert_eq!(cfg.spec_path, "/etc/hiawan/spec.json");
+    assert!(!cfg.allow_unsigned_plugins);
     assert_eq!(cfg.max_inspect_packets, 5);
 }
 
@@ -38,6 +40,8 @@ config hiawan 'main'
     option dns_socket '/tmp/hiawan-test/dns.sock'
     option ctl_socket '/tmp/hiawan-test/ctl.sock'
     option genl_family 'HIAWAN_GENL'
+    option spec_path '/etc/hiawan/custom.json'
+    option allow_unsigned_plugins '1'
     option max_cache_entries '512'
     option min_ttl '30'
     option max_inspect_packets '3'
@@ -50,6 +54,8 @@ config hiawan 'main'
     assert_eq!(cfg.log_buffer_kb, 128);
     assert_eq!(cfg.dns_socket, "/tmp/hiawan-test/dns.sock");
     assert_eq!(cfg.ctl_socket, "/tmp/hiawan-test/ctl.sock");
+    assert_eq!(cfg.spec_path, "/etc/hiawan/custom.json");
+    assert!(cfg.allow_unsigned_plugins);
     assert_eq!(cfg.max_cache_entries, 512);
     assert_eq!(cfg.min_ttl, 30);
     assert_eq!(cfg.max_inspect_packets, 3);
@@ -94,6 +100,10 @@ fn bad_values_report_the_key() {
         ("option log_buffer_kb '257'", "log_buffer_kb"), // выше максимума
         ("option log_buffer_kb '512'", "log_buffer_kb"), // выше максимума (степень двойки)
         ("option log_buffer_kb '1025'", "log_buffer_kb"),
+        (
+            "option allow_unsigned_plugins 'maybe'",
+            "allow_unsigned_plugins",
+        ),
         ("option max_cache_entries 'x'", "max_cache_entries"),
         ("option min_ttl 'x'", "min_ttl"),
         ("option max_inspect_packets 'x'", "max_inspect_packets"),

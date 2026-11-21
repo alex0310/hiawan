@@ -1,0 +1,17 @@
+[package]
+name = "hiawan-plugin-dnsd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Hiawan resident DNS forwarder plugin"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "plugin-dnsd"
+path = "src/main.rs"
+
+[dependencies]
+hiawan-plugin-sdk = { path = "../../crates/hiawan-plugin-sdk" }

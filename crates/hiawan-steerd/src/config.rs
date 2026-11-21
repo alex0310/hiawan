@@ -19,6 +19,7 @@ pub const MAX_LOG_BUFFER_KB: usize = 256;
 pub const DEFAULT_MAX_CACHE_ENTRIES: usize = 4096;
 pub const DEFAULT_MIN_TTL: u64 = 60;
 pub const DEFAULT_MAX_INSPECT_PACKETS: u8 = 5;
+pub const DEFAULT_SPEC_PATH: &str = "/etc/hiawan/spec.json";
 pub const MAX_CONFIG_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +69,8 @@ pub struct DaemonConfig {
     pub dns_socket: String,
     pub ctl_socket: String,
     pub genl_family: String,
+    pub spec_path: String,
+    pub allow_unsigned_plugins: bool,
     pub max_cache_entries: usize,
     pub min_ttl: u64,
     pub max_inspect_packets: u8,
@@ -83,6 +86,8 @@ impl Default for DaemonConfig {
             dns_socket: String::from(DNS_SOCKET_PATH),
             ctl_socket: String::from(DEFAULT_CTL_SOCKET),
             genl_family: String::from(DEFAULT_GENL_FAMILY),
+            spec_path: String::from(DEFAULT_SPEC_PATH),
+            allow_unsigned_plugins: false,
             max_cache_entries: DEFAULT_MAX_CACHE_ENTRIES,
             min_ttl: DEFAULT_MIN_TTL,
             max_inspect_packets: DEFAULT_MAX_INSPECT_PACKETS,
@@ -149,6 +154,14 @@ pub fn parse_config(text: &str) -> Result<DaemonConfig, ConfigError> {
             "dns_socket" => cfg.dns_socket = value.into(),
             "ctl_socket" => cfg.ctl_socket = value.into(),
             "genl_family" => cfg.genl_family = value.into(),
+            "spec_path" => cfg.spec_path = value.into(),
+            "allow_unsigned_plugins" => {
+                cfg.allow_unsigned_plugins =
+                    parse_bool(value).ok_or_else(|| ConfigError::BadValue {
+                        key: "allow_unsigned_plugins",
+                        value: value.into(),
+                    })?;
+            }
             "max_cache_entries" => {
                 cfg.max_cache_entries = value.parse().map_err(|_| ConfigError::BadValue {
                     key: "max_cache_entries",

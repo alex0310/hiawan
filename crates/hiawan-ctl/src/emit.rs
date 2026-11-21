@@ -14,11 +14,7 @@ pub fn emit_nft_with_sets(route_id: u8) -> String {
 pub fn emit_ip_rules(routes: &[(u8, u32, u32)]) -> Vec<String> {
     let converted: Vec<rules::PbrRule> = routes
         .iter()
-        .map(|(route_id, table, priority)| rules::PbrRule {
-            route_id: *route_id,
-            table: *table,
-            priority: *priority,
-        })
+        .map(|(route_id, table, priority)| rules::IpRuleSpec::new(*route_id, *table, *priority))
         .collect();
     rules::render_ip_rules(&converted)
 }
@@ -35,6 +31,11 @@ pub fn render_get_logs_request(min_level: u8, limit: usize) -> String {
         min_level,
         limit
     )
+}
+
+/// `hiawan-ctl apply` → JSON-RPC `apply` к `steerd` (перечитать спеку плагинов).
+pub fn render_apply_request() -> String {
+    String::from("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"apply\"}")
 }
 
 #[cfg(test)]
@@ -82,5 +83,14 @@ mod tests {
         assert_eq!(v["params"]["min_level"], 1);
         assert_eq!(v["params"]["limit"], 100);
         assert_eq!(v["jsonrpc"], "2.0");
+    }
+
+    #[test]
+    fn apply_request_is_json_rpc() {
+        let r = render_apply_request();
+        let v: serde_json::Value = serde_json::from_str(&r).unwrap();
+        assert_eq!(v["method"], "apply");
+        assert_eq!(v["jsonrpc"], "2.0");
+        assert_eq!(v["id"], 1);
     }
 }

@@ -1,32 +1,32 @@
 //! Системная обвязка демона (§25/§26): epoll + timerfd + signalfd,
-//! Generic Netlink к `kmod-hiawan`, UDS DNS/control, TCP метрики.
-//! Ни одного бизнес-решения: все события идут в `hiawan_core::engine`,
+//! Generic Netlink к `kmod-hiawan`, UDS DNS/control, TCP метрики, супервизор
+//! плагинов. Ни одного бизнес-решения: события идут в `hiawan_core::engine`,
 //! ответы — из `control`/`metrics`, логи — в `LogRing`.
+
+#[path = "daemon_sup.rs"]
+mod daemon_sup;
 
 use hiawan_core::engine::{EngineAction, EngineEvent, FiveTuple, SteerEngine, TimerId};
 use hiawan_core::logbuf::{LogLevel, LogRing};
 use hiawan_core::mark;
 use hiawan_core::metrics;
 use hiawan_steerd::config::{parse_config, DaemonConfig};
-use hiawan_steerd::control::{self, ControlRequest};
 use hiawan_steerd::dns_ipc::DnsListener;
 use hiawan_steerd::genl::{GenlClient, PacketEvent, VerdictMsg};
+use hiawan_steerd::supervisor::PluginSupervisor;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::mem::MaybeUninit;
 use std::net::TcpListener;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::Path;
-use std::time::Duration;
 
 const DEFAULT_CONFIG: &str = "/etc/config/hiawan";
 const MAX_EVENTS: usize = 32;
-const IO_TIMEOUT: Duration = Duration::from_secs(2);
-const PURGE_INTERVAL_MS: u64 = 60_000;
+pub(super) const PURGE_INTERVAL_MS: u64 = 60_000;
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     let mut ts = MaybeUninit::<libc::timespec>::uninit();
     if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, ts.as_mut_ptr()) } != 0 {
         return 0;
@@ -82,6 +82,7 @@ fn setup_timer() -> Result<i32, String> {
 }
 
 fn arm_timer(fd: i32, interval_ms: u64) {
+    let ms = interval_ms.max(1);
     let zero = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
@@ -89,8 +90,8 @@ fn arm_timer(fd: i32, interval_ms: u64) {
     let spec = libc::itimerspec {
         it_interval: zero,
         it_value: libc::timespec {
-            tv_sec: (interval_ms / 1000) as i64,
-            tv_nsec: ((interval_ms % 1000) * 1_000_000) as i64,
+            tv_sec: (ms / 1000) as i64,
+            tv_nsec: ((ms % 1000) * 1_000_000) as i64,
         },
     };
     unsafe {
@@ -104,6 +105,8 @@ fn setup_signals() -> Result<i32, String> {
         libc::sigemptyset(&mut set);
         libc::sigaddset(&mut set, libc::SIGTERM);
         libc::sigaddset(&mut set, libc::SIGINT);
+        libc::sigaddset(&mut set, libc::SIGHUP);
+        libc::sigaddset(&mut set, libc::SIGCHLD);
         if libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) != 0 {
             return Err("pthread_sigmask(SIG_BLOCK)".into());
         }
@@ -119,7 +122,7 @@ fn setup_ctl(path: &str) -> Result<UnixListener, String> {
     if let Some(parent) = Path::new(path).parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
     }
-    let _ = fs::remove_file(path); // stale socket после перезапуска
+    let _ = fs::remove_file(path);
     let listener = UnixListener::bind(path).map_err(|e| format!("bind {path}: {e}"))?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o660))
         .map_err(|e| format!("chmod 0660 {path}: {e}"))?;
@@ -136,8 +139,6 @@ fn setup_metrics(cfg: &DaemonConfig) -> Result<TcpListener, String> {
         .next()
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(metrics::METRICS_PORT);
-    // METRICS_ADDR уже включает порт; ТЗ требует только loopback, поэтому
-    // адрес собираем заново из хоста и порта из конфига.
     let addr = format!("127.0.0.1:{port}");
     let listener = TcpListener::bind(&addr).map_err(|e| format!("bind {addr}: {e}"))?;
     listener
@@ -152,9 +153,6 @@ fn feed_packet(
     event: &PacketEvent,
     ring: &mut LogRing,
 ) {
-    // UAPI пока несёт ct_id/порядковый номер/payload; полный 5-tuple появится
-    // вместе с расширением атрибутов. DNS-корреляция по IP работает через
-    // DnsResolved, а DPI-тег — по payload.
     let tuple = FiveTuple {
         src_ip: [0; 16],
         dst_ip: [0; 16],
@@ -190,57 +188,26 @@ fn feed_packet(
     }
 }
 
-fn handle_ctl(
-    listener: &UnixListener,
-    engine: &SteerEngine,
-    ring: &LogRing,
-    genl_ready: bool,
-    metrics_listen: &str,
-) {
-    while let Ok((mut stream, _)) = listener.accept() {
-        let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-        let mut line = String::new();
-        {
-            let mut reader = BufReader::new(&mut stream);
-            if reader.read_line(&mut line).unwrap_or(0) == 0 {
-                continue;
-            }
-        }
-        let response = match control::parse_request(line.trim_end()) {
-            Ok(ControlRequest::GetLogs { min_level, limit }) => {
-                control::render_logs_response(ring, min_level, limit)
-            }
-            Ok(ControlRequest::Status) => control::render_status_response(
-                genl_ready,
-                engine.cache_len(),
-                metrics_listen,
-                ring.dropped(),
-            ),
-            Err(e) => control::render_error(e),
+fn drain_signalfd(fd: i32) -> Vec<libc::signalfd_siginfo> {
+    let mut out = Vec::new();
+    loop {
+        let mut info = MaybeUninit::<libc::signalfd_siginfo>::uninit();
+        let n = unsafe {
+            libc::read(
+                fd,
+                info.as_mut_ptr() as *mut libc::c_void,
+                std::mem::size_of::<libc::signalfd_siginfo>(),
+            )
         };
-        let _ = stream.write_all(response.as_bytes());
+        if n as usize != std::mem::size_of::<libc::signalfd_siginfo>() {
+            break;
+        }
+        out.push(unsafe { info.assume_init() });
     }
+    out
 }
 
-fn handle_metrics(listener: &TcpListener, engine: &mut SteerEngine) {
-    while let Ok((mut stream, _)) = listener.accept() {
-        let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-        let mut head = [0u8; 512];
-        let n = stream.read(&mut head).unwrap_or(0);
-        if !metrics::is_metrics_request(&head[..n]) {
-            continue;
-        }
-        for action in engine.handle(EngineEvent::MetricsScrapeRequested) {
-            if let EngineAction::SendHttpMetricsResponse { body } = action {
-                let response = metrics::render_response(&body);
-                let _ = stream.write_all(&response);
-            }
-        }
-    }
-}
-
-/// Точка входа демона. Ошибки инициализации — exit 1, без «тихого» fail-open
-/// для сокетов (GenlClient отсутствие kmod — допустимый fail-open).
+/// Точка входа демона.
 pub fn run() -> i32 {
     let config_path = std::env::args()
         .nth(1)
@@ -319,15 +286,13 @@ pub fn run() -> i32 {
         },
     );
 
-    // /run/hiawan — общий каталог IPC (dns.sock, ctl.sock, сокеты плагинов).
     if let Err(e) = fs::create_dir_all("/run/hiawan") {
         eprintln!("hiawan-steerd: mkdir /run/hiawan: {e}");
         return 1;
     }
-    let _ = fs::Permissions::from_mode(0o755);
     let _ = fs::set_permissions("/run/hiawan", fs::Permissions::from_mode(0o755));
 
-    let _ = fs::remove_file(&cfg.dns_socket); // stale socket после перезапуска
+    let _ = fs::remove_file(&cfg.dns_socket);
     let dns = match DnsListener::bind(&cfg.dns_socket) {
         Ok(l) => l,
         Err(e) => {
@@ -365,7 +330,13 @@ pub fn run() -> i32 {
         }
     }
 
+    let scfg = daemon_sup::sup_config(&cfg);
+    let mut supervisor = PluginSupervisor::new();
+    supervisor.set_epfd(epfd);
     let mut engine = SteerEngine::new();
+    let mut last_rss_check_ms = now_ms();
+    let _ = daemon_sup::apply_spec(&mut supervisor, &scfg, &mut ring, now_ms());
+
     let mut events = [MaybeUninit::<libc::epoll_event>::uninit(); MAX_EVENTS];
     let mut running = true;
     while running {
@@ -396,9 +367,7 @@ pub fn run() -> i32 {
                                 feed_packet(&mut engine, genl, event, &mut ring);
                             }
                         }
-                        Err(e) => {
-                            log(&mut ring, LogLevel::Warn, &format!("genl recv: {e}"));
-                        }
+                        Err(e) => log(&mut ring, LogLevel::Warn, &format!("genl recv: {e}")),
                     }
                 }
             } else if fd == dfd {
@@ -416,9 +385,17 @@ pub fn run() -> i32 {
                     Err(e) => log(&mut ring, LogLevel::Warn, &format!("dns recv: {e}")),
                 }
             } else if fd == cfd {
-                handle_ctl(&ctl, &engine, &ring, genl_ready, &cfg.metrics_listen);
+                daemon_sup::handle_ctl(
+                    &ctl,
+                    &engine,
+                    &mut ring,
+                    genl_ready,
+                    &cfg.metrics_listen,
+                    &mut supervisor,
+                    &scfg,
+                );
             } else if fd == mfd {
-                handle_metrics(&metrics_listener, &mut engine);
+                daemon_sup::handle_metrics(&metrics_listener, &mut engine);
             } else if fd == timer {
                 let mut buf = [0u8; 8];
                 let _ =
@@ -427,19 +404,46 @@ pub fn run() -> i32 {
                     timer_id: TimerId::CachePurge,
                     now_ms: now,
                 });
-                arm_timer(
-                    timer,
-                    cfg.min_ttl.saturating_mul(1000).max(PURGE_INTERVAL_MS),
+                daemon_sup::handle_tick(
+                    &mut supervisor,
+                    &scfg,
+                    &mut ring,
+                    now,
+                    &mut last_rss_check_ms,
                 );
+                let next =
+                    daemon_sup::next_timer_ms(&cfg, &supervisor, now_ms(), last_rss_check_ms);
+                arm_timer(timer, next);
             } else if fd == signal {
-                let mut buf = [0u8; 128];
-                let _ =
-                    unsafe { libc::read(signal, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
-                log(&mut ring, LogLevel::Info, "SIGTERM/SIGINT: выход");
-                running = false;
+                for info in drain_signalfd(signal) {
+                    let sig = info.ssi_signo as i32;
+                    if sig == libc::SIGCHLD {
+                        daemon_sup::handle_sigchld(&mut supervisor, &mut ring, now_ms());
+                    } else if sig == libc::SIGHUP {
+                        log(&mut ring, LogLevel::Info, "SIGHUP: apply spec");
+                        let _ = daemon_sup::apply_spec(&mut supervisor, &scfg, &mut ring, now_ms());
+                    } else if sig == libc::SIGTERM || sig == libc::SIGINT {
+                        log(&mut ring, LogLevel::Info, "SIGTERM/SIGINT: выход");
+                        running = false;
+                    }
+                }
+            } else if supervisor.fptn_fd() == Some(fd) {
+                let mut sink = |m: &str| {
+                    if m.contains("error") || m.contains("failed") || m.contains("cleaned") {
+                        log(&mut ring, LogLevel::Warn, m);
+                    } else {
+                        log(&mut ring, LogLevel::Info, m);
+                    }
+                };
+                supervisor.handle_fptn_fd(now, &mut sink);
             }
         }
+        // Переоценить таймер после событий (apply/sigchld могут создать дедлайны).
+        let next = daemon_sup::next_timer_ms(&cfg, &supervisor, now_ms(), last_rss_check_ms);
+        arm_timer(timer, next);
     }
+
+    daemon_sup::shutdown_plugins(&mut supervisor, &scfg, &mut ring);
     unsafe {
         libc::close(epfd);
         libc::close(timer);

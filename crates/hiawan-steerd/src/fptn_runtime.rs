@@ -1,0 +1,376 @@
+//! Runtime-интеграция fptn: JSON-RPC клиент + rtnetlink маршруты/правила.
+//! Вызывается из супервизора/демона; без бизнес-решений вне жизненного цикла fptn.
+
+use crate::fptn_rpc::{FptnEvent, FptnRpcClient, FptnStartResult};
+use crate::plugins::FptnPluginConfig;
+use crate::rtnetlink::{self, Rtnetlink};
+use std::os::unix::io::RawFd;
+use std::path::PathBuf;
+use std::string::String;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FptnPhase {
+    Idle,
+    WaitingSocket,
+    Connecting,
+    Starting,
+    Running,
+    Stopping,
+    Failed,
+}
+
+#[derive(Debug)]
+pub struct FptnRuntime {
+    pub cfg: Option<FptnPluginConfig>,
+    pub client: FptnRpcClient,
+    pub phase: FptnPhase,
+    pub tun: Option<String>,
+    pub has_ipv6: bool,
+    pub pending_start_id: Option<u64>,
+    pub pending_stop_id: Option<u64>,
+    pub next_connect_ms: u64,
+    pub epfd: Option<RawFd>,
+    pub registered_fd: Option<RawFd>,
+}
+
+impl FptnRuntime {
+    pub fn new(sock_path: PathBuf) -> Self {
+        FptnRuntime {
+            cfg: None,
+            client: FptnRpcClient::new(sock_path),
+            phase: FptnPhase::Idle,
+            tun: None,
+            has_ipv6: false,
+            pending_start_id: None,
+            pending_stop_id: None,
+            next_connect_ms: 0,
+            epfd: None,
+            registered_fd: None,
+        }
+    }
+
+    pub fn set_epfd(&mut self, epfd: RawFd) {
+        self.epfd = Some(epfd);
+    }
+
+    pub fn desired_fd(&self) -> Option<RawFd> {
+        self.client.fd()
+    }
+
+    pub fn sync_epoll(&mut self, log: &mut dyn FnMut(&str)) {
+        let Some(epfd) = self.epfd else { return };
+        let desired = self.client.fd();
+        if self.registered_fd == desired {
+            if let Some(fd) = desired {
+                // update events for EPOLLOUT if needed
+                let mut ev: libc::epoll_event = unsafe { std::mem::zeroed() };
+                ev.events = (libc::EPOLLIN | libc::EPOLLERR | libc::EPOLLHUP) as u32;
+                if self.client.connecting || self.client.wants_write() {
+                    ev.events |= libc::EPOLLOUT as u32;
+                }
+                ev.u64 = fd as u64;
+                unsafe { libc::epoll_ctl(epfd, libc::EPOLL_CTL_MOD, fd, &mut ev) };
+            }
+            return;
+        }
+        if let Some(old) = self.registered_fd.take() {
+            unsafe { libc::epoll_ctl(epfd, libc::EPOLL_CTL_DEL, old, std::ptr::null_mut()) };
+        }
+        if let Some(fd) = desired {
+            let mut ev: libc::epoll_event = unsafe { std::mem::zeroed() };
+            ev.events = (libc::EPOLLIN | libc::EPOLLERR | libc::EPOLLHUP | libc::EPOLLOUT) as u32;
+            ev.u64 = fd as u64;
+            let rc = unsafe { libc::epoll_ctl(epfd, libc::EPOLL_CTL_ADD, fd, &mut ev) };
+            if rc != 0 {
+                log(&format!(
+                    "fptn: epoll add fd={fd}: {}",
+                    std::io::Error::last_os_error()
+                ));
+            } else {
+                self.registered_fd = Some(fd);
+            }
+        }
+    }
+
+    pub fn configure(&mut self, cfg: Option<FptnPluginConfig>) {
+        self.cfg = cfg;
+    }
+
+    pub fn on_plugin_started(&mut self, now_ms: u64, log: &mut dyn FnMut(&str)) {
+        if self.cfg.is_none() {
+            return;
+        }
+        self.phase = FptnPhase::WaitingSocket;
+        self.next_connect_ms = now_ms;
+        self.pending_start_id = None;
+        self.pending_stop_id = None;
+        self.tun = None;
+        self.has_ipv6 = false;
+        self.client.close();
+        self.sync_epoll(log);
+    }
+
+    pub fn on_plugin_stopping(&mut self, rt: &mut Rtnetlink, log: &mut dyn FnMut(&str)) {
+        if matches!(self.phase, FptnPhase::Idle) {
+            return;
+        }
+        // Try graceful stop if connected.
+        if self.client.connected {
+            let _ = self.client.send_stop();
+            let _ = self.client.flush_write();
+            self.phase = FptnPhase::Stopping;
+        }
+        self.cleanup_routes(rt, log);
+        self.client.close();
+        self.sync_epoll(log);
+        self.phase = FptnPhase::Idle;
+        self.pending_start_id = None;
+        self.pending_stop_id = None;
+    }
+
+    pub fn tick(&mut self, now_ms: u64, log: &mut dyn FnMut(&str)) {
+        if self.cfg.is_none() {
+            return;
+        }
+        if matches!(self.phase, FptnPhase::WaitingSocket | FptnPhase::Failed)
+            && now_ms >= self.next_connect_ms
+        {
+            match self.client.try_connect() {
+                Ok(true) => {
+                    self.phase = if self.client.connected {
+                        FptnPhase::Starting
+                    } else {
+                        FptnPhase::Connecting
+                    };
+                    self.sync_epoll(log);
+                    if self.client.connected {
+                        self.send_start(log);
+                    }
+                }
+                Ok(false) => {
+                    self.next_connect_ms = now_ms.saturating_add(1000);
+                }
+                Err(e) => {
+                    log(&format!("fptn: connect: {e}"));
+                    self.next_connect_ms = now_ms.saturating_add(1000);
+                }
+            }
+        }
+        self.sync_epoll(log);
+    }
+
+    fn send_start(&mut self, log: &mut dyn FnMut(&str)) {
+        let Some(cfg) = self.cfg.clone() else { return };
+        match self
+            .client
+            .send_start(&cfg.access_token, &cfg.vpn_dns, cfg.fwmark())
+        {
+            Ok(id) => {
+                self.pending_start_id = Some(id);
+                self.phase = FptnPhase::Starting;
+                if let Err(e) = self.client.flush_write() {
+                    log(&format!("fptn: send start: {e}"));
+                }
+            }
+            Err(e) => {
+                log(&format!("fptn: send start: {e}"));
+                self.phase = FptnPhase::Failed;
+                self.next_connect_ms = 0;
+            }
+        }
+    }
+
+    pub fn handle_fd_event(&mut self, rt: &mut Rtnetlink, now_ms: u64, log: &mut dyn FnMut(&str)) {
+        if self.client.fd().is_none() {
+            return;
+        }
+        if self.client.connecting {
+            match self.client.finish_connect() {
+                Ok(true) => {
+                    log("fptn: rpc connected");
+                    self.send_start(log);
+                }
+                Ok(false) => {
+                    self.phase = FptnPhase::WaitingSocket;
+                    self.next_connect_ms = now_ms.saturating_add(1000);
+                    self.sync_epoll(log);
+                    return;
+                }
+                Err(e) => {
+                    log(&format!("fptn: connect finish: {e}"));
+                    self.phase = FptnPhase::WaitingSocket;
+                    self.next_connect_ms = now_ms.saturating_add(1000);
+                    self.sync_epoll(log);
+                    return;
+                }
+            }
+        }
+        if self.client.wants_write() {
+            if let Err(e) = self.client.flush_write() {
+                log(&format!("fptn: write: {e}"));
+                self.on_rpc_lost(rt, now_ms, log);
+                return;
+            }
+        }
+        match self.client.read_events() {
+            Ok(events) => {
+                for ev in events {
+                    self.handle_event(ev, rt, now_ms, log);
+                }
+            }
+            Err(e) => {
+                log(&format!("fptn: read: {e}"));
+                self.on_rpc_lost(rt, now_ms, log);
+                return;
+            }
+        }
+        self.sync_epoll(log);
+    }
+
+    fn handle_event(
+        &mut self,
+        ev: FptnEvent,
+        rt: &mut Rtnetlink,
+        now_ms: u64,
+        log: &mut dyn FnMut(&str),
+    ) {
+        match ev {
+            FptnEvent::StartOk { id, result } => {
+                if self.pending_start_id != Some(id) {
+                    return;
+                }
+                self.pending_start_id = None;
+                self.on_start_ok(result, rt, log);
+            }
+            FptnEvent::StopOk { .. } => {
+                self.pending_stop_id = None;
+            }
+            FptnEvent::StatusOk { .. } => {}
+            FptnEvent::State(n) => {
+                log(&format!("fptn: state {}", n.state));
+                match n.state.as_str() {
+                    "connected" => {
+                        if let Some(tun) = n.tun.clone() {
+                            let changed = self.tun.as_deref() != Some(&tun);
+                            self.tun = Some(tun.clone());
+                            self.has_ipv6 = n.ipv6.is_some() || self.has_ipv6;
+                            if changed {
+                                self.apply_routes(rt, &tun, log);
+                            }
+                        }
+                        self.phase = FptnPhase::Running;
+                    }
+                    "error" => {
+                        log(&format!("fptn: error state: {:?}", n.reason));
+                        self.cleanup_routes(rt, log);
+                        self.phase = FptnPhase::Failed;
+                        self.next_connect_ms = now_ms.saturating_add(1000);
+                    }
+                    "reconnecting" => {
+                        // keep routes until error/stop; tun may change later
+                    }
+                    _ => {}
+                }
+            }
+            FptnEvent::Stats(_) => {
+                // Метрики/прокси — в supervisor/daemon при необходимости.
+            }
+            FptnEvent::Error { error, .. } => {
+                log(&format!("fptn: rpc error: {error}"));
+                self.cleanup_routes(rt, log);
+                self.phase = FptnPhase::Failed;
+                self.next_connect_ms = now_ms.saturating_add(1000);
+            }
+        }
+    }
+
+    fn on_start_ok(
+        &mut self,
+        result: FptnStartResult,
+        rt: &mut Rtnetlink,
+        log: &mut dyn FnMut(&str),
+    ) {
+        if result.tun.is_empty() || (result.ipv4.is_none() && result.ipv6.is_none()) {
+            log("fptn: start result missing tun/ip, not applying routes");
+            self.phase = FptnPhase::Failed;
+            return;
+        }
+        self.tun = Some(result.tun.clone());
+        self.has_ipv6 = result.ipv6.is_some();
+        self.apply_routes(rt, &result.tun, log);
+        self.phase = FptnPhase::Running;
+    }
+
+    fn apply_routes(&mut self, rt: &mut Rtnetlink, tun: &str, log: &mut dyn FnMut(&str)) {
+        let Some(cfg) = self.cfg.clone() else { return };
+        match rtnetlink::apply_fptn_routing(rt, &cfg, tun, self.has_ipv6) {
+            Ok(()) => log(&format!(
+                "fptn: routes applied tun={tun} table={}",
+                cfg.table()
+            )),
+            Err(e) => log(&format!("fptn: route apply failed: {e}")),
+        }
+    }
+
+    pub fn cleanup_routes(&mut self, rt: &mut Rtnetlink, log: &mut dyn FnMut(&str)) {
+        let Some(cfg) = self.cfg.clone() else { return };
+        if self.tun.is_some()
+            || matches!(
+                self.phase,
+                FptnPhase::Running | FptnPhase::Starting | FptnPhase::Stopping | FptnPhase::Failed
+            )
+        {
+            rtnetlink::cleanup_fptn_routing(rt, &cfg, self.tun.as_deref(), self.has_ipv6);
+            log(&format!("fptn: routes cleaned up table={}", cfg.table()));
+        }
+        self.tun = None;
+        self.has_ipv6 = false;
+    }
+
+    fn on_rpc_lost(&mut self, rt: &mut Rtnetlink, now_ms: u64, log: &mut dyn FnMut(&str)) {
+        self.cleanup_routes(rt, log);
+        self.client.close();
+        self.sync_epoll(log);
+        if self.cfg.is_some() {
+            self.phase = FptnPhase::WaitingSocket;
+            self.next_connect_ms = now_ms.saturating_add(1000);
+        } else {
+            self.phase = FptnPhase::Idle;
+        }
+    }
+
+    pub fn on_plugin_crash(&mut self, rt: &mut Rtnetlink, now_ms: u64, log: &mut dyn FnMut(&str)) {
+        log("fptn: plugin crash/exit, cleaning routes");
+        self.cleanup_routes(rt, log);
+        self.client.close();
+        self.sync_epoll(log);
+        self.pending_start_id = None;
+        self.pending_stop_id = None;
+        if self.cfg.is_some() {
+            self.phase = FptnPhase::WaitingSocket;
+            self.next_connect_ms = now_ms.saturating_add(1000);
+        } else {
+            self.phase = FptnPhase::Idle;
+        }
+    }
+
+    pub fn shutdown(&mut self, rt: &mut Rtnetlink, log: &mut dyn FnMut(&str)) {
+        if self.client.connected {
+            let _ = self.client.send_stop();
+            let _ = self.client.flush_write();
+        }
+        self.cleanup_routes(rt, log);
+        self.client.close();
+        self.sync_epoll(log);
+        self.phase = FptnPhase::Idle;
+    }
+}
+
+impl Default for FptnRuntime {
+    fn default() -> Self {
+        Self::new(crate::plugins::plugin_socket_path("fptn"))
+    }
+}
+
+#[cfg(test)]
+mod tests;

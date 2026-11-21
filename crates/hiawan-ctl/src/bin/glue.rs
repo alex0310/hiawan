@@ -34,6 +34,7 @@ pub fn execute(cmd: Command) -> i32 {
             0
         }
         Command::Logs { min_level, limit } => ctl_logs(min_level, limit),
+        Command::Apply => ctl_apply(),
         Command::Warp {
             action,
             profile,
@@ -80,6 +81,28 @@ fn ctl_logs(min_level: u8, limit: usize) -> i32 {
         Ok(line) => {
             println!("{}", line.trim_end());
             0
+        }
+        Err(e) => {
+            eprintln!("hiawan-ctl: {e}");
+            1
+        }
+    }
+}
+
+/// JSON-RPC `apply` к `steerd` — перечитать и применить спеку плагинов.
+fn ctl_apply() -> i32 {
+    let req = emit::render_apply_request();
+    let socket =
+        std::env::var("HIAWAN_CTL_SOCKET").unwrap_or_else(|_| cli::DEFAULT_CTL_SOCKET.to_string());
+    match rpc(&req, &socket) {
+        Ok(line) => {
+            println!("{}", line.trim_end());
+            // Ненулевой код при явном отказе apply (ok=false) в ответе.
+            if line.contains("\"ok\":false") {
+                1
+            } else {
+                0
+            }
         }
         Err(e) => {
             eprintln!("hiawan-ctl: {e}");

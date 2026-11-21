@@ -1,6 +1,13 @@
 [workspace]
 resolver = "2"
-members = ["crates/hiawan-core", "crates/hiawan-steerd", "crates/hiawan-ctl"]
+members = [
+  "crates/hiawan-core",
+  "crates/hiawan-steerd",
+  "crates/hiawan-ctl",
+  "crates/hiawan-plugin-sdk",
+  "plugins/plugin-dnsd",
+  "plugins/plugin-fptn",
+]
 
 [workspace.package]
 version = "0.1.0"

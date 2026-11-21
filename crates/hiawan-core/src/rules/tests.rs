@@ -158,39 +158,15 @@ fn kmod_stub_produces_comment_instead_of_queue() {
 
 #[test]
 fn pbr_fwmark_uses_route_shift() {
-    let r = PbrRule {
-        route_id: 1,
-        table: 101,
-        priority: 1000,
-    };
+    let r = IpRuleSpec::new(1, 101, 1000);
     assert_eq!(r.fwmark(), 0x0001_0000);
-    assert_eq!(
-        PbrRule {
-            route_id: 255,
-            table: 1,
-            priority: 1
-        }
-        .fwmark(),
-        0x00FF_0000
-    );
-    assert_eq!(
-        PbrRule {
-            route_id: 0,
-            table: 1,
-            priority: 1
-        }
-        .fwmark(),
-        0
-    );
+    assert_eq!(IpRuleSpec::new(255, 1, 1).fwmark(), 0x00FF_0000);
+    assert_eq!(IpRuleSpec::new(0, 1, 1).fwmark(), 0);
 }
 
 #[test]
 fn ip_rule_has_mandatory_mask_for_v4_and_v6() {
-    let r = PbrRule {
-        route_id: 1,
-        table: 101,
-        priority: 1000,
-    };
+    let r = IpRuleSpec::new(1, 101, 1000);
     let v4 = render_ip_rule(&r);
     let v6 = render_ip6_rule(&r);
     assert_eq!(
@@ -208,18 +184,7 @@ fn ip_rule_has_mandatory_mask_for_v4_and_v6() {
 
 #[test]
 fn render_ip_rules_emits_v4_then_v6_for_each_route() {
-    let rules = [
-        PbrRule {
-            route_id: 1,
-            table: 101,
-            priority: 1000,
-        },
-        PbrRule {
-            route_id: 2,
-            table: 102,
-            priority: 1010,
-        },
-    ];
+    let rules = [IpRuleSpec::new(1, 101, 1000), IpRuleSpec::new(2, 102, 1010)];
     let out = render_ip_rules(&rules);
     assert_eq!(out.len(), 4);
     assert!(out[0].starts_with("ip rule add fwmark 0x00010000"));
@@ -333,4 +298,37 @@ fn dnsmasq_nftset_uses_canonical_openwrt_format() {
     let s6 = render_dnsmasq_nftset(&["a.example"], 6, "hiawan", NFT_SET_V6);
     assert_eq!(s6, "nftset=/a.example/6#inet#hiawan#hiawan_v6");
     assert!(render_dnsmasq_nftset(&[], 4, "hiawan", NFT_SET_V4).is_empty());
+}
+
+#[test]
+fn ip_rule_spec_new_and_mask() {
+    let r = IpRuleSpec::new(1, 101, 1000);
+    assert_eq!(r.route_id, 1);
+    assert_eq!(r.table, 101);
+    assert_eq!(r.priority, 1000);
+    assert_eq!(r.fwmark_mask, mark::HIAWAN_ROUTE_MASK);
+    assert_eq!(r.fwmark(), mark::fwmark_for_route(1));
+    let text = render_ip_rule(&r);
+    assert!(text.contains("/0x00ff0000"));
+}
+
+#[test]
+fn route_spec_helpers_and_render() {
+    let v4 = RouteSpec::default_v4(101, "wg_warp");
+    let v6 = RouteSpec::default_v6(101, "wg_warp");
+    assert_eq!(v4.family, RouteFamily::V4);
+    assert_eq!(v6.family, RouteFamily::V6);
+    assert_eq!(v4.dst, "default");
+    assert_eq!(
+        render_route(&v4),
+        "ip route replace default dev wg_warp table 101"
+    );
+    assert_eq!(
+        render_route(&v6),
+        "ip -6 route replace default dev wg_warp table 101"
+    );
+    let all = render_routes(&[v4, v6]);
+    assert_eq!(all.len(), 2);
+    assert!(all[0].starts_with("ip route replace"));
+    assert!(all[1].starts_with("ip -6 route replace"));
 }

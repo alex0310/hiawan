@@ -29,6 +29,9 @@ pub use logbuf::{LogEntry, LogLevel, LogRing};
 pub use mark::{apply_mark, HIAWAN_MARK_MASK};
 pub use model::{OutputKind, Pick, Spec};
 pub use plan::{CompilePlan, PlanAction};
-pub use rules::{render_ip_rules, render_nftables, DEFAULT_NFT};
+pub use rules::{
+    render_ip_rules, render_nftables, render_route, render_routes, IpRuleSpec, RouteFamily,
+    RouteSpec, DEFAULT_NFT,
+};
 pub use spec::{parse_spec, SpecError};
 pub use verdict::{apply_verdict, Verdict};

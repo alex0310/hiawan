@@ -64,6 +64,8 @@ pub enum Command {
         min_level: u8,
         limit: usize,
     },
+    /// Перечитать и применить спеку плагинов через control-сокет steerd.
+    Apply,
     Warp {
         action: WarpAction,
         profile: String,
@@ -220,6 +222,10 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
                 limit,
             }
         }
+        "apply" => {
+            a.finish("apply")?;
+            Command::Apply
+        }
         "warp" => {
             let action = a
                 .take_first()
@@ -272,7 +278,7 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
 }
 
 pub fn usage() -> &'static str {
-    "hiawan-ctl <emit-nft|emit-ip-rules|logs|warp|emu|help|version> [options]\n  emit-nft [--route ID] [--check]    сгенерировать nftables (--check: nft -c -f -)\n  emit-ip-rules [--v4-table N] [--v6-table N]\n  logs [--min-level 0..3] [--limit N]\n  warp <register|up|down|status|scan> [--profile P] [--license K] [--obfuscation] [--apply]\n  emu <list|check|run|trace> [--profile ID] [--json] [-- <QEMU args>]\n  --json                              JSON в stdout (CI)\n  -s -S для QEMU передаются после `--` в `emu run`"
+    "hiawan-ctl <emit-nft|emit-ip-rules|logs|apply|warp|emu|help|version> [options]\n  emit-nft [--route ID] [--check]    сгенерировать nftables (--check: nft -c -f -)\n  emit-ip-rules [--v4-table N] [--v6-table N]\n  logs [--min-level 0..3] [--limit N]\n  apply                               перечитать и применить спеку плагинов\n  warp <register|up|down|status|scan> [--profile P] [--license K] [--obfuscation] [--apply]\n  emu <list|check|run|trace> [--profile ID] [--json] [-- <QEMU args>]\n  --json                              JSON в stdout (CI)\n  -s -S для QEMU передаются после `--` в `emu run`"
 }
 
 /// Одинарные кавычки для `sh -c`: тело JSON и URL не должны интерпретироваться.

@@ -1,0 +1,163 @@
+use super::*;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
+use std::thread;
+use std::time::Duration;
+
+fn tmp_sock(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("hiawan-fptn-rpc-{}-{}", name, std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let p = dir.join("fptn.sock");
+    let _ = std::fs::remove_file(&p);
+    p
+}
+
+fn recv_line(stream: &mut std::os::unix::net::UnixStream) -> String {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut r = BufReader::new(stream);
+    let mut line = String::new();
+    r.read_line(&mut line).unwrap();
+    line
+}
+
+#[test]
+fn connect_missing_returns_false() {
+    let p = tmp_sock("missing");
+    let mut c = FptnRpcClient::new(&p);
+    assert!(!c.try_connect().unwrap());
+    assert!(c.fd().is_none());
+    assert!(!c.connected);
+}
+
+#[test]
+fn start_stop_status_roundtrip_and_notifications() {
+    let p = tmp_sock("rt");
+    let listener = UnixListener::bind(&p).unwrap();
+    let mut client = FptnRpcClient::new(&p);
+    assert!(client.try_connect().unwrap());
+    assert!(client.connected);
+
+    let (mut server, _) = listener.accept().unwrap();
+    server.set_nonblocking(false).unwrap();
+
+    // start
+    let id = client
+        .send_start("tok", &["10.0.0.1".to_string()], 0x0001_0000)
+        .unwrap();
+    client.flush_write().unwrap();
+    let req = recv_line(&mut server);
+    let v: Value = serde_json::from_str(req.trim()).unwrap();
+    assert_eq!(v["method"], "fptn.start");
+    assert_eq!(v["id"], id);
+    assert_eq!(v["params"]["access_token"], "tok");
+    assert_eq!(v["params"]["fwmark"], 65536);
+    let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"tun\":\"tun-fptn0\",\"ipv4\":\"10.255.0.2/24\",\"ipv6\":null,\"peer\":\"203.0.113.10:443\",\"dns\":[\"10.255.255.1\"]}}}}\n");
+    server.write_all(resp.as_bytes()).unwrap();
+    // notifications
+    server.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"fptn.state\",\"params\":{\"state\":\"connected\",\"tun\":\"tun-fptn0\",\"ipv4\":\"10.255.0.2/24\",\"ipv6\":null,\"reason\":null}}\n").unwrap();
+    server.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"fptn.stats\",\"params\":{\"rx_bytes\":1024,\"tx_bytes\":512}}\n").unwrap();
+    server.flush().unwrap();
+
+    // read events (may need retry for non-blocking)
+    let mut events = Vec::new();
+    for _ in 0..50 {
+        match client.read_events() {
+            Ok(mut ev) => events.append(&mut ev),
+            Err(FptnRpcError::Io(_)) => break,
+            Err(e) => panic!("{e}"),
+        }
+        if events.len() >= 3 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(events.iter().any(|e| matches!(e, FptnEvent::StartOk { result, .. } if result.tun == "tun-fptn0" && result.ipv4.as_deref() == Some("10.255.0.2/24"))));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, FptnEvent::State(s) if s.state == "connected")));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, FptnEvent::Stats(s) if s.rx_bytes == 1024 && s.tx_bytes == 512)));
+
+    // stop
+    let id2 = client.send_stop().unwrap();
+    client.flush_write().unwrap();
+    let req2 = recv_line(&mut server);
+    let v2: Value = serde_json::from_str(req2.trim()).unwrap();
+    assert_eq!(v2["method"], "fptn.stop");
+    let resp2 = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id2},\"result\":{{\"stopped\":true}}}}\n");
+    server.write_all(resp2.as_bytes()).unwrap();
+    server.flush().unwrap();
+    let mut stop_ok = false;
+    for _ in 0..50 {
+        if let Ok(ev) = client.read_events() {
+            if ev
+                .iter()
+                .any(|e| matches!(e, FptnEvent::StopOk { stopped: true, .. }))
+            {
+                stop_ok = true;
+                break;
+            }
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(stop_ok);
+
+    // status
+    let id3 = client.send_status().unwrap();
+    client.flush_write().unwrap();
+    let _ = recv_line(&mut server);
+    let resp3 = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id3},\"result\":{{\"state\":\"connected\",\"tun\":\"tun-fptn0\",\"ipv4\":\"10.255.0.2/24\",\"ipv6\":null,\"peer\":\"203.0.113.10:443\",\"rx_bytes\":1,\"tx_bytes\":2,\"uptime_sec\":42}}}}\n");
+    server.write_all(resp3.as_bytes()).unwrap();
+    server.flush().unwrap();
+    let mut status_ok = false;
+    for _ in 0..50 {
+        if let Ok(ev) = client.read_events() {
+            if ev
+                .iter()
+                .any(|e| matches!(e, FptnEvent::StatusOk { status, .. } if status.uptime_sec == 42))
+            {
+                status_ok = true;
+                break;
+            }
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(status_ok);
+    let _ = std::fs::remove_file(&p);
+}
+
+#[test]
+fn parse_errors_and_unknown() {
+    let e = parse_event("not json");
+    assert!(matches!(
+        e,
+        FptnEvent::Error {
+            error: FptnRpcError::BadJson,
+            ..
+        }
+    ));
+    let e = parse_event("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-1,\"message\":\"x\"}}");
+    assert!(matches!(
+        e,
+        FptnEvent::Error {
+            id: Some(1),
+            error: FptnRpcError::Remote { .. }
+        }
+    ));
+    let e = parse_event("{\"jsonrpc\":\"2.0\",\"method\":\"fptn.unknown\",\"params\":{}}");
+    assert!(matches!(e, FptnEvent::Error { .. }));
+}
+
+#[test]
+fn send_when_not_connected_fails() {
+    let mut c = FptnRpcClient::new("/tmp/nope-fptn.sock");
+    assert!(matches!(
+        c.send_start("t", &[], 0),
+        Err(FptnRpcError::NotConnected)
+    ));
+    assert!(matches!(c.send_stop(), Err(FptnRpcError::NotConnected)));
+    assert!(matches!(c.send_status(), Err(FptnRpcError::NotConnected)));
+}

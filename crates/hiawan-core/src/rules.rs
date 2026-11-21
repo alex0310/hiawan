@@ -54,17 +54,73 @@ pub const DEFAULT_NFT: NftConfig = NftConfig {
     },
 };
 
-/// Одно правило PBR: `route_id` → таблица `table` с приоритетом `priority`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PbrRule {
+/// Декларативное правило PBR (ip rule / rtnetlink RTM_*RULE).
+/// Единый источник истины для `hiawan-ctl` (текст) и `steerd` (rtnetlink).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct IpRuleSpec {
+    /// Маршрутный ID (8 бит, fwmark = route_id << 16). 0 = не правило PBR.
     pub route_id: u8,
+    /// Целевая таблица маршрутизации.
     pub table: u32,
+    /// Приоритет ip rule.
     pub priority: u32,
+    /// Маска fwmark; по умолчанию `HIAWAN_ROUTE_MASK` (0x00ff0000).
+    pub fwmark_mask: u32,
 }
 
-impl PbrRule {
+impl IpRuleSpec {
+    pub fn new(route_id: u8, table: u32, priority: u32) -> IpRuleSpec {
+        IpRuleSpec {
+            route_id,
+            table,
+            priority,
+            fwmark_mask: mark::HIAWAN_ROUTE_MASK,
+        }
+    }
+
     pub fn fwmark(&self) -> u32 {
         mark::fwmark_for_route(self.route_id)
+    }
+}
+
+/// Совместимость со старым именем.
+pub type PbrRule = IpRuleSpec;
+
+/// Декларативный маршрут (ip route / rtnetlink RTM_*ROUTE).
+/// `dev` — имя интерфейса; `steerd` разрешает его в ifindex при отправке rtnetlink.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RouteSpec {
+    pub family: RouteFamily,
+    pub table: u32,
+    pub dev: String,
+    /// Префикс назначения; `default` для маршрута по умолчанию.
+    pub dst: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteFamily {
+    V4,
+    V6,
+}
+
+impl RouteSpec {
+    pub fn default_v4(table: u32, dev: impl Into<String>) -> RouteSpec {
+        RouteSpec {
+            family: RouteFamily::V4,
+            table,
+            dev: dev.into(),
+            dst: "default".into(),
+        }
+    }
+
+    pub fn default_v6(table: u32, dev: impl Into<String>) -> RouteSpec {
+        RouteSpec {
+            family: RouteFamily::V6,
+            table,
+            dev: dev.into(),
+            dst: "default".into(),
+        }
     }
 }
 
@@ -146,34 +202,52 @@ pub fn render_nftables(config: &NftConfig) -> String {
 
 /// `ip rule add fwmark <route_id << 16>/0x00ff0000 lookup <table> pref <p>`.
 /// Маска `/0x00ff0000` ОБЯЗАТЕЛЬНА: иначе чужие биты fwmark испортят выбор.
-pub fn render_ip_rule(rule: &PbrRule) -> String {
+pub fn render_ip_rule(rule: &IpRuleSpec) -> String {
     format!(
         "ip rule add fwmark {}/{} lookup {} pref {}",
         hex(rule.fwmark()),
-        hex(mark::HIAWAN_ROUTE_MASK),
+        hex(rule.fwmark_mask),
         rule.table,
         rule.priority
     )
 }
 
-pub fn render_ip6_rule(rule: &PbrRule) -> String {
+pub fn render_ip6_rule(rule: &IpRuleSpec) -> String {
     format!(
         "ip -6 rule add fwmark {}/{} lookup {} pref {}",
         hex(rule.fwmark()),
-        hex(mark::HIAWAN_ROUTE_MASK),
+        hex(rule.fwmark_mask),
         rule.table,
         rule.priority
     )
 }
 
 /// Пара правил (IPv4 + IPv6) на каждый маршрут, в фиксированном порядке.
-pub fn render_ip_rules(rules: &[PbrRule]) -> Vec<String> {
+pub fn render_ip_rules(rules: &[IpRuleSpec]) -> Vec<String> {
     let mut out = Vec::with_capacity(rules.len() * 2);
     for rule in rules {
         out.push(render_ip_rule(rule));
         out.push(render_ip6_rule(rule));
     }
     out
+}
+
+/// Текстовое представление декларативного маршрута (для CLI/отладки).
+pub fn render_route(route: &RouteSpec) -> String {
+    match route.family {
+        RouteFamily::V4 => format!(
+            "ip route replace {} dev {} table {}",
+            route.dst, route.dev, route.table
+        ),
+        RouteFamily::V6 => format!(
+            "ip -6 route replace {} dev {} table {}",
+            route.dst, route.dev, route.table
+        ),
+    }
+}
+
+pub fn render_routes(routes: &[RouteSpec]) -> Vec<String> {
+    routes.iter().map(render_route).collect()
 }
 
 // --- Динамические nft set для пассивного канала DNS (§21) -----------------

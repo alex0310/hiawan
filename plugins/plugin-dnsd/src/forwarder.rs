@@ -1,0 +1,286 @@
+//! UDP DNS forwarder: listen -> upstream -> dns.sock NDJSON -> client.
+
+use crate::config::DnsdConfig;
+use crate::dns_wire;
+use hiawan_plugin_sdk::json;
+use hiawan_plugin_sdk::signal;
+use hiawan_plugin_sdk::uds::UdsNdjsonClient;
+use std::io;
+use std::net::{SocketAddr, UdpSocket};
+use std::time::Duration;
+
+pub const READ_TIMEOUT_MS: u64 = 500;
+pub const UPSTREAM_TIMEOUT_MS: u64 = 2000;
+
+#[derive(Debug)]
+pub enum RunError {
+    Io(io::Error),
+    Config(String),
+}
+
+impl std::fmt::Display for RunError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RunError::Io(e) => write!(f, "io: {e}"),
+            RunError::Config(e) => write!(f, "config: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for RunError {}
+
+pub struct Forwarder {
+    pub cfg: DnsdConfig,
+    pub dns_sock_path: String,
+}
+
+impl Forwarder {
+    pub fn new(cfg: DnsdConfig, dns_sock_path: String) -> Self {
+        Forwarder { cfg, dns_sock_path }
+    }
+
+    pub fn bind(&self) -> io::Result<UdpSocket> {
+        let sock = UdpSocket::bind(self.cfg.listen)?;
+        sock.set_read_timeout(Some(Duration::from_millis(READ_TIMEOUT_MS)))?;
+        Ok(sock)
+    }
+
+    /// Обработать один DNS-запрос: форвард к upstream, парсинг ответа, NDJSON в dns.sock, ответ клиенту.
+    pub fn handle_query(
+        &self,
+        sock: &UdpSocket,
+        buf: &[u8],
+        src: SocketAddr,
+        dns_client: &mut UdsNdjsonClient,
+    ) -> io::Result<()> {
+        let resp = self.forward_upstream(buf)?;
+        if let Some(resp) = resp {
+            self.report_answer(&resp, dns_client);
+            sock.send_to(&resp, src)?;
+        }
+        Ok(())
+    }
+
+    fn forward_upstream(&self, query: &[u8]) -> io::Result<Option<Vec<u8>>> {
+        let upstream = match self.cfg.upstreams.first() {
+            Some(u) => *u,
+            None => return Ok(None),
+        };
+        let us = UdpSocket::bind(bind_any_for(upstream))?;
+        us.set_read_timeout(Some(Duration::from_millis(UPSTREAM_TIMEOUT_MS)))?;
+        us.send_to(query, upstream)?;
+        let mut buf = vec![0u8; dns_wire::MAX_DNS_UDP];
+        match us.recv_from(&mut buf) {
+            Ok((n, _)) => {
+                buf.truncate(n);
+                Ok(Some(buf))
+            }
+            Err(e)
+                if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn report_answer(&self, resp: &[u8], dns_client: &mut UdsNdjsonClient) {
+        let Ok(ans) = dns_wire::parse_answer(resp) else {
+            return;
+        };
+        if ans.ips.is_empty() && ans.rcode == 0 {
+            // no A/AAAA answers - still report domain/rcode? spec says ips[...] present; skip empty success
+        }
+        let line = json::encode_dns_record(&ans.domain, &ans.ips, ans.ttl, ans.rcode);
+        // dns.sock closes connection after read; best-effort send
+        let _ = dns_client.send_line_reconnect(&line);
+        dns_client.close();
+    }
+}
+
+pub fn bind_any_for(addr: SocketAddr) -> SocketAddr {
+    if addr.is_ipv6() {
+        "[::]:0".parse().unwrap()
+    } else {
+        "0.0.0.0:0".parse().unwrap()
+    }
+}
+
+/// Главный цикл forwarder. Возвращает 0 при graceful shutdown.
+pub fn run_loop(fwd: &Forwarder, sock: &UdpSocket) -> io::Result<()> {
+    let mut buf = [0u8; dns_wire::MAX_DNS_UDP];
+    let mut dns_client = UdsNdjsonClient::new(fwd.dns_sock_path.clone());
+    while !signal::shutdown_requested() {
+        match sock.recv_from(&mut buf) {
+            Ok((n, src)) => {
+                let _ = fwd.handle_query(sock, &buf[..n], src, &mut dns_client);
+            }
+            Err(e)
+                if e.kind() == io::ErrorKind::WouldBlock
+                    || e.kind() == io::ErrorKind::TimedOut
+                    || e.kind() == io::ErrorKind::Interrupted =>
+            {
+                continue;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::DnsdConfig;
+    use std::net::UdpSocket as StdUdp;
+    use std::sync::Mutex;
+    use std::thread;
+
+    static SIG_LOCK: Mutex<()> = Mutex::new(());
+
+    fn sample_resp(id: u16) -> Vec<u8> {
+        // minimal response: header + question + 1 A answer
+        let mut p = vec![0u8; 12];
+        p[0] = (id >> 8) as u8;
+        p[1] = id as u8;
+        p[2] = 0x81;
+        p[3] = 0x00;
+        p[4] = 0;
+        p[5] = 1;
+        p[6] = 0;
+        p[7] = 1;
+        // question: example.com A IN
+        for l in ["example", "com"] {
+            p.push(l.len() as u8);
+            p.extend_from_slice(l.as_bytes());
+        }
+        p.push(0);
+        p.extend_from_slice(&1u16.to_be_bytes());
+        p.extend_from_slice(&1u16.to_be_bytes());
+        // answer: pointer to 12
+        p.extend_from_slice(&[0xC0, 12]);
+        p.extend_from_slice(&1u16.to_be_bytes());
+        p.extend_from_slice(&1u16.to_be_bytes());
+        p.extend_from_slice(&60u32.to_be_bytes());
+        p.extend_from_slice(&4u16.to_be_bytes());
+        p.extend_from_slice(&[1, 2, 3, 4]);
+        p
+    }
+
+    #[test]
+    fn bind_any_for_family() {
+        let v4: SocketAddr = "1.2.3.4:53".parse().unwrap();
+        let v6: SocketAddr = "[::1]:53".parse().unwrap();
+        assert!(bind_any_for(v4).is_ipv4());
+        assert!(bind_any_for(v6).is_ipv6());
+    }
+
+    #[test]
+    fn forwarder_forwards_and_reports() {
+        let _g = SIG_LOCK.lock().unwrap();
+        hiawan_plugin_sdk::signal::install_default_handlers();
+        let upstream = StdUdp::bind("127.0.0.1:0").unwrap();
+        let up_addr = upstream.local_addr().unwrap();
+        upstream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let up = thread::spawn(move || {
+            let mut b = [0u8; 1500];
+            let (_n, src) = upstream.recv_from(&mut b).unwrap();
+            upstream.send_to(&sample_resp(0x1234), src).unwrap();
+        });
+
+        let tmp =
+            std::env::temp_dir().join(format!("hiawan-dnsd-fwd-{}-{}", std::process::id(), 1));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let dns_path = tmp.join("dns.sock");
+        let dns_listener = std::os::unix::net::UnixListener::bind(&dns_path).unwrap();
+        dns_listener.set_nonblocking(true).unwrap();
+        let dns_collect = thread::spawn(move || {
+            let mut got = Vec::new();
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while std::time::Instant::now() < deadline {
+                match dns_listener.accept() {
+                    Ok((mut s, _)) => {
+                        use std::io::Read;
+                        let mut b = [0u8; 1024];
+                        let _ = s.set_read_timeout(Some(Duration::from_millis(200)));
+                        if let Ok(n) = s.read(&mut b) {
+                            got.extend_from_slice(&b[..n]);
+                        }
+                        if got.windows(1).any(|_| got.contains(&b'\n')) {
+                            break;
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(_) => break,
+                }
+            }
+            got
+        });
+
+        let cfg = DnsdConfig {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            upstreams: vec![up_addr],
+            fakeip: None,
+        };
+        let fwd = Forwarder::new(cfg, dns_path.to_string_lossy().to_string());
+        let sock = fwd.bind().unwrap();
+
+        let client = StdUdp::bind("127.0.0.1:0").unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut q = vec![0u8; 12];
+        q[5] = 1;
+        for l in ["example", "com"] {
+            q.push(l.len() as u8);
+            q.extend_from_slice(l.as_bytes());
+        }
+        q.push(0);
+        q.extend_from_slice(&1u16.to_be_bytes());
+        q.extend_from_slice(&1u16.to_be_bytes());
+        client.send_to(&q, sock.local_addr().unwrap()).unwrap();
+
+        let mut buf = [0u8; 1500];
+        let (n, src) = sock.recv_from(&mut buf).unwrap();
+        let mut dns_client = UdsNdjsonClient::new(dns_path.to_string_lossy().to_string());
+        fwd.handle_query(&sock, &buf[..n], src, &mut dns_client)
+            .unwrap();
+
+        let mut rbuf = [0u8; 1500];
+        let (rn, _) = client.recv_from(&mut rbuf).unwrap();
+        assert!(rn > 0);
+        let got = dns_collect.join().unwrap();
+        let got_s = String::from_utf8_lossy(&got);
+        assert!(got_s.contains("\"domain\":\"example.com\""));
+        assert!(got_s.contains("\"1.2.3.4\""));
+        let _ = up.join();
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn run_loop_stops_on_shutdown() {
+        let _g = SIG_LOCK.lock().unwrap();
+        signal::reset_shutdown_flag();
+        let cfg = DnsdConfig {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            upstreams: vec!["127.0.0.1:53".parse().unwrap()],
+            fakeip: None,
+        };
+        let fwd = Forwarder::new(cfg, "/tmp/no-such-dns.sock".into());
+        let sock = fwd.bind().unwrap();
+        sock.set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        let h = thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(80));
+            signal::request_shutdown();
+        });
+        run_loop(&fwd, &sock).unwrap();
+        let _ = h.join();
+        signal::reset_shutdown_flag();
+    }
+}

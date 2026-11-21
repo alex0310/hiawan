@@ -1,0 +1,23 @@
+[package]
+name = "hiawan-plugin-fptn"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Hiawan resident FPTN plugin (JSON-RPC bridge)"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "plugin-fptn"
+path = "src/main.rs"
+
+[dependencies]
+hiawan-plugin-sdk = { path = "../../crates/hiawan-plugin-sdk" }
+log = { version = "0.4", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
+ring = "0.17"
+getrandom = "0.2"
+libc = "0.2"
+brotli-decompressor = { version = "6", default-features = false, features = ["std"] }
