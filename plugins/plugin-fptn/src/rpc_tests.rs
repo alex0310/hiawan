@@ -117,12 +117,16 @@ fn parse_start_params_defaults_optional_fields() {
     assert_eq!(sp.preferred_server, "");
     assert!(sp.vpn_dns.is_empty());
     assert_eq!(sp.fwmark, 0);
+    assert!(!sp.enable_split_tunnel);
+    assert_eq!(sp.split_tunnel_mode, "");
+    assert_eq!(sp.split_tunnel_domains_file, "");
+    assert!(sp.exclude_tunnel_networks.is_empty());
 }
 
 #[test]
 fn parse_and_encode_helpers() {
     let p = json::parse(
-        "{\"access_token\":\"a\",\"vpn_dns\":[\"1.1.1.1\"],\"fwmark\":65536,\"sni\":\"google.com\",\"preferred_server\":\"Germany-1\"}",
+        "{\"access_token\":\"a\",\"vpn_dns\":[\"1.1.1.1\"],\"fwmark\":65536,\"sni\":\"google.com\",\"preferred_server\":\"Germany-1\",\"enable_split_tunnel\":true,\"split_tunnel_mode\":\"domains\",\"split_tunnel_domains_file\":\"vpn.txt\",\"exclude_tunnel_networks\":[\"10.0.0.0/8\",\"192.168.0.0/16\"]}",
     )
     .unwrap();
     let sp = parse_start_params(&p).unwrap();
@@ -131,6 +135,13 @@ fn parse_and_encode_helpers() {
     assert_eq!(sp.vpn_dns, vec!["1.1.1.1"]);
     assert_eq!(sp.sni, "google.com");
     assert_eq!(sp.preferred_server, "Germany-1");
+    assert!(sp.enable_split_tunnel);
+    assert_eq!(sp.split_tunnel_mode, "domains");
+    assert_eq!(sp.split_tunnel_domains_file, "vpn.txt");
+    assert_eq!(
+        sp.exclude_tunnel_networks,
+        vec!["10.0.0.0/8", "192.168.0.0/16"]
+    );
     let r = StartResult {
         tun: "tun0".into(),
         ipv4: Some("10.0.0.1/24".into()),

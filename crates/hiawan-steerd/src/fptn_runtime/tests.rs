@@ -33,6 +33,10 @@ fn cfg() -> FptnPluginConfig {
         route_id: 1,
         sni: "google.com".into(),
         preferred_server: String::new(),
+        enable_split_tunnel: true,
+        split_tunnel_mode: "domains".into(),
+        split_tunnel_domains_file: "vpn.txt".into(),
+        exclude_tunnel_networks: vec!["10.0.0.0/8".into()],
     }
 }
 
@@ -65,6 +69,10 @@ fn runtime_connects_sends_start_and_handles_state() {
     let v: serde_json::Value = serde_json::from_str(req.trim()).unwrap();
     assert_eq!(v["method"], "fptn.start");
     assert_eq!(v["params"]["fwmark"], 65536u32);
+    assert_eq!(v["params"]["enable_split_tunnel"], true);
+    assert_eq!(v["params"]["split_tunnel_mode"], "domains");
+    assert_eq!(v["params"]["split_tunnel_domains_file"], "vpn.txt");
+    assert_eq!(v["params"]["exclude_tunnel_networks"][0], "10.0.0.0/8");
     let id = v["id"].as_u64().unwrap();
     let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"tun\":\"tun-fptn0\",\"ipv4\":\"10.255.0.2/24\",\"ipv6\":null,\"peer\":\"1.2.3.4:443\",\"dns\":[\"10.255.255.1\"]}}}}\n");
     server.write_all(resp.as_bytes()).unwrap();

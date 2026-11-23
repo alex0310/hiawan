@@ -17,6 +17,14 @@ pub struct StartParams {
     pub sni: String,
     /// Comma-separated server names to select from the token. Empty means all.
     pub preferred_server: String,
+    /// Split-tunnel gate from the spec (`enable_split_tunnel`).
+    pub enable_split_tunnel: bool,
+    /// Split-tunnel mode from the spec (`split_tunnel_mode`).
+    pub split_tunnel_mode: String,
+    /// Domain list file from the spec (`split_tunnel_domains_file`).
+    pub split_tunnel_domains_file: String,
+    /// Network exceptions from the spec (`exclude_tunnel_networks`).
+    pub exclude_tunnel_networks: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -301,12 +309,37 @@ fn parse_start_params(p: &JVal) -> Result<StartParams, String> {
             .collect(),
         None => Vec::new(),
     };
+    let enable_split_tunnel = p
+        .get("enable_split_tunnel")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let split_tunnel_mode = p
+        .get("split_tunnel_mode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let split_tunnel_domains_file = p
+        .get("split_tunnel_domains_file")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let exclude_tunnel_networks = match p.get("exclude_tunnel_networks").and_then(|v| v.as_arr()) {
+        Some(arr) => arr
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+            .collect(),
+        None => Vec::new(),
+    };
     Ok(StartParams {
         access_token,
         vpn_dns,
         fwmark,
         sni,
         preferred_server,
+        enable_split_tunnel,
+        split_tunnel_mode,
+        split_tunnel_domains_file,
+        exclude_tunnel_networks,
     })
 }
 

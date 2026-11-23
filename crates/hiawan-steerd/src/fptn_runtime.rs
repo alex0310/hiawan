@@ -1,7 +1,7 @@
 //! Runtime-интеграция fptn: JSON-RPC клиент + rtnetlink маршруты/правила.
 //! Вызывается из супервизора/демона; без бизнес-решений вне жизненного цикла fptn.
 
-use crate::fptn_rpc::{FptnEvent, FptnRpcClient, FptnStartResult, FptnStatsNotif};
+use crate::fptn_rpc::{FptnEvent, FptnRpcClient, FptnStartParams, FptnStartResult, FptnStatsNotif};
 use crate::plugins::FptnPluginConfig;
 use crate::rtnetlink::{self, Rtnetlink};
 use std::os::unix::io::RawFd;
@@ -168,13 +168,19 @@ impl FptnRuntime {
 
     fn send_start(&mut self, log: &mut dyn FnMut(&str)) {
         let Some(cfg) = self.cfg.clone() else { return };
-        match self.client.send_start(
-            &cfg.access_token,
-            &cfg.vpn_dns,
-            cfg.fwmark(),
-            &cfg.sni,
-            &cfg.preferred_server,
-        ) {
+        let fwmark = cfg.fwmark();
+        let params = FptnStartParams {
+            access_token: cfg.access_token,
+            vpn_dns: cfg.vpn_dns,
+            fwmark,
+            sni: cfg.sni,
+            preferred_server: cfg.preferred_server,
+            enable_split_tunnel: cfg.enable_split_tunnel,
+            split_tunnel_mode: cfg.split_tunnel_mode,
+            split_tunnel_domains_file: cfg.split_tunnel_domains_file,
+            exclude_tunnel_networks: cfg.exclude_tunnel_networks,
+        };
+        match self.client.send_start(&params) {
             Ok(id) => {
                 self.pending_start_id = Some(id);
                 self.phase = FptnPhase::Starting;

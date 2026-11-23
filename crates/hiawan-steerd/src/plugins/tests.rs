@@ -314,7 +314,7 @@ fn extract_fptn_configs_route_ids_and_vpn_dns() {
       "lan": { "devices": ["br-lan"] },
       "outputs": {
         "direct": { "kind": "direct" },
-        "z-fptn": { "kind": "plugin", "plugin": "fptn", "access_token": "tok-z", "vpn_dns": "10.0.0.1", "sni": "decoy-z.example", "preferred_server": "Germany-1" },
+        "z-fptn": { "kind": "plugin", "plugin": "fptn", "access_token": "tok-z", "vpn_dns": "10.0.0.1", "sni": "decoy-z.example", "preferred_server": "Germany-1", "enable_split_tunnel": true, "split_tunnel_mode": "domains", "split_tunnel_domains_file": "vpn.txt", "exclude_tunnel_networks": ["10.0.0.0/8", "192.168.0.0/16"] },
         "a-fptn": { "kind": "plugin", "plugin": "fptn", "access_token": "tok-a", "vpn_dns": "10.0.0.2" }
       },
       "rules": [ { "name": "all", "out": "direct" } ],
@@ -330,10 +330,21 @@ fn extract_fptn_configs_route_ids_and_vpn_dns() {
     assert_eq!(cfgs[0].vpn_dns, vec!["10.0.0.2".to_string()]);
     assert_eq!(cfgs[0].sni, "");
     assert_eq!(cfgs[0].preferred_server, "");
+    assert!(!cfgs[0].enable_split_tunnel);
+    assert_eq!(cfgs[0].split_tunnel_mode, "");
+    assert_eq!(cfgs[0].split_tunnel_domains_file, "");
+    assert!(cfgs[0].exclude_tunnel_networks.is_empty());
     assert_eq!(cfgs[0].route_id, 1);
     assert_eq!(cfgs[1].output_name, "z-fptn");
     assert_eq!(cfgs[1].sni, "decoy-z.example");
     assert_eq!(cfgs[1].preferred_server, "Germany-1");
+    assert!(cfgs[1].enable_split_tunnel);
+    assert_eq!(cfgs[1].split_tunnel_mode, "domains");
+    assert_eq!(cfgs[1].split_tunnel_domains_file, "vpn.txt");
+    assert_eq!(
+        cfgs[1].exclude_tunnel_networks,
+        vec!["10.0.0.0/8", "192.168.0.0/16"]
+    );
     assert_eq!(cfgs[1].route_id, 2);
     assert_eq!(cfgs[1].fwmark(), 0x0002_0000);
     assert_eq!(cfgs[1].table(), 102);

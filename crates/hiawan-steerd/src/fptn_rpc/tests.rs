@@ -22,6 +22,20 @@ fn recv_line(stream: &mut std::os::unix::net::UnixStream) -> String {
     line
 }
 
+fn start_params() -> FptnStartParams {
+    FptnStartParams {
+        access_token: "tok".into(),
+        vpn_dns: vec!["10.0.0.1".into()],
+        fwmark: 0x0001_0000,
+        sni: "google.com".into(),
+        preferred_server: "Germany-1".into(),
+        enable_split_tunnel: true,
+        split_tunnel_mode: "domains".into(),
+        split_tunnel_domains_file: "vpn.txt".into(),
+        exclude_tunnel_networks: vec!["10.0.0.0/8".into(), "192.168.0.0/16".into()],
+    }
+}
+
 #[test]
 fn connect_missing_returns_false() {
     let p = tmp_sock("missing");
@@ -43,15 +57,7 @@ fn start_stop_status_roundtrip_and_notifications() {
     server.set_nonblocking(false).unwrap();
 
     // start
-    let id = client
-        .send_start(
-            "tok",
-            &["10.0.0.1".to_string()],
-            0x0001_0000,
-            "google.com",
-            "Germany-1",
-        )
-        .unwrap();
+    let id = client.send_start(&start_params()).unwrap();
     client.flush_write().unwrap();
     let req = recv_line(&mut server);
     let v: Value = serde_json::from_str(req.trim()).unwrap();
@@ -61,6 +67,11 @@ fn start_stop_status_roundtrip_and_notifications() {
     assert_eq!(v["params"]["fwmark"], 65536);
     assert_eq!(v["params"]["sni"], "google.com");
     assert_eq!(v["params"]["preferred_server"], "Germany-1");
+    assert_eq!(v["params"]["enable_split_tunnel"], true);
+    assert_eq!(v["params"]["split_tunnel_mode"], "domains");
+    assert_eq!(v["params"]["split_tunnel_domains_file"], "vpn.txt");
+    assert_eq!(v["params"]["exclude_tunnel_networks"][0], "10.0.0.0/8");
+    assert_eq!(v["params"]["exclude_tunnel_networks"][1], "192.168.0.0/16");
     let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"tun\":\"tun-fptn0\",\"ipv4\":\"10.255.0.2/24\",\"ipv6\":null,\"peer\":\"203.0.113.10:443\",\"dns\":[\"10.255.255.1\"]}}}}\n");
     server.write_all(resp.as_bytes()).unwrap();
     // notifications
@@ -163,7 +174,17 @@ fn parse_errors_and_unknown() {
 fn send_when_not_connected_fails() {
     let mut c = FptnRpcClient::new("/tmp/nope-fptn.sock");
     assert!(matches!(
-        c.send_start("t", &[], 0, "", ""),
+        c.send_start(&FptnStartParams {
+            access_token: "t".into(),
+            vpn_dns: Vec::new(),
+            fwmark: 0,
+            sni: String::new(),
+            preferred_server: String::new(),
+            enable_split_tunnel: false,
+            split_tunnel_mode: String::new(),
+            split_tunnel_domains_file: String::new(),
+            exclude_tunnel_networks: Vec::new(),
+        }),
         Err(FptnRpcError::NotConnected)
     ));
     assert!(matches!(c.send_stop(), Err(FptnRpcError::NotConnected)));

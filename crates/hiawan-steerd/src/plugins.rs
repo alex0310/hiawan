@@ -56,6 +56,14 @@ pub struct FptnPluginConfig {
     pub sni: String,
     /// Optional comma-separated server names from the token. Empty means all.
     pub preferred_server: String,
+    /// Split-tunnel gate from the spec (`enable_split_tunnel`).
+    pub enable_split_tunnel: bool,
+    /// Split-tunnel mode from the spec (`split_tunnel_mode`).
+    pub split_tunnel_mode: String,
+    /// Domain list file from the spec (`split_tunnel_domains_file`).
+    pub split_tunnel_domains_file: String,
+    /// Network exceptions from the spec (`exclude_tunnel_networks`).
+    pub exclude_tunnel_networks: Vec<String>,
 }
 
 impl FptnPluginConfig {
@@ -147,6 +155,11 @@ pub fn extract_fptn_configs(spec: &hiawan_core::model::Spec) -> Vec<FptnPluginCo
             .unwrap_or_default();
         let sni = output.sni.clone().unwrap_or_default();
         let preferred_server = output.preferred_server.clone().unwrap_or_default();
+        let enable_split_tunnel = output.enable_split_tunnel.unwrap_or(false);
+        let split_tunnel_mode = output.split_tunnel_mode.clone().unwrap_or_default();
+        let split_tunnel_domains_file =
+            output.split_tunnel_domains_file.clone().unwrap_or_default();
+        let exclude_tunnel_networks = output.exclude_tunnel_networks.clone();
         out.push(FptnPluginConfig {
             output_name: name.clone(),
             access_token,
@@ -154,6 +167,10 @@ pub fn extract_fptn_configs(spec: &hiawan_core::model::Spec) -> Vec<FptnPluginCo
             route_id: next_route_id,
             sni,
             preferred_server,
+            enable_split_tunnel,
+            split_tunnel_mode,
+            split_tunnel_domains_file,
+            exclude_tunnel_networks,
         });
         next_route_id = next_route_id.saturating_add(1);
     }
