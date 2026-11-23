@@ -3,13 +3,38 @@
 use hiawan_plugin_sdk::json::{self, JVal};
 use std::fmt;
 use std::fs;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Upstream {
+    Udp(SocketAddr),
+    Dot {
+        addr: SocketAddr,
+        sni: String,
+    },
+    Doh {
+        addr: SocketAddr,
+        host: String,
+        path: String,
+        sni: String,
+    },
+}
+
+impl Upstream {
+    pub fn addr(&self) -> SocketAddr {
+        match self {
+            Upstream::Udp(a) => *a,
+            Upstream::Dot { addr, .. } => *addr,
+            Upstream::Doh { addr, .. } => *addr,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DnsdConfig {
     pub listen: SocketAddr,
-    pub upstreams: Vec<SocketAddr>,
+    pub upstreams: Vec<Upstream>,
     pub fakeip: Option<String>,
 }
 
@@ -42,7 +67,7 @@ pub fn load_config(path: &Path) -> Result<DnsdConfig, ConfigError> {
 pub fn parse_config(text: &str) -> Result<DnsdConfig, ConfigError> {
     let v = json::parse(text).map_err(|e| ConfigError::Json(format!("{e:?}")))?;
     let listen = match v.get("listen").and_then(|x| x.as_str()) {
-        Some(s) => parse_addr(s).ok_or(ConfigError::BadValue("listen"))?,
+        Some(s) => parse_socket_addr(s, 53).ok_or(ConfigError::BadValue("listen"))?,
         None => "127.0.0.1:5353"
             .parse()
             .map_err(|_| ConfigError::BadValue("listen"))?,
@@ -62,7 +87,7 @@ pub fn parse_config(text: &str) -> Result<DnsdConfig, ConfigError> {
     })
 }
 
-fn parse_upstreams(v: &JVal) -> Result<Vec<SocketAddr>, ConfigError> {
+fn parse_upstreams(v: &JVal) -> Result<Vec<Upstream>, ConfigError> {
     let arr = v
         .get("servers")
         .or_else(|| v.get("upstreams"))
@@ -70,32 +95,120 @@ fn parse_upstreams(v: &JVal) -> Result<Vec<SocketAddr>, ConfigError> {
         .ok_or(ConfigError::Missing("servers"))?;
     let mut out = Vec::new();
     for item in arr {
-        let addr_str = match item {
-            JVal::Str(s) => s.as_str(),
-            JVal::Obj(_) => item
-                .get("address")
-                .and_then(|x| x.as_str())
-                .ok_or(ConfigError::BadValue("servers.address"))?,
+        let u = match item {
+            JVal::Str(s) => parse_upstream(s).ok_or(ConfigError::BadValue("servers.address"))?,
+            JVal::Obj(_) => {
+                parse_upstream_obj(item).ok_or(ConfigError::BadValue("servers.address"))?
+            }
             _ => return Err(ConfigError::BadValue("servers")),
         };
-        let addr = parse_addr(addr_str).ok_or(ConfigError::BadValue("servers.address"))?;
-        out.push(addr);
+        out.push(u);
     }
     Ok(out)
 }
 
-fn parse_addr(s: &str) -> Option<SocketAddr> {
+fn parse_upstream_obj(item: &JVal) -> Option<Upstream> {
+    let address = item.get("address").and_then(|x| x.as_str())?;
+    let protocol = item.get("protocol").and_then(|x| x.as_str());
+    let port = item.get("port").and_then(|x| x.as_u64()).map(|p| p as u16);
+    let sni = item
+        .get("sni")
+        .and_then(|x| x.as_str())
+        .map(|s| s.to_string());
+    let path = item
+        .get("path")
+        .and_then(|x| x.as_str())
+        .map(|s| s.to_string());
+    if protocol.is_none() && port.is_none() && sni.is_none() && path.is_none() {
+        return parse_upstream(address);
+    }
+    let proto = protocol.unwrap_or("udp");
+    let default_port = match proto {
+        "dot" | "tls" => 853,
+        "doh" | "https" => 443,
+        _ => 53,
+    };
+    let addr = parse_socket_addr(address, port.unwrap_or(default_port))?;
+    match proto {
+        "udp" => Some(Upstream::Udp(addr)),
+        "dot" | "tls" => Some(Upstream::Dot {
+            addr,
+            sni: sni.unwrap_or_else(|| addr.ip().to_string()),
+        }),
+        "doh" | "https" => Some(Upstream::Doh {
+            addr,
+            host: sni.clone().unwrap_or_else(|| addr.ip().to_string()),
+            path: path.unwrap_or_else(|| "/dns-query".to_string()),
+            sni: sni.unwrap_or_else(|| addr.ip().to_string()),
+        }),
+        _ => None,
+    }
+}
+
+pub fn parse_upstream(s: &str) -> Option<Upstream> {
+    let s = s.trim();
+    if let Some(rest) = s.strip_prefix("udp://") {
+        return parse_socket_addr(rest, 53).map(Upstream::Udp);
+    }
+    if let Some(rest) = s.strip_prefix("tls://") {
+        return parse_dot(rest);
+    }
+    if let Some(rest) = s.strip_prefix("https://") {
+        return parse_doh(rest);
+    }
+    parse_socket_addr(s, 53).map(Upstream::Udp)
+}
+
+fn parse_dot(rest: &str) -> Option<Upstream> {
+    let (addr_s, sni) = split_hash(rest);
+    let addr = parse_socket_addr(addr_s, 853)?;
+    let sni = if sni.is_empty() {
+        addr.ip().to_string()
+    } else {
+        sni.to_string()
+    };
+    Some(Upstream::Dot { addr, sni })
+}
+
+fn parse_doh(rest: &str) -> Option<Upstream> {
+    let (main, sni) = split_hash(rest);
+    let (authority, path) = match main.split_once('/') {
+        Some((a, p)) => (a, format!("/{}", p)),
+        None => (main, "/dns-query".to_string()),
+    };
+    let addr = parse_socket_addr(authority, 443)?;
+    let host = if sni.is_empty() {
+        addr.ip().to_string()
+    } else {
+        sni.to_string()
+    };
+    let sni = host.clone();
+    Some(Upstream::Doh {
+        addr,
+        host,
+        path,
+        sni,
+    })
+}
+
+fn split_hash(s: &str) -> (&str, &str) {
+    match s.rsplit_once('#') {
+        Some((a, b)) => (a, b),
+        None => (s, ""),
+    }
+}
+
+pub fn parse_socket_addr(s: &str, default_port: u16) -> Option<SocketAddr> {
     if let Ok(a) = s.parse::<SocketAddr>() {
         return Some(a);
     }
-    // allow "1.2.3.4" or "1.2.3.4:53" or "[::1]:53"; default port 53
-    if let Ok(ip) = s.parse::<std::net::IpAddr>() {
-        return Some(SocketAddr::new(ip, 53));
+    if let Ok(ip) = s.parse::<IpAddr>() {
+        return Some(SocketAddr::new(ip, default_port));
     }
-    // host:port where host is IPv4 without brackets
     if let Some((host, port)) = s.rsplit_once(':') {
-        if !host.contains(':') {
-            if let (Ok(ip), Ok(p)) = (host.parse::<std::net::IpAddr>(), port.parse::<u16>()) {
+        if !host.contains(':') || host.starts_with('[') {
+            let host = host.trim_start_matches('[').trim_end_matches(']');
+            if let (Ok(ip), Ok(p)) = (host.parse::<IpAddr>(), port.parse::<u16>()) {
                 return Some(SocketAddr::new(ip, p));
             }
         }
@@ -112,7 +225,7 @@ mod tests {
     fn parse_minimal_with_defaults() {
         let cfg = parse_config(r#"{"servers":[{"address":"1.1.1.1:53"}]}"#).unwrap();
         assert_eq!(cfg.listen, "127.0.0.1:5353".parse().unwrap());
-        assert_eq!(cfg.upstreams, vec!["1.1.1.1:53".parse().unwrap()]);
+        assert!(matches!(cfg.upstreams[0], Upstream::Udp(a) if a == "1.1.1.1:53".parse().unwrap()));
         assert_eq!(cfg.fakeip, None);
     }
 
@@ -120,17 +233,16 @@ mod tests {
     fn parse_full_config() {
         let cfg = parse_config(
             r#"{"listen":"127.0.0.1:5353","servers":[{"address":"8.8.8.8:53"},{"address":"1.0.0.1"}],"fakeip":"198.18.0.0/15"}"#,
-        )
-        .unwrap();
+        ).unwrap();
         assert_eq!(cfg.upstreams.len(), 2);
-        assert_eq!(cfg.upstreams[1].port(), 53);
+        assert_eq!(cfg.upstreams[1].addr().port(), 53);
         assert_eq!(cfg.fakeip.as_deref(), Some("198.18.0.0/15"));
     }
 
     #[test]
     fn parse_string_servers_and_upstreams_alias() {
         let cfg = parse_config(r#"{"upstreams":["9.9.9.9:53"]}"#).unwrap();
-        assert_eq!(cfg.upstreams[0], "9.9.9.9:53".parse().unwrap());
+        assert_eq!(cfg.upstreams[0].addr(), "9.9.9.9:53".parse().unwrap());
     }
 
     #[test]
@@ -145,7 +257,7 @@ mod tests {
             Err(ConfigError::Missing("upstreams"))
         ));
         assert!(matches!(
-            parse_config(r#"{"servers":[{"address":"bad"}]}"#),
+            parse_config(r#"{"servers":[{"address":"bad host"}]}"#),
             Err(ConfigError::BadValue("servers.address"))
         ));
         assert!(matches!(
@@ -175,11 +287,59 @@ mod tests {
 
     #[test]
     fn parse_addr_variants() {
-        assert_eq!(parse_addr("1.2.3.4"), Some("1.2.3.4:53".parse().unwrap()));
         assert_eq!(
-            parse_addr("[::1]:5353"),
+            parse_socket_addr("1.2.3.4", 53),
+            Some("1.2.3.4:53".parse().unwrap())
+        );
+        assert_eq!(
+            parse_socket_addr("[::1]:5353", 53),
             Some("[::1]:5353".parse().unwrap())
         );
-        assert_eq!(parse_addr("garbage"), None);
+        assert_eq!(parse_socket_addr("garbage", 53), None);
+    }
+
+    #[test]
+    fn parse_upstream_uri_forms() {
+        let u = parse_upstream("tls://1.1.1.1:853#cloudflare-dns.com").unwrap();
+        match u {
+            Upstream::Dot { addr, sni } => {
+                assert_eq!(addr.port(), 853);
+                assert_eq!(sni, "cloudflare-dns.com");
+            }
+            _ => panic!("dot"),
+        }
+        let u = parse_upstream("https://1.1.1.1/dns-query#cloudflare-dns.com").unwrap();
+        match u {
+            Upstream::Doh {
+                addr, host, path, ..
+            } => {
+                assert_eq!(addr.port(), 443);
+                assert_eq!(host, "cloudflare-dns.com");
+                assert_eq!(path, "/dns-query");
+            }
+            _ => panic!("doh"),
+        }
+        let u = parse_upstream("udp://8.8.8.8").unwrap();
+        assert!(matches!(u, Upstream::Udp(a) if a.port()==53));
+    }
+
+    #[test]
+    fn parse_structured_upstream_object() {
+        let cfg = parse_config(r#"{"servers":[{"protocol":"dot","address":"1.1.1.1","port":853,"sni":"cloudflare-dns.com"}]}"#).unwrap();
+        match &cfg.upstreams[0] {
+            Upstream::Dot { addr, sni } => {
+                assert_eq!(addr, &"1.1.1.1:853".parse().unwrap());
+                assert_eq!(sni, "cloudflare-dns.com");
+            }
+            _ => panic!("dot"),
+        }
+        let cfg = parse_config(r#"{"servers":[{"protocol":"doh","address":"1.1.1.1","port":443,"sni":"dns.example","path":"/dns-query"}]}"#).unwrap();
+        match &cfg.upstreams[0] {
+            Upstream::Doh { host, path, .. } => {
+                assert_eq!(host, "dns.example");
+                assert_eq!(path, "/dns-query");
+            }
+            _ => panic!("doh"),
+        }
     }
 }

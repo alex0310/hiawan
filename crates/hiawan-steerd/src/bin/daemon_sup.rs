@@ -3,6 +3,7 @@
 
 use hiawan_core::logbuf::{LogLevel, LogRing};
 use hiawan_steerd::config::DaemonConfig;
+use hiawan_steerd::route_policy;
 use hiawan_steerd::supervisor::{ApplyOutcome, PluginSupervisor, SupervisorConfig};
 
 pub const RSS_CHECK_INTERVAL_MS: u64 = 5000;
@@ -24,10 +25,14 @@ pub fn log_warn(ring: &mut LogRing, now_ms: u64, msg: &str) {
     let _ = ring.push(LogLevel::Warn, now_ms, msg.as_bytes());
 }
 
+/// Применить спеку и свежую политику маршрутизации доменов. Политика меняется
+/// при успешном принятии спеки; degraded-состояние плагинов не отменяет её —
+/// иначе после восстановления плагина маршруты останутся от старой спеки.
 pub fn apply_spec(
     sup: &mut PluginSupervisor,
     scfg: &SupervisorConfig,
     ring: &mut LogRing,
+    engine: &mut hiawan_core::engine::SteerEngine,
     now_ms: u64,
 ) -> ApplyOutcome {
     let mut sink = |m: &str| {
@@ -42,11 +47,20 @@ pub fn apply_spec(
             log_info(ring, now_ms, m);
         }
     };
+    let built = route_policy::build_from_spec(std::path::Path::new(&scfg.spec_path));
     let out = sup.apply_spec_path(scfg, now_ms, &mut sink);
-    if !out.ok || out.degraded {
+    if !out.ok {
         log_warn(ring, now_ms, &format!("apply: {}", out.message));
     } else {
-        log_info(ring, now_ms, &format!("apply: {}", out.message));
+        engine.set_policy(built.policy);
+        for w in &built.warnings {
+            log_warn(ring, now_ms, w);
+        }
+        if out.degraded {
+            log_warn(ring, now_ms, &format!("apply: {}", out.message));
+        } else {
+            log_info(ring, now_ms, &format!("apply: {}", out.message));
+        }
     }
     out
 }
@@ -144,7 +158,7 @@ pub fn shutdown_plugins(sup: &mut PluginSupervisor, scfg: &SupervisorConfig, rin
 
 pub fn handle_ctl(
     listener: &std::os::unix::net::UnixListener,
-    engine: &hiawan_core::engine::SteerEngine,
+    engine: &mut hiawan_core::engine::SteerEngine,
     ring: &mut LogRing,
     genl_ready: bool,
     metrics_listen: &str,
@@ -173,7 +187,7 @@ pub fn handle_ctl(
                 ring.dropped(),
             ),
             Ok(ControlRequest::Apply) => {
-                let out = apply_spec(supervisor, scfg, ring, super::now_ms());
+                let out = apply_spec(supervisor, scfg, ring, engine, super::now_ms());
                 control::render_apply_response(out.ok, out.generation, out.degraded, &out.message)
             }
             Err(e) => control::render_error(e),
@@ -202,5 +216,81 @@ pub fn handle_metrics(
                 let _ = stream.write_all(&response);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hiawan_core::dns_cache::IpAddr;
+    use hiawan_core::engine::{EngineAction, EngineEvent, FiveTuple, SteerEngine};
+    use std::fs;
+
+    #[test]
+    fn degraded_apply_still_installs_route_policy() {
+        let dir = std::env::temp_dir().join("hiawan-daemon-sup-policy");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("vpn.txt"), "ifconfig.me\n").unwrap();
+        let path = dir.join("spec.json");
+        fs::write(
+            &path,
+            r#"{
+              "version": 2,
+              "lan": { "devices": ["br-lan"] },
+              "lists": { "vpn": { "domains_file": "vpn.txt" } },
+              "outputs": {
+                "direct": { "kind": "direct" },
+                "fptn": { "kind": "plugin", "plugin": "fptn", "access_token": "x" }
+              },
+              "plugins": { "allow": ["fptn"] },
+              "rules": [
+                { "name": "vpn", "out": "fptn", "to": ["vpn"] },
+                { "name": "all", "out": "direct", "to": ["all"] }
+              ]
+            }"#,
+        )
+        .unwrap();
+        let scfg = SupervisorConfig {
+            spec_path: path.to_str().unwrap().to_string(),
+            ctl_socket: String::new(),
+            dns_socket: String::new(),
+            allow_unsigned_plugins: false, // плагин будет отклонён → degraded
+        };
+        let mut sup = PluginSupervisor::new();
+        let mut ring = LogRing::new(4096).unwrap();
+        let mut engine = SteerEngine::new();
+        let out = apply_spec(&mut sup, &scfg, &mut ring, &mut engine, 1000);
+        assert!(out.ok);
+        assert!(out.degraded || sup.status_degraded());
+
+        let ip = IpAddr::V4([34, 160, 111, 145]);
+        engine.handle(EngineEvent::DnsResolved {
+            domain: "ifconfig.me",
+            ips: &[ip],
+            ttl_sec: 300,
+            now_ms: 1000,
+        });
+        let actions = engine.handle(EngineEvent::PacketCaptured {
+            ct_id: 7,
+            tuple: FiveTuple {
+                src_ip: [0; 16],
+                dst_ip: [34, 160, 111, 145, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                src_port: 1234,
+                dst_port: 80,
+                l4_proto: 6,
+                l3_family: 2,
+            },
+            packet_num: 1,
+            payload: &[],
+            current_ctmark: 0,
+            now_ms: 1000,
+        });
+        let route = actions.iter().find_map(|a| match a {
+            EngineAction::SetCtVerdict { new_ctmark, .. } => Some((*new_ctmark >> 16) & 0xff),
+            _ => None,
+        });
+        assert_eq!(route, Some(1));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

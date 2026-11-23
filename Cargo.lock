@@ -217,6 +217,9 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "hiawan-core",
+ "libc",
+ "ring",
+ "rustls",
  "serde",
  "serde_json",
  "x25519-dalek",
@@ -227,6 +230,10 @@ name = "hiawan-plugin-dnsd"
 version = "0.1.0"
 dependencies = [
  "hiawan-plugin-sdk",
+ "libc",
+ "log",
+ "ring",
+ "rustls",
 ]
 
 [[package]]

@@ -14,4 +14,8 @@ name = "plugin-dnsd"
 path = "src/main.rs"
 
 [dependencies]
-hiawan-plugin-sdk = { path = "../../crates/hiawan-plugin-sdk" }
+hiawan-plugin-sdk = { version = "0.1.0", path = "../../crates/hiawan-plugin-sdk" }
+log = { version = "0.4", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
+ring = "0.17"
+libc = "0.2"

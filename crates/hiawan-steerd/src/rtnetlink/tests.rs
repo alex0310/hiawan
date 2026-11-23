@@ -23,9 +23,9 @@ fn build_rule_msg_v4_add_flags_and_attrs() {
     assert_eq!(msg.table, 101);
     assert_eq!(msg.action, FR_ACT_TO_TBL);
     // attrs should contain priority, fwmark, fwmask, table? table<=255 so in header
-    assert!(buf.windows(4).any(|w| w == &5101u32.to_ne_bytes()));
-    assert!(buf.windows(4).any(|w| w == &0x0001_0000u32.to_ne_bytes()));
-    assert!(buf.windows(4).any(|w| w == &0x00FF_0000u32.to_ne_bytes()));
+    assert!(buf.windows(4).any(|w| w == 5101u32.to_ne_bytes()));
+    assert!(buf.windows(4).any(|w| w == 0x0001_0000u32.to_ne_bytes()));
+    assert!(buf.windows(4).any(|w| w == 0x00FF_0000u32.to_ne_bytes()));
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn build_rule_msg_big_table_uses_rta_table() {
         std::ptr::read_unaligned(buf.as_ptr().add(mem::size_of::<NlMsgHdr>()) as *const FibRuleHdr)
     };
     assert_eq!(msg.table, 0);
-    assert!(buf.windows(4).any(|w| w == &300u32.to_ne_bytes()));
+    assert!(buf.windows(4).any(|w| w == 300u32.to_ne_bytes()));
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn build_route_msg_v4_default() {
     assert_eq!(msg.rtm_family, libc::AF_INET as u8);
     assert_eq!(msg.rtm_dst_len, 0);
     assert_eq!(msg.rtm_table, 101);
-    assert!(buf.windows(4).any(|w| w == &7u32.to_ne_bytes())); // OIF
+    assert!(buf.windows(4).any(|w| w == 7u32.to_ne_bytes())); // OIF
 }
 
 #[test]

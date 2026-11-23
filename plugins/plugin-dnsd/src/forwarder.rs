@@ -1,10 +1,11 @@
 //! UDP DNS forwarder: listen -> upstream -> dns.sock NDJSON -> client.
 
-use crate::config::DnsdConfig;
+use crate::config::{DnsdConfig, Upstream};
 use crate::dns_wire;
 use hiawan_plugin_sdk::json;
 use hiawan_plugin_sdk::signal;
 use hiawan_plugin_sdk::uds::UdsNdjsonClient;
+use std::cell::RefCell;
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
@@ -32,11 +33,16 @@ impl std::error::Error for RunError {}
 pub struct Forwarder {
     pub cfg: DnsdConfig,
     pub dns_sock_path: String,
+    dot_conn: RefCell<Option<crate::upstream_tls::TlsConn>>,
 }
 
 impl Forwarder {
     pub fn new(cfg: DnsdConfig, dns_sock_path: String) -> Self {
-        Forwarder { cfg, dns_sock_path }
+        Forwarder {
+            cfg,
+            dns_sock_path,
+            dot_conn: RefCell::new(None),
+        }
     }
 
     pub fn bind(&self) -> io::Result<UdpSocket> {
@@ -63,24 +69,18 @@ impl Forwarder {
 
     fn forward_upstream(&self, query: &[u8]) -> io::Result<Option<Vec<u8>>> {
         let upstream = match self.cfg.upstreams.first() {
-            Some(u) => *u,
+            Some(u) => u.clone(),
             None => return Ok(None),
         };
-        let us = UdpSocket::bind(bind_any_for(upstream))?;
-        us.set_read_timeout(Some(Duration::from_millis(UPSTREAM_TIMEOUT_MS)))?;
-        us.send_to(query, upstream)?;
-        let mut buf = vec![0u8; dns_wire::MAX_DNS_UDP];
-        match us.recv_from(&mut buf) {
-            Ok((n, _)) => {
-                buf.truncate(n);
-                Ok(Some(buf))
-            }
-            Err(e)
-                if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut =>
-            {
-                Ok(None)
-            }
-            Err(e) => Err(e),
+        match upstream {
+            Upstream::Udp(addr) => forward_udp(addr, query),
+            Upstream::Dot { addr, sni } => self.forward_dot_cached(addr, &sni, query),
+            Upstream::Doh {
+                addr,
+                host,
+                path,
+                sni,
+            } => self.forward_doh_cached(addr, &host, &path, &sni, query),
         }
     }
 
@@ -88,13 +88,113 @@ impl Forwarder {
         let Ok(ans) = dns_wire::parse_answer(resp) else {
             return;
         };
-        if ans.ips.is_empty() && ans.rcode == 0 {
-            // no A/AAAA answers - still report domain/rcode? spec says ips[...] present; skip empty success
-        }
         let line = json::encode_dns_record(&ans.domain, &ans.ips, ans.ttl, ans.rcode);
-        // dns.sock closes connection after read; best-effort send
         let _ = dns_client.send_line_reconnect(&line);
         dns_client.close();
+    }
+
+    fn forward_dot_cached(
+        &self,
+        addr: SocketAddr,
+        sni: &str,
+        query: &[u8],
+    ) -> io::Result<Option<Vec<u8>>> {
+        let timeout = Duration::from_millis(UPSTREAM_TIMEOUT_MS);
+        if let Some(resp) = self.try_dot_cached(addr, sni, query, timeout)? {
+            return Ok(resp);
+        }
+        let mut conn = crate::upstream_tls::connect_tls(addr, sni, timeout)?;
+        let resp = crate::upstream_tls::forward_dot_conn(&mut conn.stream, query, timeout)?;
+        if resp.is_some() {
+            *self.dot_conn.borrow_mut() = Some(conn);
+        }
+        Ok(resp)
+    }
+
+    fn try_dot_cached(
+        &self,
+        addr: SocketAddr,
+        sni: &str,
+        query: &[u8],
+        timeout: Duration,
+    ) -> io::Result<Option<Option<Vec<u8>>>> {
+        let mut cache = self.dot_conn.borrow_mut();
+        let Some(conn) = cache.as_mut() else {
+            return Ok(None);
+        };
+        if conn.addr != addr || conn.sni != sni {
+            *cache = None;
+            return Ok(None);
+        }
+        match crate::upstream_tls::forward_dot_conn(&mut conn.stream, query, timeout) {
+            Ok(r) => Ok(Some(r)),
+            Err(_) => {
+                *cache = None;
+                Ok(None)
+            }
+        }
+    }
+
+    fn forward_doh_cached(
+        &self,
+        addr: SocketAddr,
+        host: &str,
+        path: &str,
+        sni: &str,
+        query: &[u8],
+    ) -> io::Result<Option<Vec<u8>>> {
+        let timeout = Duration::from_millis(UPSTREAM_TIMEOUT_MS);
+        if let Some(resp) = self.try_doh_cached(addr, sni, host, path, query)? {
+            return Ok(resp);
+        }
+        let mut conn = crate::upstream_tls::connect_tls(addr, sni, timeout)?;
+        let resp = crate::upstream_tls::forward_doh_conn(&mut conn.stream, host, path, query)?;
+        if resp.is_some() {
+            *self.dot_conn.borrow_mut() = Some(conn);
+        }
+        Ok(resp)
+    }
+
+    fn try_doh_cached(
+        &self,
+        addr: SocketAddr,
+        sni: &str,
+        host: &str,
+        path: &str,
+        query: &[u8],
+    ) -> io::Result<Option<Option<Vec<u8>>>> {
+        let mut cache = self.dot_conn.borrow_mut();
+        let Some(conn) = cache.as_mut() else {
+            return Ok(None);
+        };
+        if conn.addr != addr || conn.sni != sni {
+            *cache = None;
+            return Ok(None);
+        }
+        match crate::upstream_tls::forward_doh_conn(&mut conn.stream, host, path, query) {
+            Ok(r) => Ok(Some(r)),
+            Err(_) => {
+                *cache = None;
+                Ok(None)
+            }
+        }
+    }
+}
+
+fn forward_udp(addr: SocketAddr, query: &[u8]) -> io::Result<Option<Vec<u8>>> {
+    let us = UdpSocket::bind(bind_any_for(addr))?;
+    us.set_read_timeout(Some(Duration::from_millis(UPSTREAM_TIMEOUT_MS)))?;
+    us.send_to(query, addr)?;
+    let mut buf = vec![0u8; dns_wire::MAX_DNS_UDP];
+    match us.recv_from(&mut buf) {
+        Ok((n, _)) => {
+            buf.truncate(n);
+            Ok(Some(buf))
+        }
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut => {
+            Ok(None)
+        }
+        Err(e) => Err(e),
     }
 }
 
@@ -224,7 +324,7 @@ mod tests {
 
         let cfg = DnsdConfig {
             listen: "127.0.0.1:0".parse().unwrap(),
-            upstreams: vec![up_addr],
+            upstreams: vec![Upstream::Udp(up_addr)],
             fakeip: None,
         };
         let fwd = Forwarder::new(cfg, dns_path.to_string_lossy().to_string());
@@ -268,7 +368,7 @@ mod tests {
         signal::reset_shutdown_flag();
         let cfg = DnsdConfig {
             listen: "127.0.0.1:0".parse().unwrap(),
-            upstreams: vec!["127.0.0.1:53".parse().unwrap()],
+            upstreams: vec![Upstream::Udp("127.0.0.1:53".parse().unwrap())],
             fakeip: None,
         };
         let fwd = Forwarder::new(cfg, "/tmp/no-such-dns.sock".into());

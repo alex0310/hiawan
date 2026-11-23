@@ -44,7 +44,13 @@ fn start_stop_status_roundtrip_and_notifications() {
 
     // start
     let id = client
-        .send_start("tok", &["10.0.0.1".to_string()], 0x0001_0000)
+        .send_start(
+            "tok",
+            &["10.0.0.1".to_string()],
+            0x0001_0000,
+            "google.com",
+            "Germany-1",
+        )
         .unwrap();
     client.flush_write().unwrap();
     let req = recv_line(&mut server);
@@ -53,6 +59,8 @@ fn start_stop_status_roundtrip_and_notifications() {
     assert_eq!(v["id"], id);
     assert_eq!(v["params"]["access_token"], "tok");
     assert_eq!(v["params"]["fwmark"], 65536);
+    assert_eq!(v["params"]["sni"], "google.com");
+    assert_eq!(v["params"]["preferred_server"], "Germany-1");
     let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"tun\":\"tun-fptn0\",\"ipv4\":\"10.255.0.2/24\",\"ipv6\":null,\"peer\":\"203.0.113.10:443\",\"dns\":[\"10.255.255.1\"]}}}}\n");
     server.write_all(resp.as_bytes()).unwrap();
     // notifications
@@ -155,7 +163,7 @@ fn parse_errors_and_unknown() {
 fn send_when_not_connected_fails() {
     let mut c = FptnRpcClient::new("/tmp/nope-fptn.sock");
     assert!(matches!(
-        c.send_start("t", &[], 0),
+        c.send_start("t", &[], 0, "", ""),
         Err(FptnRpcError::NotConnected)
     ));
     assert!(matches!(c.send_stop(), Err(FptnRpcError::NotConnected)));

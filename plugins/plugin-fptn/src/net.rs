@@ -4,6 +4,22 @@ use std::os::fd::AsRawFd;
 use std::str::FromStr;
 use std::time::Duration;
 
+/// `HIAWAN_BYPASS_BIT` from hiawan-core. The FPTN control channel is
+/// hiawan's own traffic: without this bit the nft queue hooks would hand
+/// the login/WS sockets to the classifier, which has no route for them
+/// until the tunnel is up — a bootstrapping deadlock.
+const HIAWAN_BYPASS_BIT: u32 = 0x4000_0000;
+
+/// Effective `SO_MARK` for plugin control-plane sockets: keep the route bits
+/// (policy routing) but add the bypass bit so the packets are not queued.
+pub fn control_plane_mark(fwmark: u32) -> u32 {
+    if fwmark == 0 {
+        0
+    } else {
+        fwmark | HIAWAN_BYPASS_BIT
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct IpAddr {
     pub v4: Ipv4Addr,
@@ -100,7 +116,8 @@ pub fn resolve_addrs_marked(
 }
 
 fn set_mark(sock: &UdpSocket, fwmark: u32) -> io::Result<()> {
-    if fwmark == 0 {
+    let effective = control_plane_mark(fwmark);
+    if effective == 0 {
         return Ok(());
     }
     let rc = unsafe {
@@ -108,7 +125,7 @@ fn set_mark(sock: &UdpSocket, fwmark: u32) -> io::Result<()> {
             sock.as_raw_fd(),
             libc::SOL_SOCKET,
             libc::SO_MARK,
-            &fwmark as *const u32 as *const libc::c_void,
+            &effective as *const u32 as *const libc::c_void,
             std::mem::size_of::<u32>() as libc::socklen_t,
         )
     };
@@ -267,6 +284,12 @@ fn skip_name(buf: &[u8], mut off: usize) -> io::Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn control_plane_mark_adds_bypass_bit() {
+        assert_eq!(control_plane_mark(0), 0);
+        assert_eq!(control_plane_mark(0x0001_0000), 0x4001_0000);
+        assert_eq!(control_plane_mark(0x4000_0000), 0x4000_0000);
+    }
     #[test]
     fn ip_literals() {
         assert!(is_ipv4_literal("1.2.3.4"));

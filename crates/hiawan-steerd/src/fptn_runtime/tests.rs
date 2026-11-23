@@ -31,6 +31,8 @@ fn cfg() -> FptnPluginConfig {
         access_token: "tok".into(),
         vpn_dns: vec!["10.0.0.1".into()],
         route_id: 1,
+        sni: "google.com".into(),
+        preferred_server: String::new(),
     }
 }
 
@@ -95,6 +97,28 @@ fn runtime_connects_sends_start_and_handles_state() {
     }
     assert_eq!(rt.phase, FptnPhase::Running);
     assert_eq!(rt.tun.as_deref(), Some("tun-fptn0"));
+    let _ = std::fs::remove_file(&p);
+}
+
+#[test]
+fn stats_notification_is_formatted_for_logs() {
+    let s = FptnStatsNotif {
+        rx_bytes: 1234,
+        tx_bytes: 5678,
+    };
+    assert_eq!(format_stats(&s), "fptn: stats rx=1234 tx=5678");
+}
+
+#[test]
+fn configure_none_keeps_last_config_for_cleanup() {
+    let p = tmp_sock("lastcfg");
+    let mut rt = FptnRuntime::new(p.clone());
+    rt.configure(Some(cfg()));
+    assert_eq!(rt.last_cfg.as_ref().map(|c| c.route_id), Some(1));
+    rt.configure(None);
+    assert!(rt.cfg.is_none());
+    // Needed to remove rules/tables when the plugin is removed from the spec.
+    assert_eq!(rt.last_cfg.as_ref().map(|c| c.route_id), Some(1));
     let _ = std::fs::remove_file(&p);
 }
 

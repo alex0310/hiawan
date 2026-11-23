@@ -67,11 +67,13 @@ fn register_message_contains_command() {
 #[test]
 fn verdict_flags_and_message_roundtrip() {
     let v = VerdictMsg {
-        ct_id: 0xDEADBEEF,
-        route_id: 1,
-        dpi_tag: 0x2A,
-        bypass: true,
-        drop: false,
+        src_ip: [10, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        dst_ip: [34, 160, 111, 145, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        src_port: 12345,
+        dst_port: 443,
+        l4_proto: 6,
+        l3_family: 2,
+        ..VerdictMsg::new(0xDEADBEEF, 1, 0x2A, true, false)
     };
     assert_eq!(v.flags(), HIAWAN_VERDICT_BYPASS);
     let dropped = VerdictMsg { drop: true, ..v };
@@ -85,6 +87,18 @@ fn verdict_flags_and_message_roundtrip() {
     assert!(attrs
         .iter()
         .any(|(t, val)| *t == HIAWAN_ATTR_ROUTE_ID && val.as_slice() == [1u8]));
+    assert!(attrs
+        .iter()
+        .any(|(t, val)| *t == HIAWAN_ATTR_SRC_IP && val.as_slice() == [10, 0, 0, 7]));
+    assert!(attrs
+        .iter()
+        .any(|(t, val)| *t == HIAWAN_ATTR_DST_IP && val.as_slice() == [34, 160, 111, 145]));
+    assert!(attrs
+        .iter()
+        .any(|(t, val)| *t == HIAWAN_ATTR_SRC_PORT && val.as_slice() == 12345u16.to_le_bytes()));
+    assert!(attrs
+        .iter()
+        .any(|(t, val)| *t == HIAWAN_ATTR_DST_PORT && val.as_slice() == 443u16.to_le_bytes()));
 }
 
 #[test]
@@ -96,11 +110,23 @@ fn packet_event_parse_roundtrip() {
     frame.extend_from_slice(&attr_bytes(HIAWAN_ATTR_CT_ID, &77u32.to_le_bytes()));
     frame.extend_from_slice(&attr_bytes(HIAWAN_ATTR_PACKET_NUM, &[3]));
     frame.extend_from_slice(&attr_bytes(HIAWAN_ATTR_PAYLOAD, b"\x16\x03\x01hello"));
+    frame.extend_from_slice(&attr_bytes(HIAWAN_ATTR_SRC_IP, &[10, 0, 0, 7]));
+    frame.extend_from_slice(&attr_bytes(HIAWAN_ATTR_DST_IP, &[34, 160, 111, 145]));
+    frame.extend_from_slice(&attr_bytes(HIAWAN_ATTR_SRC_PORT, &12345u16.to_le_bytes()));
+    frame.extend_from_slice(&attr_bytes(HIAWAN_ATTR_DST_PORT, &443u16.to_le_bytes()));
+    frame.extend_from_slice(&attr_bytes(HIAWAN_ATTR_L4_PROTO, &6u8.to_le_bytes()));
+    frame.extend_from_slice(&attr_bytes(HIAWAN_ATTR_L3_FAMILY, &2u8.to_le_bytes()));
     finish_message(&mut frame, 9);
     let ev = parse_packet_event(&frame).unwrap().unwrap();
     assert_eq!(ev.ct_id, 77);
     assert_eq!(ev.packet_num, 3);
     assert_eq!(ev.payload, b"\x16\x03\x01hello".to_vec());
+    assert_eq!(ev.src_ip[..4], [10, 0, 0, 7]);
+    assert_eq!(ev.dst_ip[..4], [34, 160, 111, 145]);
+    assert_eq!(ev.src_port, 12345);
+    assert_eq!(ev.dst_port, 443);
+    assert_eq!(ev.l4_proto, 6);
+    assert_eq!(ev.l3_family, 2);
     assert_eq!(parse_packet_event(&[0u8; 3]), Err(GenlError::TooShort));
     let not_event = build_register(42, 1);
     assert_eq!(parse_packet_event(&not_event).unwrap(), None);
@@ -134,13 +160,7 @@ fn real_netlink_socket_opens_without_root() {
     // Без загруженного kmod-hiawan резолвинг должен вернуть None, а не панику.
     let _ = c.resolve_family();
     assert_eq!(c.register(), Err(GenlError::NotReady));
-    let v = VerdictMsg {
-        ct_id: 1,
-        route_id: 2,
-        dpi_tag: 3,
-        bypass: true,
-        drop: false,
-    };
+    let v = VerdictMsg::new(1, 2, 3, true, false);
     assert_eq!(c.set_verdict(&v), Err(GenlError::NotReady));
     let epfd = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
     assert!(epfd >= 0);

@@ -144,6 +144,10 @@ fn chain_body(config: &NftConfig, hook: &str, chain_type: &str) -> Vec<String> {
         "        # Step 1 - Drop / Reject Flag (bit 31): drop before any work".to_string(),
         format!("        ct mark & {} != 0 drop", drop),
         String::new(),
+        "        # Step 1b - Socket bypass (SO_MARK): local probes/control bypass interception"
+            .to_string(),
+        format!("        meta mark & {} != 0 accept", bypass),
+        String::new(),
         "        # Step 2 - Classification: only unanalyzed connections".to_string(),
         format!("        ct mark & {} == 0 {}", bypass, classify),
         String::new(),

@@ -19,6 +19,7 @@ pub mod mark;
 pub mod metrics;
 pub mod model;
 pub mod plan;
+pub mod route_policy;
 pub mod rules;
 pub mod spec;
 pub mod verdict;

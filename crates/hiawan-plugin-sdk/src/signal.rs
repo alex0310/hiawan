@@ -126,7 +126,10 @@ mod tests {
     fn sigaction_struct_has_handler_first() {
         let sa = SigAction::handler(0x1234);
         assert_eq!(sa.sa_handler, 0x1234);
-        assert_eq!(sa.sa_flags as u64, 0);
+        #[allow(clippy::unnecessary_cast)]
+        {
+            assert_eq!(sa.sa_flags as i64, 0i64);
+        }
     }
 
     #[test]

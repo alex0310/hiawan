@@ -12,6 +12,11 @@ pub struct StartParams {
     pub access_token: String,
     pub vpn_dns: Vec<String>,
     pub fwmark: u32,
+    /// Decoy SNI for the reality-mode ClientHello. Empty means the plugin
+    /// default (`google.com`, matching upstream FPTN).
+    pub sni: String,
+    /// Comma-separated server names to select from the token. Empty means all.
+    pub preferred_server: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -279,6 +284,16 @@ fn parse_start_params(p: &JVal) -> Result<StartParams, String> {
         .unwrap_or("")
         .to_string();
     let fwmark = p.get("fwmark").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    let sni = p
+        .get("sni")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let preferred_server = p
+        .get("preferred_server")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     let vpn_dns = match p.get("vpn_dns").and_then(|v| v.as_arr()) {
         Some(arr) => arr
             .iter()
@@ -290,6 +305,8 @@ fn parse_start_params(p: &JVal) -> Result<StartParams, String> {
         access_token,
         vpn_dns,
         fwmark,
+        sni,
+        preferred_server,
     })
 }
 
@@ -376,159 +393,5 @@ fn err_resp(id: Option<u64>, code: i64, message: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::{Read, Write};
-    use std::os::unix::net::UnixStream;
-    use std::thread;
-
-    fn tmp(name: &str) -> String {
-        let d =
-            std::env::temp_dir().join(format!("hiawan-fptn-rpc-{}-{}", name, std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d.join("fptn.sock").to_string_lossy().to_string()
-    }
-
-    struct TestBackend {
-        started: bool,
-    }
-    impl FptnBackend for TestBackend {
-        fn start(&mut self, params: StartParams) -> Result<StartResult, String> {
-            if params.access_token.is_empty() {
-                return Err("empty token".into());
-            }
-            self.started = true;
-            Ok(StartResult {
-                tun: "tun-fptn0".into(),
-                ipv4: Some("10.255.0.2/24".into()),
-                ipv6: None,
-                peer: Some("203.0.113.10:443".into()),
-                dns: params.vpn_dns,
-            })
-        }
-        fn stop(&mut self) -> Result<bool, String> {
-            self.started = false;
-            Ok(true)
-        }
-        fn status(&mut self) -> StatusResult {
-            StatusResult {
-                state: if self.started {
-                    "connected".into()
-                } else {
-                    "down".into()
-                },
-                tun: if self.started {
-                    Some("tun-fptn0".into())
-                } else {
-                    None
-                },
-                ipv4: if self.started {
-                    Some("10.255.0.2/24".into())
-                } else {
-                    None
-                },
-                ipv6: None,
-                peer: None,
-                rx_bytes: 1,
-                tx_bytes: 2,
-                uptime_sec: 3,
-            }
-        }
-        fn poll_state(&mut self) -> Option<StateNotif> {
-            None
-        }
-        fn poll_stats(&mut self) -> Option<StatsNotif> {
-            None
-        }
-    }
-
-    #[test]
-    fn rpc_start_stop_status() {
-        let path = tmp("basic");
-        let mut srv =
-            RpcServer::bind_with_backend(&path, Box::new(TestBackend { started: false })).unwrap();
-        let h = thread::spawn(move || {
-            srv.run().unwrap();
-        });
-        // wait for bind
-        for _ in 0..50 {
-            if std::path::Path::new(&path).exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let mut c = UnixStream::connect(&path).unwrap();
-        c.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-        let req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"fptn.start\",\"params\":{\"access_token\":\"tok\",\"vpn_dns\":[\"10.255.255.1\"],\"fwmark\":65536}}\n";
-        c.write_all(req.as_bytes()).unwrap();
-        let mut buf = [0u8; 1024];
-        let n = c.read(&mut buf).unwrap();
-        let resp = std::str::from_utf8(&buf[..n]).unwrap();
-        assert!(resp.contains("\"tun\":\"tun-fptn0\""));
-        assert!(resp.contains("\"ipv4\":\"10.255.0.2/24\""));
-
-        let req2 = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"fptn.status\",\"params\":{}}\n";
-        c.write_all(req2.as_bytes()).unwrap();
-        let n = c.read(&mut buf).unwrap();
-        let resp = std::str::from_utf8(&buf[..n]).unwrap();
-        assert!(resp.contains("\"state\":\"connected\""));
-
-        let req3 = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"fptn.stop\",\"params\":{}}\n";
-        c.write_all(req3.as_bytes()).unwrap();
-        let n = c.read(&mut buf).unwrap();
-        let resp = std::str::from_utf8(&buf[..n]).unwrap();
-        assert!(resp.contains("\"stopped\":true"));
-
-        signal::request_shutdown();
-        drop(c);
-        let _ = h.join();
-        signal::reset_shutdown_flag();
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn parse_and_encode_helpers() {
-        let p = json::parse("{\"access_token\":\"a\",\"vpn_dns\":[\"1.1.1.1\"],\"fwmark\":65536}")
-            .unwrap();
-        let sp = parse_start_params(&p).unwrap();
-        assert_eq!(sp.access_token, "a");
-        assert_eq!(sp.fwmark, 65536);
-        assert_eq!(sp.vpn_dns, vec!["1.1.1.1"]);
-        let r = StartResult {
-            tun: "tun0".into(),
-            ipv4: Some("10.0.0.1/24".into()),
-            ipv6: None,
-            peer: Some("1.2.3.4:443".into()),
-            dns: vec!["10.0.0.1".into()],
-        };
-        let s = encode_start_result(&r);
-        assert!(s.contains("\"tun\":\"tun0\""));
-        let st = StatusResult {
-            state: "down".into(),
-            tun: None,
-            ipv4: None,
-            ipv6: None,
-            peer: None,
-            rx_bytes: 0,
-            tx_bytes: 0,
-            uptime_sec: 0,
-        };
-        assert!(encode_status(&st).contains("\"state\":\"down\""));
-        let sn = StateNotif {
-            state: "error".into(),
-            tun: None,
-            ipv4: None,
-            ipv6: None,
-            reason: Some("x".into()),
-        };
-        assert!(encode_state_notif(&sn).contains("\"method\":\"fptn.state\""));
-        let stats = StatsNotif {
-            rx_bytes: 10,
-            tx_bytes: 20,
-        };
-        assert!(encode_stats_notif(&stats).contains("\"rx_bytes\":10"));
-        assert!(ok_resp(Some(1), "{\"ok\":true}").contains("\"id\":1"));
-        assert!(err_resp(None, -32601, "no").contains("\"id\":null"));
-    }
-}
+#[path = "rpc_tests.rs"]
+mod tests;

@@ -12,9 +12,8 @@ ignore = []
 [licenses]
 version = 2
 confidence-threshold = 0.8
-# Ровно те лицензии, что реально встречаются в графе (cargo deny list):
-# Apache-2.0, GPL-3.0-only, MIT, Unicode-3.0, BSD-3-Clause
-# (curve25519-dalek / ed25519-dalek / x25519-dalek / subtle).
+# Лицензии, реально встречающиеся в графе зависимостей.
+# ISC добавлен для rustls/ring/webpki/untrusted (DoH/DoT в plugin-dnsd/fptn).
 # Лишних разрешений нет — иначе cargo-deny выдаёт warning[license-not-encountered],
 # а §17 запрещает предупреждения.
 allow = [
@@ -23,6 +22,7 @@ allow = [
     "Apache-2.0",
     "Unicode-3.0",
     "BSD-3-Clause",
+    "ISC",
 ]
 exceptions = []
 

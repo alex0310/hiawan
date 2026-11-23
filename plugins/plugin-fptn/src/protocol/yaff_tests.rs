@@ -1,0 +1,140 @@
+use super::*;
+
+fn hex(s: &str) -> Vec<u8> {
+    let cleaned: String = s.split_whitespace().collect();
+    (0..cleaned.len() / 2)
+        .map(|i| u8::from_str_radix(&cleaned[i * 2..i * 2 + 2], 16).unwrap())
+        .collect()
+}
+
+// Golden vectors produced by the reference C++ YAFF library (see gen.cpp).
+
+#[test]
+fn ip_assignment_matches_reference() {
+    let ipv4 = [0x0a, 0x00, 0x00, 0x02];
+    let ipv6 = [
+        0xfd, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x02,
+    ];
+    let got = serialize_ip_assignment_message(&ipv4, &ipv6);
+    let want = hex(
+        "06 00 00 00 02 aa 1a 80 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 \
+         17 00 00 00 0a 0e 80 1f 00 00 00 0a 00 00 00 10 00 00 00 fd 00 00 00 \
+         00 00 00 00 00 00 00 00 00 00 00 02 00 04 00 00 00 0a 00 00 02 00",
+    );
+    assert_eq!(got, want);
+}
+
+#[test]
+fn inner_ip_packet_matches_reference() {
+    let got = serialize_ip_packet_message(b"hello", None);
+    let want = hex(
+        "05 00 00 00 aa 16 80 01 00 00 00 01 00 00 00 00 00 00 00 13 00 00 00 \
+         02 0a 80 06 00 00 00 05 00 00 00 68 65 6c 6c 6f 00",
+    );
+    assert_eq!(got, want);
+}
+
+#[test]
+fn batch_single_packet_matches_reference() {
+    let packets = [IpPacketData {
+        payload: b"hello",
+        padding_data: None,
+    }];
+    let got = serialize_batch_message(&packets).unwrap();
+    let want = hex(
+        "06 00 00 00 0a aa 1e 80 01 00 00 00 03 00 00 00 00 00 00 00 00 00 00 00 \
+         00 00 00 00 1b 00 00 00 02 0a 80 06 00 00 00 01 00 00 00 04 00 00 00 \
+         28 00 00 00 05 00 00 00 aa 16 80 01 00 00 00 01 00 00 00 00 00 00 00 \
+         13 00 00 00 02 0a 80 06 00 00 00 05 00 00 00 68 65 6c 6c 6f 00 00",
+    );
+    assert_eq!(got, want);
+}
+
+#[test]
+fn batch_two_packets_matches_reference() {
+    let packets = [
+        IpPacketData {
+            payload: b"hello",
+            padding_data: None,
+        },
+        IpPacketData {
+            payload: b"world!!",
+            padding_data: None,
+        },
+    ];
+    let got = serialize_batch_message(&packets).unwrap();
+    let want = hex(
+        "06 00 00 00 0a aa 1e 80 01 00 00 00 03 00 00 00 00 00 00 00 00 00 00 00 \
+         00 00 00 00 1b 00 00 00 02 0a 80 06 00 00 00 02 00 00 00 37 00 00 00 \
+         08 00 00 00 2a 00 00 00 05 00 00 00 aa 16 80 01 00 00 00 01 00 00 00 \
+         00 00 00 00 13 00 00 00 02 0a 80 06 00 00 00 07 00 00 00 77 6f 72 6c \
+         64 21 21 00 00 28 00 00 00 05 00 00 00 aa 16 80 01 00 00 00 01 00 00 \
+         00 00 00 00 00 13 00 00 00 02 0a 80 06 00 00 00 05 00 00 00 68 65 6c \
+         6c 6f 00 00",
+    );
+    assert_eq!(got, want);
+}
+
+#[test]
+fn parse_assignment_matches_reference() {
+    let ipv4 = [0x0a, 0x00, 0x00, 0x02];
+    let ipv6 = [
+        0xfd, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x02,
+    ];
+    let frame = hex(
+        "06 00 00 00 02 aa 1a 80 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 \
+         17 00 00 00 0a 0e 80 1f 00 00 00 0a 00 00 00 10 00 00 00 fd 00 00 00 \
+         00 00 00 00 00 00 00 00 00 00 00 02 00 04 00 00 00 0a 00 00 02 00",
+    );
+    assert_eq!(
+        parse_message(&frame),
+        Some(Incoming::IpAssignment {
+            ipv4: ipv4.to_vec(),
+            ipv6: ipv6.to_vec(),
+        })
+    );
+}
+
+#[test]
+fn parse_batch_matches_reference() {
+    let frame = hex(
+        "06 00 00 00 0a aa 1e 80 01 00 00 00 03 00 00 00 00 00 00 00 00 00 00 00 \
+         00 00 00 00 1b 00 00 00 02 0a 80 06 00 00 00 01 00 00 00 04 00 00 00 \
+         28 00 00 00 05 00 00 00 aa 16 80 01 00 00 00 01 00 00 00 00 00 00 00 \
+         13 00 00 00 02 0a 80 06 00 00 00 05 00 00 00 68 65 6c 6c 6f 00 00",
+    );
+    assert_eq!(
+        parse_message(&frame),
+        Some(Incoming::Batch(vec![b"hello".to_vec()]))
+    );
+}
+
+#[test]
+fn serialize_parse_roundtrip() {
+    let packets = [
+        IpPacketData {
+            payload: b"\x45\x00\x00\x14",
+            padding_data: None,
+        },
+        IpPacketData {
+            payload: b"payload-two",
+            padding_data: None,
+        },
+    ];
+    let frame = serialize_batch_message(&packets).unwrap();
+    assert_eq!(
+        parse_message(&frame),
+        Some(Incoming::Batch(vec![
+            b"\x45\x00\x00\x14".to_vec(),
+            b"payload-two".to_vec(),
+        ]))
+    );
+}
+
+#[test]
+fn malformed_frames_are_rejected() {
+    assert_eq!(parse_message(&[]), None);
+    assert_eq!(parse_message(&[0xff, 0xff, 0xff, 0xff]), None);
+}

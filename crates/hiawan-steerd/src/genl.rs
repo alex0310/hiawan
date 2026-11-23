@@ -18,6 +18,12 @@ pub const HIAWAN_ATTR_PAYLOAD: u16 = 3;
 pub const HIAWAN_ATTR_ROUTE_ID: u16 = 4;
 pub const HIAWAN_ATTR_DPI_TAG: u16 = 5;
 pub const HIAWAN_ATTR_FLAGS: u16 = 6;
+pub const HIAWAN_ATTR_SRC_IP: u16 = 7;
+pub const HIAWAN_ATTR_DST_IP: u16 = 8;
+pub const HIAWAN_ATTR_SRC_PORT: u16 = 9;
+pub const HIAWAN_ATTR_DST_PORT: u16 = 10;
+pub const HIAWAN_ATTR_L4_PROTO: u16 = 11;
+pub const HIAWAN_ATTR_L3_FAMILY: u16 = 12;
 
 pub const HIAWAN_MAX_INSPECT_BYTES: usize = 1500;
 pub const HIAWAN_MAX_INSPECT_PACKETS: u8 = 5;
@@ -158,6 +164,32 @@ pub struct VerdictMsg {
     pub dpi_tag: u8,
     pub bypass: bool,
     pub drop: bool,
+    /// Оригинальный tuple нужен kmod для однозначного поиска conntrack по id.
+    pub src_ip: [u8; 16],
+    pub dst_ip: [u8; 16],
+    pub src_port: u16,
+    pub dst_port: u16,
+    pub l4_proto: u8,
+    pub l3_family: u8,
+}
+
+impl VerdictMsg {
+    /// Создать вердикт для нулевого tuple (только для тестов/заглушек).
+    pub fn new(ct_id: u32, route_id: u8, dpi_tag: u8, bypass: bool, drop: bool) -> VerdictMsg {
+        VerdictMsg {
+            ct_id,
+            route_id,
+            dpi_tag,
+            bypass,
+            drop,
+            src_ip: [0; 16],
+            dst_ip: [0; 16],
+            src_port: 0,
+            dst_port: 0,
+            l4_proto: 6,
+            l3_family: 2,
+        }
+    }
 }
 
 impl VerdictMsg {
@@ -182,6 +214,13 @@ pub fn build_set_verdict(family_id: u16, seq: u32, v: &VerdictMsg) -> Vec<u8> {
     buf.extend_from_slice(&attr_bytes(HIAWAN_ATTR_ROUTE_ID, &[v.route_id]));
     buf.extend_from_slice(&attr_bytes(HIAWAN_ATTR_DPI_TAG, &[v.dpi_tag]));
     buf.extend_from_slice(&attr_bytes(HIAWAN_ATTR_FLAGS, &[v.flags()]));
+    let addr_len = if v.l3_family == 2 { 4 } else { 16 };
+    buf.extend_from_slice(&attr_bytes(HIAWAN_ATTR_SRC_IP, &v.src_ip[..addr_len]));
+    buf.extend_from_slice(&attr_bytes(HIAWAN_ATTR_DST_IP, &v.dst_ip[..addr_len]));
+    buf.extend_from_slice(&attr_bytes(HIAWAN_ATTR_SRC_PORT, &v.src_port.to_le_bytes()));
+    buf.extend_from_slice(&attr_bytes(HIAWAN_ATTR_DST_PORT, &v.dst_port.to_le_bytes()));
+    buf.extend_from_slice(&attr_bytes(HIAWAN_ATTR_L4_PROTO, &[v.l4_proto]));
+    buf.extend_from_slice(&attr_bytes(HIAWAN_ATTR_L3_FAMILY, &[v.l3_family]));
     finish_message(&mut buf, seq);
     buf
 }
@@ -191,6 +230,14 @@ pub struct PacketEvent {
     pub ct_id: u32,
     pub packet_num: u8,
     pub payload: Vec<u8>,
+    /// Оригинальный 5-tuple из conntrack (атрибуты 7..12 UAPI). При отсутствии
+    /// атрибутов (старый kmod) остаются нули/IPv4 — совпадения с DNS-кэшем нет.
+    pub src_ip: [u8; 16],
+    pub dst_ip: [u8; 16],
+    pub src_port: u16,
+    pub dst_port: u16,
+    pub l4_proto: u8,
+    pub l3_family: u8,
 }
 
 /// Разбор атрибутов внутри полезной нагрузки genl-сообщения.
@@ -207,6 +254,14 @@ pub fn parse_attrs(payload: &[u8]) -> Result<Vec<(u16, Vec<u8>)>, GenlError> {
         off += align4(len);
     }
     Ok(attrs)
+}
+
+fn copy_ip(out: &mut [u8; 16], v: &[u8]) {
+    match v.len() {
+        4 => out[..4].copy_from_slice(v),
+        16 => out.copy_from_slice(v),
+        _ => {}
+    }
 }
 
 /// Разбор `HIAWAN_CMD_PACKET_EVENT`. Возвращает None, если команда другая.
@@ -228,6 +283,12 @@ pub fn parse_packet_event(frame: &[u8]) -> Result<Option<PacketEvent>, GenlError
     let mut ct_id = 0u32;
     let mut packet_num = 0u8;
     let mut payload = Vec::new();
+    let mut src_ip = [0u8; 16];
+    let mut dst_ip = [0u8; 16];
+    let mut src_port = 0u16;
+    let mut dst_port = 0u16;
+    let mut l4_proto = 0u8;
+    let mut l3_family = 2u8; // AF_INET — совместимо со старым kmod без tuple-атрибутов.
     for (t, v) in attrs {
         match t {
             HIAWAN_ATTR_CT_ID if v.len() == 4 => {
@@ -237,6 +298,16 @@ pub fn parse_packet_event(frame: &[u8]) -> Result<Option<PacketEvent>, GenlError
             HIAWAN_ATTR_PAYLOAD => {
                 payload.extend_from_slice(&v[..v.len().min(HIAWAN_MAX_INSPECT_BYTES)]);
             }
+            HIAWAN_ATTR_SRC_IP => copy_ip(&mut src_ip, &v),
+            HIAWAN_ATTR_DST_IP => copy_ip(&mut dst_ip, &v),
+            HIAWAN_ATTR_SRC_PORT if v.len() >= 2 => {
+                src_port = u16::from_le_bytes([v[0], v[1]]);
+            }
+            HIAWAN_ATTR_DST_PORT if v.len() >= 2 => {
+                dst_port = u16::from_le_bytes([v[0], v[1]]);
+            }
+            HIAWAN_ATTR_L4_PROTO if !v.is_empty() => l4_proto = v[0],
+            HIAWAN_ATTR_L3_FAMILY if !v.is_empty() => l3_family = v[0],
             _ => {}
         }
     }
@@ -244,6 +315,12 @@ pub fn parse_packet_event(frame: &[u8]) -> Result<Option<PacketEvent>, GenlError
         ct_id,
         packet_num,
         payload,
+        src_ip,
+        dst_ip,
+        src_port,
+        dst_port,
+        l4_proto,
+        l3_family,
     }))
 }
 

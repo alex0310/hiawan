@@ -3,6 +3,7 @@
 pub mod config;
 pub mod dns_wire;
 pub mod forwarder;
+pub mod upstream_tls;
 
 use hiawan_plugin_sdk::env::PluginEnv;
 use hiawan_plugin_sdk::signal;

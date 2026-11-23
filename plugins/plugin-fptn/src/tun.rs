@@ -42,7 +42,7 @@ struct Ifreq {
 }
 
 fn ifreq_name(name: &str) -> [libc::c_char; IFNAMSIZ] {
-    let mut out = [0i8; IFNAMSIZ];
+    let mut out = [0 as libc::c_char; IFNAMSIZ];
     for (i, b) in name.as_bytes().iter().take(IFNAMSIZ - 1).enumerate() {
         out[i] = *b as libc::c_char;
     }

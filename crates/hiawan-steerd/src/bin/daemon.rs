@@ -154,12 +154,12 @@ fn feed_packet(
     ring: &mut LogRing,
 ) {
     let tuple = FiveTuple {
-        src_ip: [0; 16],
-        dst_ip: [0; 16],
-        src_port: 0,
-        dst_port: 0,
-        l4_proto: 6,
-        l3_family: 2,
+        src_ip: event.src_ip,
+        dst_ip: event.dst_ip,
+        src_port: event.src_port,
+        dst_port: event.dst_port,
+        l4_proto: event.l4_proto,
+        l3_family: event.l3_family,
     };
     let actions = engine.handle(EngineEvent::PacketCaptured {
         ct_id: event.ct_id,
@@ -171,16 +171,24 @@ fn feed_packet(
     });
     for action in actions {
         if let EngineAction::SetCtVerdict {
-            ct_id, new_ctmark, ..
+            ct_id,
+            tuple,
+            new_ctmark,
         } = action
         {
-            let verdict = VerdictMsg {
+            let mut verdict = VerdictMsg::new(
                 ct_id,
-                route_id: mark::route_id(new_ctmark),
-                dpi_tag: mark::tag(new_ctmark),
-                bypass: mark::is_bypass(new_ctmark),
-                drop: mark::is_drop(new_ctmark),
-            };
+                mark::route_id(new_ctmark),
+                mark::tag(new_ctmark),
+                mark::is_bypass(new_ctmark),
+                mark::is_drop(new_ctmark),
+            );
+            verdict.src_ip = tuple.src_ip;
+            verdict.dst_ip = tuple.dst_ip;
+            verdict.src_port = tuple.src_port;
+            verdict.dst_port = tuple.dst_port;
+            verdict.l4_proto = tuple.l4_proto;
+            verdict.l3_family = tuple.l3_family;
             if let Err(e) = genl.set_verdict(&verdict) {
                 log(ring, LogLevel::Warn, &format!("set_verdict: {e}"));
             }
@@ -335,7 +343,7 @@ pub fn run() -> i32 {
     supervisor.set_epfd(epfd);
     let mut engine = SteerEngine::new();
     let mut last_rss_check_ms = now_ms();
-    let _ = daemon_sup::apply_spec(&mut supervisor, &scfg, &mut ring, now_ms());
+    let _ = daemon_sup::apply_spec(&mut supervisor, &scfg, &mut ring, &mut engine, now_ms());
 
     let mut events = [MaybeUninit::<libc::epoll_event>::uninit(); MAX_EVENTS];
     let mut running = true;
@@ -387,7 +395,7 @@ pub fn run() -> i32 {
             } else if fd == cfd {
                 daemon_sup::handle_ctl(
                     &ctl,
-                    &engine,
+                    &mut engine,
                     &mut ring,
                     genl_ready,
                     &cfg.metrics_listen,
@@ -421,7 +429,13 @@ pub fn run() -> i32 {
                         daemon_sup::handle_sigchld(&mut supervisor, &mut ring, now_ms());
                     } else if sig == libc::SIGHUP {
                         log(&mut ring, LogLevel::Info, "SIGHUP: apply spec");
-                        let _ = daemon_sup::apply_spec(&mut supervisor, &scfg, &mut ring, now_ms());
+                        let _ = daemon_sup::apply_spec(
+                            &mut supervisor,
+                            &scfg,
+                            &mut ring,
+                            &mut engine,
+                            now_ms(),
+                        );
                     } else if sig == libc::SIGTERM || sig == libc::SIGINT {
                         log(&mut ring, LogLevel::Info, "SIGTERM/SIGINT: выход");
                         running = false;

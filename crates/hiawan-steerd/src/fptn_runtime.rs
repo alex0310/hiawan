@@ -1,7 +1,7 @@
 //! Runtime-интеграция fptn: JSON-RPC клиент + rtnetlink маршруты/правила.
 //! Вызывается из супервизора/демона; без бизнес-решений вне жизненного цикла fptn.
 
-use crate::fptn_rpc::{FptnEvent, FptnRpcClient, FptnStartResult};
+use crate::fptn_rpc::{FptnEvent, FptnRpcClient, FptnStartResult, FptnStatsNotif};
 use crate::plugins::FptnPluginConfig;
 use crate::rtnetlink::{self, Rtnetlink};
 use std::os::unix::io::RawFd;
@@ -22,6 +22,9 @@ pub enum FptnPhase {
 #[derive(Debug)]
 pub struct FptnRuntime {
     pub cfg: Option<FptnPluginConfig>,
+    /// Last configured plugin; retained after `configure(None)` so that
+    /// routes/rules can still be removed when the plugin is disabled.
+    pub last_cfg: Option<FptnPluginConfig>,
     pub client: FptnRpcClient,
     pub phase: FptnPhase,
     pub tun: Option<String>,
@@ -37,6 +40,7 @@ impl FptnRuntime {
     pub fn new(sock_path: PathBuf) -> Self {
         FptnRuntime {
             cfg: None,
+            last_cfg: None,
             client: FptnRpcClient::new(sock_path),
             phase: FptnPhase::Idle,
             tun: None,
@@ -93,6 +97,9 @@ impl FptnRuntime {
     }
 
     pub fn configure(&mut self, cfg: Option<FptnPluginConfig>) {
+        if cfg.is_some() {
+            self.last_cfg = cfg.clone();
+        }
         self.cfg = cfg;
     }
 
@@ -161,10 +168,13 @@ impl FptnRuntime {
 
     fn send_start(&mut self, log: &mut dyn FnMut(&str)) {
         let Some(cfg) = self.cfg.clone() else { return };
-        match self
-            .client
-            .send_start(&cfg.access_token, &cfg.vpn_dns, cfg.fwmark())
-        {
+        match self.client.send_start(
+            &cfg.access_token,
+            &cfg.vpn_dns,
+            cfg.fwmark(),
+            &cfg.sni,
+            &cfg.preferred_server,
+        ) {
             Ok(id) => {
                 self.pending_start_id = Some(id);
                 self.phase = FptnPhase::Starting;
@@ -272,9 +282,7 @@ impl FptnRuntime {
                     _ => {}
                 }
             }
-            FptnEvent::Stats(_) => {
-                // Метрики/прокси — в supervisor/daemon при необходимости.
-            }
+            FptnEvent::Stats(st) => log(&format_stats(&st)),
             FptnEvent::Error { error, .. } => {
                 log(&format!("fptn: rpc error: {error}"));
                 self.cleanup_routes(rt, log);
@@ -313,11 +321,19 @@ impl FptnRuntime {
     }
 
     pub fn cleanup_routes(&mut self, rt: &mut Rtnetlink, log: &mut dyn FnMut(&str)) {
-        let Some(cfg) = self.cfg.clone() else { return };
+        // Use `last_cfg` when the plugin was just removed from the spec:
+        // `cfg` is already None, but the rule/table still exist in the kernel.
+        let Some(cfg) = self.cfg.clone().or_else(|| self.last_cfg.clone()) else {
+            return;
+        };
         if self.tun.is_some()
             || matches!(
                 self.phase,
-                FptnPhase::Running | FptnPhase::Starting | FptnPhase::Stopping | FptnPhase::Failed
+                FptnPhase::Running
+                    | FptnPhase::Starting
+                    | FptnPhase::Stopping
+                    | FptnPhase::Failed
+                    | FptnPhase::Idle
             )
         {
             rtnetlink::cleanup_fptn_routing(rt, &cfg, self.tun.as_deref(), self.has_ipv6);
@@ -370,6 +386,13 @@ impl Default for FptnRuntime {
     fn default() -> Self {
         Self::new(crate::plugins::plugin_socket_path("fptn"))
     }
+}
+
+/// Stats are emitted by the plugin every 5 s; logging them makes the
+/// connected lifecycle observable via `hiawan-ctl logs` without exposing
+/// any token material.
+fn format_stats(st: &FptnStatsNotif) -> String {
+    format!("fptn: stats rx={} tx={}", st.rx_bytes, st.tx_bytes)
 }
 
 #[cfg(test)]

@@ -19,6 +19,8 @@ HIAWAN_SRC?=/home/vasek/hiawan
 RUST_TARGET:=aarch64-unknown-linux-musl
 PREBUILT_STEERD:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/hiawan-steerd
 PREBUILT_CTL:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/hiawan-ctl
+PREBUILT_PLUGIN_DNSD:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/plugin-dnsd
+PREBUILT_PLUGIN_FPTN:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/plugin-fptn
 PREBUILT_KMOD:=$(HIAWAN_SRC)/kmod/hiawan.ko
 
 include $(INCLUDE_DIR)/package.mk
@@ -44,12 +46,36 @@ define Package/hiawan-ctl
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Hiawan control CLI
-  DEPENDS:=+ip-full +nftables
+  DEPENDS:=+ip-full +nftables +ca-bundle
 endef
 
 define Package/hiawan-ctl/description
   CLI: emit-nft / emit-ip-rules / logs / warp register|up|down|status|scan,
   автоопределение apk(25.12) / opkg(24.10).
+endef
+
+define Package/hiawan-plugin-dnsd
+  SECTION:=net
+  CATEGORY:=Network
+  TITLE:=Hiawan DNS forwarder plugin
+  DEPENDS:=+hiawan-steerd +ca-bundle
+endef
+
+define Package/hiawan-plugin-dnsd/description
+  Резидентный DNS-forwarder (Do53/DoT/DoH) для hiawan-steerd.
+  Использует системный CA bundle для TLS upstream.
+endef
+
+define Package/hiawan-plugin-fptn
+  SECTION:=net
+  CATEGORY:=Network
+  TITLE:=Hiawan FPTN plugin
+  DEPENDS:=+hiawan-steerd +ca-bundle
+endef
+
+define Package/hiawan-plugin-fptn/description
+  Резидентный FPTN tunnel plugin для hiawan-steerd.
+  Использует системный CA bundle для TLS к VPN-шлюзу.
 endef
 
 define Build/Prepare
@@ -85,6 +111,18 @@ define Package/hiawan-ctl/install
 	$(INSTALL_BIN) $(PREBUILT_CTL) $(1)/usr/bin/hiawan-ctl
 	$(INSTALL_DIR) $(1)/usr/sbin
 	$(INSTALL_BIN) ./files/install.sh $(1)/usr/sbin/hiawan-install
+endef
+
+define Package/hiawan-plugin-dnsd/install
+	$(INSTALL_DIR) $(1)/usr/libexec/hiawan
+	$(INSTALL_BIN) $(PREBUILT_PLUGIN_DNSD) $(1)/usr/libexec/hiawan/plugin-dnsd
+	[ ! -f $(PREBUILT_PLUGIN_DNSD).minisig ] || $(INSTALL_DATA) $(PREBUILT_PLUGIN_DNSD).minisig $(1)/usr/libexec/hiawan/plugin-dnsd.minisig
+endef
+
+define Package/hiawan-plugin-fptn/install
+	$(INSTALL_DIR) $(1)/usr/libexec/hiawan
+	$(INSTALL_BIN) $(PREBUILT_PLUGIN_FPTN) $(1)/usr/libexec/hiawan/plugin-fptn
+	[ ! -f $(PREBUILT_PLUGIN_FPTN).minisig ] || $(INSTALL_DATA) $(PREBUILT_PLUGIN_FPTN).minisig $(1)/usr/libexec/hiawan/plugin-fptn.minisig
 endef
 
 define Package/hiawan-steerd/conffiles
@@ -124,4 +162,6 @@ endef
 
 $(eval $(call BuildPackage,hiawan-steerd))
 $(eval $(call BuildPackage,hiawan-ctl))
+$(eval $(call BuildPackage,hiawan-plugin-dnsd))
+$(eval $(call BuildPackage,hiawan-plugin-fptn))
 $(eval $(call KernelPackage,hiawan))

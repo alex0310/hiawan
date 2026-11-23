@@ -14,6 +14,15 @@ keys/private/
 # Состояние и логи — только в tmpfs на целевом устройстве
 /tmp/
 *.log
+# Артефакты сборки kbuild (собираются локально под конкретное ядро)
+/kmod/.*.cmd
+/kmod/.*.o
+/kmod/*.o
+/kmod/Module.symvers
+/kmod/modules.order
+/kmod/*.mod
+/kmod/*.mod.c
+
 # Артефакты эмуляторных прогонов (§18): UART, трассировки, JSON-отчёты
 /emu/artifacts/
 /emu/images/*.cpio

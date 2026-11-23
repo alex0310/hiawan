@@ -47,6 +47,12 @@ enum hiawan_nl_attr {
     HIAWAN_NL_ROUTE_ID = HIAWAN_ATTR_ROUTE_ID,
     HIAWAN_NL_DPI_TAG = HIAWAN_ATTR_DPI_TAG,
     HIAWAN_NL_FLAGS = HIAWAN_ATTR_FLAGS,
+    HIAWAN_NL_SRC_IP = HIAWAN_ATTR_SRC_IP,
+    HIAWAN_NL_DST_IP = HIAWAN_ATTR_DST_IP,
+    HIAWAN_NL_SRC_PORT = HIAWAN_ATTR_SRC_PORT,
+    HIAWAN_NL_DST_PORT = HIAWAN_ATTR_DST_PORT,
+    HIAWAN_NL_L4_PROTO = HIAWAN_ATTR_L4_PROTO,
+    HIAWAN_NL_L3_FAMILY = HIAWAN_ATTR_L3_FAMILY,
     __HIAWAN_NL_MAX,
 };
 
@@ -58,6 +64,12 @@ static const struct nla_policy hiawan_nl_policy[__HIAWAN_NL_MAX] = {
     [HIAWAN_NL_ROUTE_ID]   = { .type = NLA_U8 },
     [HIAWAN_NL_DPI_TAG]    = { .type = NLA_U8 },
     [HIAWAN_NL_FLAGS]      = { .type = NLA_U8 },
+    [HIAWAN_NL_SRC_IP]     = { .type = NLA_BINARY, .len = 16 },
+    [HIAWAN_NL_DST_IP]     = { .type = NLA_BINARY, .len = 16 },
+    [HIAWAN_NL_SRC_PORT]   = { .type = NLA_U16 },
+    [HIAWAN_NL_DST_PORT]   = { .type = NLA_U16 },
+    [HIAWAN_NL_L4_PROTO]   = { .type = NLA_U8 },
+    [HIAWAN_NL_L3_FAMILY]  = { .type = NLA_U8 },
 };
 
 /* Поиск nf_conn по 5-tuple + проверка nf_ct_get_id (защита от переиспользования
@@ -118,10 +130,32 @@ static int hiawan_cmd_set_verdict(struct sk_buff *skb, struct genl_info *info)
     attrs[HIAWAN_NL_ROUTE_ID] = info->attrs[HIAWAN_NL_ROUTE_ID];
     attrs[HIAWAN_NL_DPI_TAG] = info->attrs[HIAWAN_NL_DPI_TAG];
     attrs[HIAWAN_NL_FLAGS] = info->attrs[HIAWAN_NL_FLAGS];
+    attrs[HIAWAN_NL_SRC_IP] = info->attrs[HIAWAN_NL_SRC_IP];
+    attrs[HIAWAN_NL_DST_IP] = info->attrs[HIAWAN_NL_DST_IP];
+    attrs[HIAWAN_NL_SRC_PORT] = info->attrs[HIAWAN_NL_SRC_PORT];
+    attrs[HIAWAN_NL_DST_PORT] = info->attrs[HIAWAN_NL_DST_PORT];
+    attrs[HIAWAN_NL_L4_PROTO] = info->attrs[HIAWAN_NL_L4_PROTO];
+    attrs[HIAWAN_NL_L3_FAMILY] = info->attrs[HIAWAN_NL_L3_FAMILY];
     ct_id = nla_get_u32(attrs[HIAWAN_NL_CT_ID]);
     route = attrs[HIAWAN_NL_ROUTE_ID] ? nla_get_u8(attrs[HIAWAN_NL_ROUTE_ID]) : 0;
     tag = attrs[HIAWAN_NL_DPI_TAG] ? nla_get_u8(attrs[HIAWAN_NL_DPI_TAG]) : 0;
     flags = attrs[HIAWAN_NL_FLAGS] ? nla_get_u8(attrs[HIAWAN_NL_FLAGS]) : 0;
+    if (attrs[HIAWAN_NL_L3_FAMILY])
+        family = nla_get_u8(attrs[HIAWAN_NL_L3_FAMILY]);
+    if (attrs[HIAWAN_NL_L4_PROTO])
+        proto = nla_get_u8(attrs[HIAWAN_NL_L4_PROTO]);
+    if (attrs[HIAWAN_NL_SRC_IP]) {
+        unsigned int len = min_t(unsigned int, nla_len(attrs[HIAWAN_NL_SRC_IP]), 16);
+        memcpy(saddr, nla_data(attrs[HIAWAN_NL_SRC_IP]), len);
+    }
+    if (attrs[HIAWAN_NL_DST_IP]) {
+        unsigned int len = min_t(unsigned int, nla_len(attrs[HIAWAN_NL_DST_IP]), 16);
+        memcpy(daddr, nla_data(attrs[HIAWAN_NL_DST_IP]), len);
+    }
+    if (attrs[HIAWAN_NL_SRC_PORT])
+        sport = htons(nla_get_u16(attrs[HIAWAN_NL_SRC_PORT]));
+    if (attrs[HIAWAN_NL_DST_PORT])
+        dport = htons(nla_get_u16(attrs[HIAWAN_NL_DST_PORT]));
 
     ct = hiawan_find_ct(ct_id, family, saddr, daddr, sport, dport, proto);
     if (!ct)
@@ -154,6 +188,8 @@ static const struct genl_ops hiawan_gnl_ops[] = {
 static struct genl_family hiawan_gnl_family __ro_after_init = {
     .name = HIAWAN_GENL_NAME,
     .version = HIAWAN_GENL_VERSION,
+    /* Без policy ядро отклоняет ВСЕ атрибуты SET_VERDICT как -EINVAL. */
+    .policy = hiawan_nl_policy,
     .maxattr = __HIAWAN_NL_MAX - 1,
     .module = THIS_MODULE,
     .ops = hiawan_gnl_ops,
@@ -163,15 +199,33 @@ static struct genl_family hiawan_gnl_family __ro_after_init = {
 /* --- Отправка события в userspace ------------------------------------- */
 
 static void hiawan_send_event(struct nf_conn *ct, u32 ct_id, u8 packet_num,
+                              const struct nf_conntrack_tuple *tuple,
                               const u8 *payload, u16 payload_len)
 {
     struct sk_buff *msg;
     void *hdr;
     u32 portid = READ_ONCE(hiawan_portid);
+    const void *src, *dst;
+    __be16 sport = 0, dport = 0;
+    u8 family, addr_len;
     int rc;
 
     if (!portid)
         return;
+    family = (u8)tuple->src.l3num;
+    if (family == NFPROTO_IPV4) {
+        src = &tuple->src.u3.ip;
+        dst = &tuple->dst.u3.ip;
+        addr_len = 4;
+    } else {
+        src = &tuple->src.u3.ip6;
+        dst = &tuple->dst.u3.ip6;
+        addr_len = 16;
+    }
+    if (tuple->dst.protonum == IPPROTO_TCP || tuple->dst.protonum == IPPROTO_UDP) {
+        sport = tuple->src.u.tcp.port;
+        dport = tuple->dst.u.tcp.port;
+    }
     msg = genlmsg_new(NLMSG_GOODSIZE, GFP_ATOMIC);
     if (!msg) {
         atomic_inc(&hiawan_dropped);
@@ -185,6 +239,12 @@ static void hiawan_send_event(struct nf_conn *ct, u32 ct_id, u8 packet_num,
     }
     if (nla_put_u32(msg, HIAWAN_NL_CT_ID, ct_id) ||
         nla_put_u8(msg, HIAWAN_NL_PACKET_NUM, packet_num) ||
+        nla_put_u8(msg, HIAWAN_NL_L3_FAMILY, family) ||
+        nla_put_u8(msg, HIAWAN_NL_L4_PROTO, tuple->dst.protonum) ||
+        nla_put(msg, HIAWAN_NL_SRC_IP, addr_len, src) ||
+        nla_put(msg, HIAWAN_NL_DST_IP, addr_len, dst) ||
+        nla_put_u16(msg, HIAWAN_NL_SRC_PORT, ntohs(sport)) ||
+        nla_put_u16(msg, HIAWAN_NL_DST_PORT, ntohs(dport)) ||
         (payload_len && nla_put(msg, HIAWAN_NL_PAYLOAD, payload_len, payload))) {
         nlmsg_free(msg);
         return;
@@ -204,29 +264,32 @@ static u16 hiawan_payload(const struct sk_buff *skb, u8 proto, u8 *out)
     unsigned int hlen, off, len;
     u8 buf[64];
 
+    /* В NF_INET_LOCAL_OUT skb->data указывает на IP-заголовок, в
+     * NF_INET_PRE_ROUTING — на L4. skb_transport_offset() корректен в обоих
+     * случаях после парсинга conntrack. */
+    off = skb_transport_offset(skb);
     if (proto == IPPROTO_TCP) {
-        th = skb_header_pointer(skb, 0, sizeof(*th), buf);
+        th = skb_header_pointer(skb, off, sizeof(*th), buf);
         if (!th)
             return 0;
         hlen = th->doff * 4;
         if (hlen < sizeof(*th))
             return 0;
-        off = hlen;
-        len = skb->len - off;
-        if (len == 0)
+        off += hlen;
+        if (off >= skb->len)
             return 0; /* пустые ACK не инспектируем */
-        len = min_t(u16, len, HIAWAN_MAX_INSPECT_BYTES);
+        len = min_t(u16, skb->len - off, HIAWAN_MAX_INSPECT_BYTES);
         if (!skb_header_pointer(skb, off, len, out))
             return 0;
         return len;
     }
-    uh = skb_header_pointer(skb, 0, sizeof(*uh), buf);
+    uh = skb_header_pointer(skb, off, sizeof(*uh), buf);
     if (!uh)
         return 0;
-    off = sizeof(*uh);
-    len = skb->len > off ? min_t(u16, skb->len - off, HIAWAN_MAX_INSPECT_BYTES) : 0;
-    if (!len)
+    off += sizeof(*uh);
+    if (off >= skb->len)
         return 0;
+    len = min_t(u16, skb->len - off, HIAWAN_MAX_INSPECT_BYTES);
     if (!skb_header_pointer(skb, off, len, out))
         return 0;
     return len;
@@ -247,6 +310,8 @@ static unsigned int hiawan_hook(void *priv, struct sk_buff *skb,
 
     ct = nf_ct_get(skb, &ctinfo);
     if (!ct || ctinfo == IP_CT_UNTRACKED)
+        return NF_ACCEPT;
+    if (READ_ONCE(skb->mark) & HIAWAN_BYPASS_BIT)
         return NF_ACCEPT;
     mark = READ_ONCE(ct->mark);
     if (mark & HIAWAN_DROP_BIT)
@@ -272,7 +337,8 @@ static unsigned int hiawan_hook(void *priv, struct sk_buff *skb,
         return NF_ACCEPT;
 
     ct_id = nf_ct_get_id(ct);
-    hiawan_send_event(ct, ct_id, counter + 1, payload, plen);
+    hiawan_send_event(ct, ct_id, counter + 1,
+                      &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple, payload, plen);
     new = (mark & ~HIAWAN_INSPECT_MASK)
         | (((u32)(counter + 1) << HIAWAN_INSPECT_SHIFT) & HIAWAN_INSPECT_MASK);
     WRITE_ONCE(ct->mark, new);

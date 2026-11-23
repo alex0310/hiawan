@@ -47,7 +47,9 @@ impl PluginSupervisor {
             ),
             None => (Vec::new(), None, None, Vec::new()),
         };
+        let old_dns_config = self.last_dns_config.clone();
         self.last_dns_config = dns_config.clone();
+        let dns_changed = old_dns_config != self.last_dns_config;
         self.last_fptn_configs = fptn_configs;
         self.fptn.configure(self.last_fptn_configs.first().cloned());
         if !desired_all.iter().any(|n| n == "fptn") {
@@ -92,29 +94,48 @@ impl PluginSupervisor {
             }
         }
         for name in &desired {
-            let entry = self
-                .plugins
-                .entry(name.clone())
-                .or_insert_with(|| RuntimePlugin::new(name.clone(), generation.unwrap_or(0)));
-            entry.entry.generation = generation.unwrap_or(0);
-            entry.want_running = true;
-            // Если уже работает — не трогаем; если остановлен/в backoff по старой причине — попробуем старт.
-            match entry.entry.state {
-                PluginState::Running { .. }
-                | PluginState::Starting
-                | PluginState::Stopping { .. } => {}
-                PluginState::Stopped
-                | PluginState::Backoff { .. }
-                | PluginState::Degraded { .. } => {
-                    entry.failures = match entry.entry.state {
-                        PluginState::Degraded { failures, .. } => failures,
-                        PluginState::Backoff { failures } => failures,
-                        _ => 0,
-                    };
-                    entry.deadline_ms = None;
-                    entry.entry.state = PluginState::Stopped;
+            enum Action {
+                None,
+                Start,
+                RestartDnsd,
+            }
+            let action = {
+                let entry = self
+                    .plugins
+                    .entry(name.clone())
+                    .or_insert_with(|| RuntimePlugin::new(name.clone(), generation.unwrap_or(0)));
+                entry.entry.generation = generation.unwrap_or(0);
+                entry.want_running = true;
+                match entry.entry.state {
+                    PluginState::Running { .. } if name == "dnsd" && dns_changed => {
+                        Action::RestartDnsd
+                    }
+                    PluginState::Running { .. }
+                    | PluginState::Starting
+                    | PluginState::Stopping { .. } => Action::None,
+                    PluginState::Stopped
+                    | PluginState::Backoff { .. }
+                    | PluginState::Degraded { .. } => {
+                        entry.failures = match entry.entry.state {
+                            PluginState::Degraded { failures, .. } => failures,
+                            PluginState::Backoff { failures } => failures,
+                            _ => 0,
+                        };
+                        entry.deadline_ms = None;
+                        entry.entry.state = PluginState::Stopped;
+                        Action::Start
+                    }
+                }
+            };
+            match action {
+                Action::RestartDnsd => {
+                    log("plugin dnsd: конфиг DNS изменился, перезапуск");
+                    self.request_stop(name, now_ms, true, log);
+                }
+                Action::Start => {
                     self.try_start(name, cfg, dns_config.as_ref(), now_ms, log);
                 }
+                Action::None => {}
             }
         }
         // Отклонённые по лимиту: фиксируем degraded и не запускаем.

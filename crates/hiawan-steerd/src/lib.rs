@@ -15,6 +15,7 @@ pub mod genl;
 pub mod keys;
 pub mod minisig;
 pub mod plugins;
+pub mod route_policy;
 pub mod rtnetlink;
 pub mod supervisor;
 pub mod supervisor_proc;

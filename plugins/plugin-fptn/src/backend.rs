@@ -6,6 +6,18 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// Upstream FPTN default decoy SNI (`FPTN_DEFAULT_SNI` in CMakeLists.txt).
+/// The FPTN server selects a cached decoy ServerHello by this name; an IP
+/// literal would make rustls omit the SNI extension entirely and leave the
+/// server with no decoy to answer (`login: no decoy ServerHello`).
+const DEFAULT_DECOY_SNI: &str = "google.com";
+
+/// Upstream tokens contain up to ~18 nodes. Racing all of them avoids a
+/// hard-coded "first N" bias when early nodes have dead decoys. The stack
+/// below is small enough to keep 18 workers under the supervisor's 16 MB
+/// address-space limit.
+const MAX_LOGIN_CANDIDATES: usize = 18;
+
 #[derive(Clone, Debug)]
 pub struct TunnelSnapshot {
     pub state: String,
@@ -186,6 +198,109 @@ struct Assigned {
     ip6: Option<std::net::Ipv6Addr>,
 }
 
+/// Choose the candidate servers and the reality-mode decoy SNI.
+///
+/// The decoy must be a DNS name: rustls omits the SNI extension for an IP
+/// literal, and the FPTN server has no cached ServerHello for an IP, so a
+/// handshake with an IP SNI fails with `no decoy ServerHello`. Upstream uses
+/// `google.com` by default (`FPTN_DEFAULT_SNI`).
+fn select_login_target(
+    cfg: &crate::config::ClientConfig,
+    preferred: &str,
+    sni: &str,
+) -> Result<(Vec<crate::config::ServerInfo>, String), String> {
+    let names: Vec<String> = preferred
+        .split(',')
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    let candidates = cfg.selected_servers(&names);
+    if candidates.is_empty() {
+        return Err("no servers in token".into());
+    }
+    let decoy = if sni.is_empty() {
+        DEFAULT_DECOY_SNI.to_string()
+    } else {
+        sni.to_string()
+    };
+    Ok((candidates, decoy))
+}
+
+fn pick_login_candidates(
+    candidates: &[crate::config::ServerInfo],
+) -> Vec<crate::config::ServerInfo> {
+    candidates
+        .iter()
+        .take(MAX_LOGIN_CANDIDATES)
+        .cloned()
+        .collect()
+}
+
+/// Race a login against several candidate servers, keeping the first success.
+///
+/// A single FPTN node may have a dead decoy (no cached ServerHello): trying
+/// only `servers[0]` then fails with `no decoy ServerHello` even though other
+/// nodes work. Upstream races a random half of the candidates; here we race
+/// the whole token, bounded by `MAX_LOGIN_CANDIDATES`.
+fn login_race(
+    candidates: &[crate::config::ServerInfo],
+    sni: &str,
+    username: &str,
+    password: &str,
+    reality: bool,
+    timeout: Duration,
+    fwmark: u32,
+) -> Result<(crate::config::ServerInfo, String), String> {
+    // The supervisor caps plugin address space at 16 MB; a default 2 MB
+    // thread stack × 18 workers would exhaust it. TLS buffers are heap-based,
+    // so a small stack per worker is sufficient.
+    const STACK_BYTES: usize = 256 * 1024;
+    let picked = pick_login_candidates(candidates);
+    let (tx, rx) =
+        std::sync::mpsc::channel::<(crate::config::ServerInfo, Result<String, String>)>();
+    let mut spawned = 0usize;
+    for server in picked {
+        let tx = tx.clone();
+        let sni = sni.to_string();
+        let user = username.to_string();
+        let pass = password.to_string();
+        if std::thread::Builder::new()
+            .stack_size(STACK_BYTES)
+            .spawn(move || {
+                let result = crate::api::login_with_mark(
+                    &server.host,
+                    server.port,
+                    &sni,
+                    &user,
+                    &pass,
+                    reality,
+                    timeout,
+                    fwmark,
+                )
+                .map_err(|e| e.to_string());
+                let _ = tx.send((server, result));
+            })
+            .is_ok()
+        {
+            spawned += 1;
+        }
+    }
+    if spawned == 0 {
+        return Err("cannot spawn login workers (address space limit?)".into());
+    }
+    drop(tx);
+    let deadline = Instant::now() + timeout + Duration::from_secs(3);
+    let mut last_err = "no servers responded".to_string();
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(remaining) {
+            Ok((server, Ok(token))) => return Ok((server, token)),
+            Ok((_, Err(e))) => last_err = e,
+            Err(_) => break,
+        }
+    }
+    Err(format!("login failed on all candidates: {last_err}"))
+}
+
 fn setup_tunnel(
     params: &StartParams,
     snap: &Arc<Mutex<TunnelSnapshot>>,
@@ -200,20 +315,17 @@ fn setup_tunnel(
 > {
     let cfg = crate::config::ClientConfig::parse_token(&params.access_token)
         .map_err(|e| format!("token: {e}"))?;
-    let server = cfg.servers.first().ok_or("no servers in token")?.clone();
-    let sni = server.host.clone();
+    let (candidates, sni) = select_login_target(&cfg, &params.preferred_server, &params.sni)?;
     let reality = true;
-    let token = crate::api::login_with_mark(
-        &server.host,
-        server.port,
+    let (server, token) = login_race(
+        &candidates,
         &sni,
         &cfg.username,
         &cfg.password,
         reality,
-        Duration::from_secs(10),
+        Duration::from_secs(8),
         params.fwmark,
-    )
-    .map_err(|e| format!("login: {e}"))?;
+    )?;
     let (dns4, dns6) = crate::api::dns_with_mark(
         &server.host,
         server.port,
@@ -307,259 +419,8 @@ fn parse_cidr_v6(s: &str, default_pfx: u8) -> Option<(std::net::Ipv6Addr, u8)> {
     }
     Some((s.parse().ok()?, default_pfx))
 }
-
-fn relay_loop(
-    mut tun: crate::tun::Tun,
-    mut ws: crate::transport::ws::WsClient,
-    assigned: Assigned,
-    stop: &Arc<AtomicBool>,
-    snap: &Arc<Mutex<TunnelSnapshot>>,
-) {
-    let tun_fd = tun.raw_fd();
-    let mut batch: Vec<Vec<u8>> = Vec::with_capacity(64);
-    let mut spare: Vec<Vec<u8>> = Vec::with_capacity(64);
-    let mut rbuf = [0u8; 2048];
-    let mut ka = crate::keepalive::Keepalive::new(Instant::now());
-    while !stop.load(Ordering::Relaxed) {
-        let ws_fd = ws.raw_fd();
-        let mut pfds = [
-            libc::pollfd {
-                fd: tun_fd,
-                events: libc::POLLIN,
-                revents: 0,
-            },
-            libc::pollfd {
-                fd: ws_fd,
-                events: libc::POLLIN,
-                revents: 0,
-            },
-        ];
-        if ws.wants_write() {
-            pfds[1].events |= libc::POLLOUT;
-        }
-        let pr = unsafe { libc::poll(pfds.as_mut_ptr(), 2, 250) };
-        if pr < 0 {
-            let e = std::io::Error::last_os_error();
-            if e.kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            break;
-        }
-        let now = Instant::now();
-        if pfds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
-            let _ = ws.read_tls_from_socket();
-            let _ = ws.pull_plaintext();
-        }
-        if pfds[1].revents & libc::POLLOUT != 0 {
-            let _ = ws.flush_tls();
-        }
-
-        loop {
-            match ws.next_frame() {
-                Ok(Some(frame)) => {
-                    ka.received(now, matches!(frame, crate::transport::ws::Frame::Pong(_)));
-                    if handle_ws_frame(&mut tun, frame, &assigned) {
-                        set_state_simple(snap, "down");
-                        return;
-                    }
-                    if let Ok(mut g) = snap.lock() {
-                        g.rx_bytes = g.rx_bytes.saturating_add(1);
-                    }
-                }
-                Ok(None) => break,
-                Err(_) => {
-                    set_state_simple(snap, "error");
-                    return;
-                }
-            }
-        }
-
-        if pfds[0].revents & libc::POLLIN != 0 {
-            drain_tun(&mut tun, &mut batch, &mut spare, &mut rbuf, &assigned);
-        }
-        if !batch.is_empty() {
-            if flush_batch(&mut ws, &mut batch, &mut spare).is_err() {
-                set_state_simple(snap, "error");
-                return;
-            }
-            if let Ok(mut g) = snap.lock() {
-                g.tx_bytes = g.tx_bytes.saturating_add(1);
-            }
-            ka.sent(Instant::now());
-        }
-        if ws.wants_write() {
-            let _ = ws.flush_tls();
-        }
-
-        match ka.poll(Instant::now()) {
-            crate::keepalive::Action::Ping { .. } => {
-                let _ = ws.send_ping(b"");
-                let _ = ws.flush_tls();
-                ka.sent(Instant::now());
-            }
-            crate::keepalive::Action::None => {}
-        }
-        if ka.dead(Instant::now()) {
-            if let Ok(mut g) = snap.lock() {
-                g.state = "reconnecting".into();
-            }
-            set_state_simple(snap, "error");
-            return;
-        }
-    }
-}
-
-fn set_state_simple(snap: &Arc<Mutex<TunnelSnapshot>>, state: &str) {
-    if let Ok(mut g) = snap.lock() {
-        g.state = state.to_string();
-    }
-}
-
-fn handle_ws_frame(
-    tun: &mut crate::tun::Tun,
-    frame: crate::transport::ws::Frame,
-    assigned: &Assigned,
-) -> bool {
-    match frame {
-        crate::transport::ws::Frame::Binary(data) => {
-            let Some(msg) = crate::protocol::yaff::parse_message(&data) else {
-                return false;
-            };
-            match msg {
-                crate::protocol::yaff::Incoming::Batch(pkts) => {
-                    for mut p in pkts {
-                        rewrite_incoming(&mut p, assigned);
-                        let _ = std::io::Write::write(tun, &p);
-                    }
-                }
-                crate::protocol::yaff::Incoming::IpPacket(mut p) => {
-                    rewrite_incoming(&mut p, assigned);
-                    let _ = std::io::Write::write(tun, &p);
-                }
-                crate::protocol::yaff::Incoming::Error { .. } => return true,
-                crate::protocol::yaff::Incoming::IpAssignment { .. } => {}
-            }
-            false
-        }
-        crate::transport::ws::Frame::Close => true,
-        crate::transport::ws::Frame::Ping(_) => false, // WsClient may handle; safe to ignore
-        crate::transport::ws::Frame::Pong(_) => false,
-        crate::transport::ws::Frame::Text(_) => false,
-    }
-}
-
-fn drain_tun(
-    tun: &mut crate::tun::Tun,
-    batch: &mut Vec<Vec<u8>>,
-    spare: &mut Vec<Vec<u8>>,
-    rbuf: &mut [u8; 2048],
-    assigned: &Assigned,
-) {
-    for _ in 0..64 {
-        match std::io::Read::read(tun, rbuf) {
-            Ok(n) if n > 0 => {
-                let mut buf = spare.pop().unwrap_or_else(|| Vec::with_capacity(2048));
-                buf.clear();
-                buf.extend_from_slice(&rbuf[..n]);
-                rewrite_outgoing(&mut buf, assigned);
-                batch.push(buf);
-            }
-            _ => break,
-        }
-    }
-}
-
-fn flush_batch(
-    ws: &mut crate::transport::ws::WsClient,
-    batch: &mut Vec<Vec<u8>>,
-    spare: &mut Vec<Vec<u8>>,
-) -> std::io::Result<()> {
-    let refs: Vec<crate::protocol::yaff::IpPacketData<'_>> = batch
-        .iter()
-        .map(|p| crate::protocol::yaff::IpPacketData {
-            payload: p.as_slice(),
-            padding_data: None,
-        })
-        .collect();
-    let data = crate::protocol::yaff::serialize_batch_message(&refs)
-        .ok_or_else(|| std::io::Error::other("yaff serialize"))?;
-    ws.send_binary(&data)?;
-    for mut b in batch.drain(..) {
-        b.clear();
-        spare.push(b);
-    }
-    Ok(())
-}
-
-fn rewrite_outgoing(pkt: &mut [u8], assigned: &Assigned) {
-    if pkt.is_empty() {
-        return;
-    }
-    match pkt[0] >> 4 {
-        4 => {
-            if let Some(ip) = assigned.ip4 {
-                crate::ip::set_src_ipv4(pkt, ip);
-            }
-        }
-        6 => {
-            if let Some(ip) = assigned.ip6 {
-                crate::ip::set_src_ipv6(pkt, ip);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn rewrite_incoming(pkt: &mut [u8], assigned: &Assigned) {
-    if pkt.is_empty() {
-        return;
-    }
-    // rewrite dst to local tun address - assigned IPs are the tun-local VPN IPs
-    match pkt[0] >> 4 {
-        4 => {
-            if let Some(ip) = assigned.ip4 {
-                crate::ip::set_dst_ipv4(pkt, ip);
-            }
-        }
-        6 => {
-            if let Some(ip) = assigned.ip6 {
-                crate::ip::set_dst_ipv6(pkt, ip);
-            }
-        }
-        _ => {}
-    }
-}
+include!("backend_relay.rs");
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_cidr_cases() {
-        assert_eq!(
-            parse_cidr("10.0.0.1/24", 24),
-            Some(("10.0.0.1".parse().unwrap(), 24))
-        );
-        assert_eq!(
-            parse_cidr("10.0.0.1", 24),
-            Some(("10.0.0.1".parse().unwrap(), 24))
-        );
-        assert_eq!(parse_cidr("", 24), None);
-        assert_eq!(
-            parse_cidr_v6("fd00::1/64", 64),
-            Some(("fd00::1".parse().unwrap(), 64))
-        );
-        assert_eq!(parse_cidr_v6("", 64), None);
-    }
-
-    #[test]
-    fn snapshot_defaults_and_poll() {
-        let mut b = RealFptnBackend::new();
-        let s = b.status();
-        assert_eq!(s.state, "down");
-        let st = b.poll_state();
-        assert_eq!(st.as_ref().map(|n| n.state.as_str()), Some("down"));
-        assert!(b.poll_state().is_none());
-        assert!(b.poll_stats().is_none());
-    }
-}
+#[path = "backend_tests.rs"]
+mod tests;

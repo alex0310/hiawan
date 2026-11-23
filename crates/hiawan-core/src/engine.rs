@@ -2,9 +2,10 @@
 //! Ни одного syscalls: на входе события, на выходе команды. Всё виртуальное
 //! время приходит в `now_ms`, поэтому сценарные тесты воспроизводимы на хосте.
 
-use crate::dns_cache::{DnsCache, DnsRecord, IpAddr};
+use crate::dns_cache::{DnsCache, DnsRecord, IpAddr, ROUTE_ID_WARP};
 use crate::dpi;
 use crate::mark;
+use crate::route_policy::RoutePolicy;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
@@ -98,6 +99,7 @@ pub struct SteerEngine {
     cache: DnsCache,
     timers: BTreeMap<TimerId, u64>,
     counters: EngineCounters,
+    policy: RoutePolicy,
     now_ms: u64,
 }
 
@@ -107,8 +109,14 @@ impl SteerEngine {
             cache: DnsCache::new(DEFAULT_MAX_CACHE, DEFAULT_MIN_TTL),
             timers: BTreeMap::new(),
             counters: EngineCounters::default(),
+            policy: RoutePolicy::new(ROUTE_ID_WARP),
             now_ms: 0,
         }
+    }
+
+    /// Заменить политику домен→route_id (вызывается после успешного apply).
+    pub fn set_policy(&mut self, policy: RoutePolicy) {
+        self.policy = policy;
     }
 
     pub fn counters(&self) -> EngineCounters {
@@ -140,7 +148,8 @@ impl SteerEngine {
                     ttl: ttl_sec,
                     rcode: 0,
                 };
-                let added = self.cache.insert(&rec, now_ms / 1000, 1, 0);
+                let route_id = self.policy.route_id_for(domain);
+                let added = self.cache.insert(&rec, now_ms / 1000, route_id, 0);
                 self.counters.dns_updates += added as u64;
                 let delay = (ttl_sec as u64 + 1) * 1000;
                 self.timers.insert(TimerId::CachePurge, now_ms + delay);
@@ -273,6 +282,35 @@ mod tests {
         let mut expected = [0u8; 16];
         expected[..4].copy_from_slice(&[1, 2, 3, 4]);
         assert_eq!(t.dst_addr(), IpAddr::V6(expected));
+    }
+
+    #[test]
+    fn dns_resolved_uses_configured_route_policy() {
+        let mut e = SteerEngine::new();
+        let mut policy = RoutePolicy::new(0);
+        policy.add_domain("vpn.example", 2);
+        e.set_policy(policy);
+        let ip = IpAddr::V4([203, 0, 113, 5]);
+        e.handle(EngineEvent::DnsResolved {
+            domain: "host.vpn.example",
+            ips: &[ip],
+            ttl_sec: 60,
+            now_ms: 1_000,
+        });
+        let actions = e.handle(EngineEvent::PacketCaptured {
+            ct_id: 7,
+            tuple: tuple([203, 0, 113, 5]),
+            packet_num: 1,
+            payload: &[],
+            current_ctmark: 0,
+            now_ms: 1_100,
+        });
+        let mark = match actions.first() {
+            Some(EngineAction::SetCtVerdict { new_ctmark, .. }) => *new_ctmark,
+            other => panic!("unexpected action: {other:?}"),
+        };
+        assert_eq!(mark::route_id(mark), 2);
+        assert!(mark::is_bypass(mark));
     }
 
     #[test]

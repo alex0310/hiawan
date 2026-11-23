@@ -50,6 +50,12 @@ pub struct FptnPluginConfig {
     pub access_token: String,
     pub vpn_dns: Vec<String>,
     pub route_id: u8,
+    /// Decoy SNI for the reality-mode ClientHello. Upstream defaults to
+    /// `google.com`; the FPTN server selects a cached ServerHello by this name.
+    /// An empty value lets the plugin apply its own default.
+    pub sni: String,
+    /// Optional comma-separated server names from the token. Empty means all.
+    pub preferred_server: String,
 }
 
 impl FptnPluginConfig {
@@ -139,11 +145,15 @@ pub fn extract_fptn_configs(spec: &hiawan_core::model::Spec) -> Vec<FptnPluginCo
             .as_ref()
             .map(|s| vec![s.clone()])
             .unwrap_or_default();
+        let sni = output.sni.clone().unwrap_or_default();
+        let preferred_server = output.preferred_server.clone().unwrap_or_default();
         out.push(FptnPluginConfig {
             output_name: name.clone(),
             access_token,
             vpn_dns,
             route_id: next_route_id,
+            sni,
+            preferred_server,
         });
         next_route_id = next_route_id.saturating_add(1);
     }
