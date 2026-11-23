@@ -8,7 +8,8 @@ use std::time::Duration;
 /// hiawan's own traffic: without this bit the nft queue hooks would hand
 /// the login/WS sockets to the classifier, which has no route for them
 /// until the tunnel is up — a bootstrapping deadlock.
-const HIAWAN_BYPASS_BIT: u32 = 0x4000_0000;
+/// Bit 30 is reserved for zapret/zapret2 desync_mark.
+const HIAWAN_BYPASS_BIT: u32 = 0x1000_0000;
 
 /// Effective `SO_MARK` for plugin control-plane sockets: keep the route bits
 /// (policy routing) but add the bypass bit so the packets are not queued.
@@ -305,8 +306,8 @@ mod tests {
     #[test]
     fn control_plane_mark_adds_bypass_bit() {
         assert_eq!(control_plane_mark(0), 0);
-        assert_eq!(control_plane_mark(0x0001_0000), 0x4001_0000);
-        assert_eq!(control_plane_mark(0x4000_0000), 0x4000_0000);
+        assert_eq!(control_plane_mark(0x0001_0000), 0x1001_0000);
+        assert_eq!(control_plane_mark(0x1000_0000), 0x1000_0000);
     }
     #[test]
     fn ip_literals() {

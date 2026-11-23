@@ -92,6 +92,7 @@ pub struct EngineCounters {
     pub verdicts: u64,
     pub dns_updates: u64,
     pub timers: u64,
+    pub coexistence_conflict: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -132,6 +133,15 @@ impl SteerEngine {
     }
 
     /// Обработать одно событие и вернуть список команд.
+    pub fn set_coexistence_conflict(&mut self, conflict: bool) {
+        self.counters.coexistence_conflict = if conflict { 1 } else { 0 };
+    }
+
+    pub fn coexistence_conflict(&self) -> bool {
+        self.counters.coexistence_conflict != 0
+    }
+
+    /// Обработать одно событие и вернуть список команд.
     pub fn handle(&mut self, event: EngineEvent<'_>) -> Vec<EngineAction> {
         let mut actions = Vec::new();
         match event {
@@ -168,41 +178,54 @@ impl SteerEngine {
             } => {
                 self.now_ms = now_ms;
                 self.counters.packet_events += 1;
-                let tag = match dpi::parse_tls_client_hello(payload) {
-                    Some(info) if info.sni.is_some() => {
-                        self.counters.dpi_hits += 1;
-                        0x2A
-                    }
-                    Some(_) => 0x01,
-                    None => packet_num & 0x3f,
-                };
-                let now_sec = now_ms / 1000;
-                let new_ctmark = match self.policy.route_id_for_addr(&tuple.dst_addr()) {
-                    // exclude_tunnel_networks: сеть-исключение всегда идёт в WAN,
-                    // даже если DNS-кэш классифицировал её как туннельную.
-                    Some(route) => mark::apply_mark(current_ctmark, route, tag, true, false),
-                    None => {
-                        match self
-                            .cache
-                            .ctmark_for(&tuple.dst_addr(), now_sec, current_ctmark, tag)
-                        {
-                            Some(m) => m,
-                            None => mark::apply_mark(
-                                current_ctmark,
-                                DEFAULT_ROUTE_WAN,
-                                tag,
-                                true,
-                                false,
-                            ),
+                if self.coexistence_conflict() {
+                    let new_ctmark =
+                        mark::apply_mark(current_ctmark, DEFAULT_ROUTE_WAN, 0, true, false);
+                    self.counters.verdicts += 1;
+                    actions.push(EngineAction::SetCtVerdict {
+                        ct_id,
+                        tuple,
+                        new_ctmark,
+                    });
+                } else {
+                    let tag = match dpi::parse_tls_client_hello(payload) {
+                        Some(info) if info.sni.is_some() => {
+                            self.counters.dpi_hits += 1;
+                            0x0A
                         }
-                    }
-                };
-                self.counters.verdicts += 1;
-                actions.push(EngineAction::SetCtVerdict {
-                    ct_id,
-                    tuple,
-                    new_ctmark,
-                });
+                        Some(_) => 0x01,
+                        None => packet_num & 0x3f,
+                    };
+                    let now_sec = now_ms / 1000;
+                    let new_ctmark = match self.policy.route_id_for_addr(&tuple.dst_addr()) {
+                        // exclude_tunnel_networks: сеть-исключение всегда идёт в WAN,
+                        // даже если DNS-кэш классифицировал её как туннельную.
+                        Some(route) => mark::apply_mark(current_ctmark, route, tag, true, false),
+                        None => {
+                            match self.cache.ctmark_for(
+                                &tuple.dst_addr(),
+                                now_sec,
+                                current_ctmark,
+                                tag,
+                            ) {
+                                Some(m) => m,
+                                None => mark::apply_mark(
+                                    current_ctmark,
+                                    DEFAULT_ROUTE_WAN,
+                                    tag,
+                                    true,
+                                    false,
+                                ),
+                            }
+                        }
+                    };
+                    self.counters.verdicts += 1;
+                    actions.push(EngineAction::SetCtVerdict {
+                        ct_id,
+                        tuple,
+                        new_ctmark,
+                    });
+                }
             }
             EngineEvent::TimerExpired { timer_id, now_ms } => {
                 self.now_ms = now_ms;
@@ -215,10 +238,11 @@ impl SteerEngine {
             EngineEvent::MetricsScrapeRequested => {
                 let c = self.counters;
                 let body = format!(
-                    "# TYPE hiawan_verdicts_total counter\nhiawan_verdicts_total {}\n# TYPE hiawan_dpi_hits_total counter\nhiawan_dpi_hits_total {}\n# TYPE hiawan_dns_cache_entries gauge\nhiawan_dns_cache_entries {}\n",
+                    "# TYPE hiawan_verdicts_total counter\nhiawan_verdicts_total {}\n# TYPE hiawan_dpi_hits_total counter\nhiawan_dpi_hits_total {}\n# TYPE hiawan_dns_cache_entries gauge\nhiawan_dns_cache_entries {}\n# TYPE hiawan_coexistence_conflict gauge\nhiawan_coexistence_conflict {}\n",
                     c.verdicts,
                     c.dpi_hits,
-                    self.cache.len()
+                    self.cache.len(),
+                    c.coexistence_conflict
                 );
                 actions.push(EngineAction::SendHttpMetricsResponse {
                     body: body.into_bytes(),
@@ -395,7 +419,7 @@ mod tests {
         assert_eq!(mark::route_id(m), 1);
         assert!(mark::is_bypass(m));
 
-        // 3. TLS ClientHello — DPI-hit, тег 0x2A.
+        // 3. TLS ClientHello — DPI-hit, тег 0x0A.
         let h = hello(b"example.com");
         let a = e.handle(EngineEvent::PacketCaptured {
             ct_id: 7,
@@ -409,7 +433,7 @@ mod tests {
             EngineAction::SetCtVerdict { new_ctmark, .. } => new_ctmark,
             _ => panic!("ожидался verdict"),
         };
-        assert_eq!(mark::tag(m2), 0x2A);
+        assert_eq!(mark::tag(m2), 0x0A);
         assert_eq!(mark::openwrt_bits(m2), 0x0000_ABCD);
         assert_eq!(e.counters().dpi_hits, 1);
         assert_eq!(e.counters().verdicts, 2);
@@ -433,6 +457,32 @@ mod tests {
         assert!(a.is_empty());
         assert_eq!(e.cache_len(), 0);
         assert_eq!(e.counters().timers, 1);
+    }
+
+    #[test]
+    fn coexistence_conflict_forces_wan_bypass_and_sets_metric() {
+        let mut e = SteerEngine::new();
+        e.set_coexistence_conflict(true);
+        let a = e.handle(EngineEvent::PacketCaptured {
+            ct_id: 1,
+            tuple: tuple([8, 8, 4, 4]),
+            packet_num: 1,
+            payload: &hello(b"example.com"),
+            current_ctmark: 0x0000_BEEF,
+            now_ms: 1,
+        });
+        let m = match a[0] {
+            EngineAction::SetCtVerdict { new_ctmark, .. } => new_ctmark,
+            _ => panic!("ожидался verdict"),
+        };
+        assert_eq!(mark::route_id(m), DEFAULT_ROUTE_WAN);
+        assert!(mark::is_bypass(m));
+        assert_eq!(mark::openwrt_bits(m), 0x0000_BEEF);
+        let body = match e.handle(EngineEvent::MetricsScrapeRequested).remove(0) {
+            EngineAction::SendHttpMetricsResponse { body } => String::from_utf8(body).unwrap(),
+            _ => panic!("metrics"),
+        };
+        assert!(body.contains("hiawan_coexistence_conflict 1"));
     }
 
     #[test]

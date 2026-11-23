@@ -5,6 +5,7 @@
 //! `epoll`-цикл) — итерация B; этот крейт специально **lib-only**, чтобы
 //! вся логика покрывалась unit-тестами без запуска демона.
 
+pub mod coexistence;
 pub mod config;
 pub mod control;
 pub mod dns_ipc;

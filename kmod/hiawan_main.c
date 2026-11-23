@@ -30,8 +30,10 @@
 #include <net/genetlink.h>
 #include "../include/hiawan_uapi.h"
 
-#define HIAWAN_INSPECT_SHIFT 24
-#define HIAWAN_INSPECT_MASK 0x0F000000u
+/* Counter (24..27) lives in the same field as DPI tag; valid only before
+ * verdict sets BYPASS/DROP. BYPASS moved to bit 28 to avoid zapret2 0x40000000. */
+#define HIAWAN_INSPECT_SHIFT HIAWAN_TAG_SHIFT
+#define HIAWAN_INSPECT_MASK HIAWAN_INSPECT_COUNTER_MASK
 
 static u32 hiawan_portid;          /* 0 = fail-open */
 static unsigned int hiawan_pkt_seq;

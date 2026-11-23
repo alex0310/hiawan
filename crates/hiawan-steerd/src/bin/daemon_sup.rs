@@ -2,6 +2,7 @@
 //! применение спеки, сигналы, таймеры backoff/RSS, ctl `apply`, shutdown.
 
 use hiawan_core::logbuf::{LogLevel, LogRing};
+use hiawan_steerd::coexistence;
 use hiawan_steerd::config::DaemonConfig;
 use hiawan_steerd::route_policy;
 use hiawan_steerd::supervisor::{ApplyOutcome, PluginSupervisor, SupervisorConfig};
@@ -35,26 +36,52 @@ pub fn apply_spec(
     engine: &mut hiawan_core::engine::SteerEngine,
     now_ms: u64,
 ) -> ApplyOutcome {
-    let mut sink = |m: &str| {
-        if m.contains("ошибка")
-            || m.contains("отклонён")
-            || m.contains("запрещён")
-            || m.contains("неожиданный")
-            || m.contains("VmRSS")
-        {
-            log_warn(ring, now_ms, m);
+    let coex = coexistence::detect(hiawan_core::mark::HIAWAN_BYPASS_BIT);
+    engine.set_coexistence_conflict(coex.conflict);
+    if coex.zapret_detected || coex.zapret2_detected {
+        let level_msg = if coex.conflict {
+            "конфликт"
         } else {
-            log_info(ring, now_ms, m);
-        }
-    };
+            "обнаружен"
+        };
+        log_warn(
+            ring,
+            now_ms,
+            &format!(
+                "coexistence: zapret2={level_msg}, reasons={:?}",
+                coex.reasons
+            ),
+        );
+    }
     let built = route_policy::build_from_spec(std::path::Path::new(&scfg.spec_path));
-    let out = sup.apply_spec_path(scfg, now_ms, &mut sink);
+    let out = {
+        let mut sink = |m: &str| {
+            if m.contains("ошибка")
+                || m.contains("отклонён")
+                || m.contains("запрещён")
+                || m.contains("неожиданный")
+                || m.contains("VmRSS")
+            {
+                log_warn(ring, now_ms, m);
+            } else {
+                log_info(ring, now_ms, m);
+            }
+        };
+        sup.apply_spec_path(scfg, now_ms, &mut sink)
+    };
     if !out.ok {
         log_warn(ring, now_ms, &format!("apply: {}", out.message));
     } else {
         engine.set_policy(built.policy);
         for w in &built.warnings {
             log_warn(ring, now_ms, w);
+        }
+        if coex.conflict {
+            log_warn(
+                ring,
+                now_ms,
+                "coexistence: fail-open, классификация/tunnel verdicts подавлены до снятия конфликта меток",
+            );
         }
         if out.degraded {
             log_warn(ring, now_ms, &format!("apply: {}", out.message));

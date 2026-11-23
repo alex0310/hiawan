@@ -150,7 +150,7 @@ fn anti_loop_rules_use_mask_and_bypass() {
     let cmds = render_anti_loop_rules(&profile(), "wan", "192.168.1.1");
     assert!(cmds.iter().any(|c| c.contains("/0x00ff0000")));
     assert!(cmds.iter().any(|c| c.contains("lookup 101")));
-    assert!(cmds.iter().any(|c| c.contains("0x40000000")));
+    assert!(cmds.iter().any(|c| c.contains("0x10000000")));
     assert!(cmds.iter().any(|c| c.contains("fwmark")));
     assert!(cmds.iter().any(|c| c.contains("162.159.192.1/32")));
     assert!(cmds.iter().any(|c| c.contains("default dev wg_warp")));

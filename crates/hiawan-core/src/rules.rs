@@ -155,7 +155,7 @@ fn chain_body(config: &NftConfig, hook: &str, chain_type: &str) -> Vec<String> {
         // Linux 6.12 / nftables (OpenWrt 25.12) can reject expressions that mix
         // `meta mark` and `ct mark` sources in one RHS (EOPNOTSUPP). Clear route
         // bits in fwmark while preserving OpenWrt (0x0000FFFF) and tag
-        // (0x3F000000) bits, then OR in each route bit from ctmark separately
+        // (0x0F000000) bits, then OR in each route bit from ctmark separately
         // (ct mark in match, meta mark in action) — no cross-register RHS.
         format!("        meta mark set meta mark & {}", keep),
     ];

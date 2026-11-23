@@ -6,10 +6,12 @@ use super::*;
 
 #[test]
 fn mask_partition_is_exact_and_disjoint() {
+    // Биты 29-30 зарезервированы (30 — zapret/zapret2 desync_mark).
     assert_eq!(
         HIAWAN_ROUTE_MASK | HIAWAN_TAG_MASK | HIAWAN_BYPASS_BIT | HIAWAN_DROP_BIT,
-        HIAWAN_MARK_MASK
+        0x9FFF_0000
     );
+    assert_eq!(HIAWAN_MARK_MASK, 0xFFFF_0000);
     assert_eq!(HIAWAN_MARK_MASK & HIAWAN_OPENWRT_MASK, 0);
     assert_eq!(HIAWAN_MARK_MASK | HIAWAN_OPENWRT_MASK, u32::MAX);
     assert_eq!(HIAWAN_FWMARK_KEEP_MASK, 0xFF00_FFFF);
@@ -55,10 +57,10 @@ fn route_id_encoding() {
 }
 
 #[test]
-fn tag_is_masked_to_six_bits_and_never_touches_flags() {
+fn tag_is_masked_to_four_bits_and_never_touches_flags() {
     // 0xFF не должен «переполниться» в биты 30/31.
     let m = apply_mark(0, 0, 0xFF, false, false);
-    assert_eq!(tag(m), 0x3F);
+    assert_eq!(tag(m), 0x0F);
     assert!(!is_bypass(m));
     assert!(!is_drop(m));
     assert_eq!(m & HIAWAN_TAG_MASK, HIAWAN_TAG_MASK);
@@ -87,12 +89,12 @@ fn extractors_round_trip() {
     for (route, tag_value, bypass, drop) in [
         (0u8, 0u8, false, false),
         (1, 0x2A, true, false),
-        (255, 0x3F, true, true),
+        (255, 0x0F, true, true),
         (7, 0x01, false, true),
     ] {
         let m = apply_mark(0x0000_DEAD, route, tag_value, bypass, drop);
         assert_eq!(route_id(m), route);
-        assert_eq!(tag(m), tag_value & 0x3F);
+        assert_eq!(tag(m), tag_value & 0x0F);
         assert_eq!(is_bypass(m), bypass);
         assert_eq!(is_drop(m), drop);
         assert_eq!(openwrt_bits(m), 0xDEAD);
@@ -101,8 +103,8 @@ fn extractors_round_trip() {
 
 #[test]
 fn translate_fwmark_copies_only_route_bits() {
-    let fwmark_before = 0x4000_1234; // уже есть Bypass + чужие младшие биты
-    let ctmark = 0x8000_0000 | 0x3F00_0000 | 0x0002_0000 | 0x0000_ABCD;
+    let fwmark_before = 0x1000_1234; // уже есть Bypass + чужие младшие биты
+    let ctmark = 0x8000_0000 | 0x0F00_0000 | 0x0002_0000 | 0x0000_ABCD;
     let out = translate_fwmark(fwmark_before, ctmark);
     assert_eq!(openwrt_bits(out), 0x1234);
     assert_eq!(route_id(out), 2);

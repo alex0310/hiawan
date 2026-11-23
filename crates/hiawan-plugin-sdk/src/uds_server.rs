@@ -168,8 +168,10 @@ impl UdsNdjsonConn {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::BufRead;
     use std::os::unix::net::UnixStream;
     use std::thread;
+    use std::time::Instant;
 
     fn tmp(name: &str) -> PathBuf {
         let d =
@@ -187,6 +189,7 @@ mod tests {
         assert_eq!(mode, 0o660);
 
         let p2 = p.clone();
+        let (written_tx, written_rx) = std::sync::mpsc::channel();
         let h = thread::spawn(move || {
             let mut c = UnixStream::connect(p2).unwrap();
             c.write_all(
@@ -194,12 +197,39 @@ mod tests {
             )
             .unwrap();
             c.flush().unwrap();
-            let mut buf = [0u8; 256];
-            c.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-            let n = c.read(&mut buf).unwrap();
-            String::from_utf8_lossy(&buf[..n]).to_string()
+            written_tx.send(()).unwrap();
+            // Читаем до '\n': send_line пишет пейлоад и перевод строки двумя
+            // write_all, поэтому одиночный read() может вернуть только кадр без
+            // '\n', клиент закроет сокет и сервер получит EPIPE на втором write.
+            c.set_read_timeout(Some(Duration::from_millis(100)))
+                .unwrap();
+            let mut reader = std::io::BufReader::new(c);
+            let mut line = String::new();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                match reader.read_line(&mut line) {
+                    Ok(n) => {
+                        assert!(
+                            n > 0 && line.ends_with('\n'),
+                            "неполный NDJSON кадр: {line:?}"
+                        );
+                        return line;
+                    }
+                    Err(e)
+                        if e.kind() == io::ErrorKind::WouldBlock
+                            || e.kind() == io::ErrorKind::TimedOut
+                            || e.kind() == io::ErrorKind::Interrupted =>
+                    {
+                        assert!(Instant::now() < deadline, "ответ сервера не пришёл");
+                    }
+                    Err(e) => panic!("чтение ответа: {e}"),
+                }
+            }
         });
 
+        written_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("клиент не записал запрос");
         let mut conn = srv.accept().unwrap();
         let lines = conn.read_lines().unwrap();
         assert_eq!(lines.len(), 1);

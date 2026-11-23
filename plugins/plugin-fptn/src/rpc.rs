@@ -4,6 +4,8 @@ use hiawan_plugin_sdk::json::{self, JVal};
 use hiawan_plugin_sdk::signal;
 use hiawan_plugin_sdk::uds_server::{UdsNdjsonConn, UdsNdjsonServer};
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use std::time::{Duration, Instant};
 
@@ -155,6 +157,7 @@ pub struct RpcServer {
     srv: UdsNdjsonServer,
     backend: Box<dyn FptnBackend + Send>,
     last_stats: Instant,
+    stop: Arc<AtomicBool>,
 }
 
 impl RpcServer {
@@ -165,6 +168,7 @@ impl RpcServer {
             srv,
             backend: Box::new(crate::backend::RealFptnBackend::new()),
             last_stats: Instant::now(),
+            stop: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -175,12 +179,23 @@ impl RpcServer {
             srv,
             backend,
             last_stats: Instant::now(),
+            stop: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// Программная остановка `run()` без глобального `signal::SHUTDOWN`.
+    /// Signal-флаг общий на процесс: параллельные тесты, вызывающие
+    /// `install_default_handlers()`, могут сбросить его между выставлением и
+    /// проверкой в серверном потоке, из-за чего `join()` висит вечно.
+    /// Per-instance флаг устраняет эту гонку и позволяет супервизору/тестам
+    /// останавливать сервер детерминированно.
+    pub fn stop_handle(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.stop)
     }
 
     pub fn run(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let mut conn: Option<UdsNdjsonConn> = None;
-        while !signal::shutdown_requested() {
+        while !signal::shutdown_requested() && !self.stop.load(Ordering::Relaxed) {
             if conn.is_none() {
                 match self.srv.try_accept()? {
                     Some(c) => {

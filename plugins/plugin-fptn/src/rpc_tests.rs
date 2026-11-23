@@ -1,7 +1,10 @@
 use super::*;
 use std::io::{BufRead, Write};
 use std::os::unix::net::UnixStream;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
 use std::thread;
+use std::time::Duration;
 
 fn tmp(name: &str) -> String {
     let d = std::env::temp_dir().join(format!("hiawan-fptn-rpc-{}-{}", name, std::process::id()));
@@ -68,6 +71,7 @@ fn rpc_start_stop_status() {
     let path = tmp("basic");
     let mut srv =
         RpcServer::bind_with_backend(&path, Box::new(TestBackend { started: false })).unwrap();
+    let stop = srv.stop_handle();
     let h = thread::spawn(move || {
         srv.run().unwrap();
     });
@@ -101,9 +105,37 @@ fn rpc_start_stop_status() {
     r.read_line(&mut line).unwrap();
     assert!(line.contains("\"stopped\":true"));
 
-    signal::request_shutdown();
+    // Per-instance stop: не зависим от глобального signal::SHUTDOWN, который
+    // параллельные тесты могут сбросить через install_default_handlers().
+    stop.store(true, Ordering::Relaxed);
     drop(c);
-    let _ = h.join();
+    h.join().unwrap();
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Регрессия: `run()` должен завершаться по per-instance stop_handle, даже если
+/// параллельный тест сбросил глобальный `signal::SHUTDOWN`. Ожидание ограничено
+/// по времени, чтобы поломка снова не повесила весь test-бинарь.
+#[test]
+fn stop_handle_ends_run_without_global_signal() {
+    signal::reset_shutdown_flag();
+    let path = tmp("stop-handle");
+    let mut srv =
+        RpcServer::bind_with_backend(&path, Box::new(TestBackend { started: false })).unwrap();
+    let stop = srv.stop_handle();
+    let (tx, rx) = mpsc::channel();
+    let h = thread::spawn(move || {
+        srv.run().unwrap();
+        let _ = tx.send(());
+    });
+    // Гарантируем, что сервер уже вошёл в цикл, прежде чем останавливать.
+    thread::sleep(Duration::from_millis(100));
+    stop.store(true, Ordering::Relaxed);
+    assert!(
+        rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+        "run() не завершился по stop_handle"
+    );
+    h.join().unwrap();
     signal::reset_shutdown_flag();
     let _ = std::fs::remove_file(&path);
 }

@@ -42,15 +42,16 @@ enum hiawan_attr {
 #define HIAWAN_MARK_MASK      0xFFFF0000u
 #define HIAWAN_OPENWRT_MASK   0x0000FFFFu
 #define HIAWAN_ROUTE_MASK     0x00FF0000u
-#define HIAWAN_TAG_MASK       0x3F000000u
-#define HIAWAN_BYPASS_BIT     0x40000000u
+#define HIAWAN_TAG_MASK       0x0F000000u
+/* 0x10000000: bit 30 reserved for zapret/zapret2 desync_mark. */
+#define HIAWAN_BYPASS_BIT     0x10000000u
 #define HIAWAN_DROP_BIT       0x80000000u
 #define HIAWAN_ROUTE_SHIFT    16
 #define HIAWAN_TAG_SHIFT      24
 #define HIAWAN_FWMARK_KEEP    0xFF00FFFFu
 
 /* Счётчик пакетов потока (биты 24..27) используется ТОЛЬКО до вердикта;
- * после HIAWAN_CMD_SET_VERDICT эти биты отдаются под DPI Tag. */
+ * после HIAWAN_CMD_SET_VERDICT эти биты отдаются под DPI Tag (тоже 24..27). */
 #define HIAWAN_INSPECT_COUNTER_MASK 0x0F000000u
 #define HIAWAN_INSPECT_COUNTER_SHIFT 24
 #define HIAWAN_MAX_INSPECT_PACKETS 5

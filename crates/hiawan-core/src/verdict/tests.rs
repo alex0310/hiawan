@@ -75,12 +75,12 @@ fn error_display_for_every_variant() {
 #[test]
 fn classified_preserves_mwan3_qosify_bits_and_sets_bypass() {
     let mut ct = MockConntrack::new(0x0000_ABCD);
-    let next = apply_verdict(&mut ct, Verdict::classified(1, 0x2A)).unwrap();
+    let next = apply_verdict(&mut ct, Verdict::classified(1, 0x0A)).unwrap();
     assert_eq!(mark::openwrt_bits(next), 0x0000_ABCD);
     assert!(mark::is_bypass(next));
     assert!(!mark::is_drop(next));
     assert_eq!(mark::route_id(next), 1);
-    assert_eq!(mark::tag(next), 0x2A);
+    assert_eq!(mark::tag(next), 0x0A);
     assert_eq!(ct.mark, next);
     assert_eq!(ct.writes, 1);
 }

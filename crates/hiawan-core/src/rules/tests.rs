@@ -77,7 +77,7 @@ fn step1_drop_step2_classify_step3_translate_are_exact() {
         "шаг 1 должен быть в prerouting и output"
     );
     // Шаг 3 (Linux 6.12 / nftables, OpenWrt 25.12): очистить route-биты в
-    // fwmark (сохранив 0xFF00FFFF: OpenWrt 0x0000FFFF + tag 0x3F000000), затем
+    // fwmark (сохранив 0xFF00FFFF: OpenWrt 0x0000FFFF + tag 0x0F000000), затем
     // перенести каждый route-бит из ctmark отдельно (ct mark в match, meta mark
     // в action). Никакого чтения ct mark и meta mark в одном RHS (EOPNOTSUPP).
     assert_eq!(
@@ -140,7 +140,7 @@ fn custom_config_changes_table_priority_and_queue() {
     };
     let g = render_nftables(&cfg);
     assert!(g.contains("table inet hiawan_test {"));
-    assert!(g.contains("ct mark & 0x40000000 == 0 queue num 9"));
+    assert!(g.contains("ct mark & 0x10000000 == 0 queue num 9"));
     assert!(!g.contains("queue num 9 bypass"));
 }
 
@@ -257,7 +257,7 @@ fn nft_sets_declare_timeout_for_v4_and_v6() {
 
 #[test]
 fn ctmark_keep_mask_preserves_openwrt_and_tag_only() {
-    assert_eq!(ctmark_keep_mask(), 0x3F00_FFFF);
+    assert_eq!(ctmark_keep_mask(), 0x0F00_FFFF);
     assert_eq!(ctmark_keep_mask() & mark::HIAWAN_ROUTE_MASK, 0);
     assert_eq!(ctmark_keep_mask() & mark::HIAWAN_BYPASS_BIT, 0);
     assert_eq!(ctmark_keep_mask() & mark::HIAWAN_DROP_BIT, 0);
@@ -272,18 +272,18 @@ fn ruleset_with_sets_keeps_original_steps_and_adds_fast_path() {
     let g = render_nftables_with_sets(&DEFAULT_NFT, 1);
     assert!(g.contains("set hiawan_v4 {"));
     assert!(g.contains("ct mark & 0x80000000 != 0 drop"));
-    assert!(g.contains("ct mark & 0x40000000 == 0 queue num 0 bypass"));
+    assert!(g.contains("ct mark & 0x10000000 == 0 queue num 0 bypass"));
     assert_eq!(g.matches("# Step 0 - DNS fast-path").count(), 2);
     assert_eq!(g.matches("ip daddr @hiawan_v4").count(), 2);
     assert_eq!(g.matches("ip6 daddr @hiawan_v6").count(), 2);
-    assert!(g.contains("ct mark set (ct mark & 0x3f00ffff) | 0x40000000 | 0x00010000"));
+    assert!(g.contains("ct mark set (ct mark & 0x0f00ffff) | 0x10000000 | 0x00010000"));
 }
 
 #[test]
 fn fast_path_comes_before_classification_queue() {
     let g = render_nftables_with_sets(&DEFAULT_NFT, 2);
     let a = g.find("# Step 0 - DNS fast-path").unwrap();
-    let b = g.find("ct mark & 0x40000000 == 0").unwrap();
+    let b = g.find("ct mark & 0x10000000 == 0").unwrap();
     assert!(a < b, "fast-path должен выставить Bypass до NFQUEUE");
     assert!(g.contains("| 0x00020000"));
 }

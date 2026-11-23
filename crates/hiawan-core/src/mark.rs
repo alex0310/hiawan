@@ -4,10 +4,14 @@
 //! и C-заголовка `include/hiawan_mark.h` (для опциональных `kmod-*`).
 //!
 //! ```text
-//! 31        30        29..24      23..16      15..0
-//! Drop      Bypass    DPI Tag     Route ID    OpenWrt (НЕ ТРОГАТЬ)
-//! 0x8000…   0x4000…   0x3F00…     0x00FF…     0x0000FFFF
+//! 31        30        29        28        27..24      23..16      15..0
+//! Drop      reserved  reserved  Bypass    DPI Tag     Route ID    OpenWrt (НЕ ТРОГАТЬ)
+//! 0x8000…   0x4000…   0x2000…   0x1000…   0x0F00…     0x00FF…     0x0000FFFF
 //! ```
+//!
+//! Бит 30 (`0x40000000`) намеренно НЕ используется Hiawan: zapret/zapret2 по
+//! умолчанию ставят `desync_mark=0x40000000` в `ct mark`/`meta mark`, поэтому
+//! обход Hiawan вынесен в бит 28, чтобы исключить коллизию семантики.
 
 /// Маска владения Hiawan: биты 16..31.
 pub const HIAWAN_MARK_MASK: u32 = 0xFFFF_0000;
@@ -16,10 +20,11 @@ pub const HIAWAN_MARK_MASK: u32 = 0xFFFF_0000;
 pub const HIAWAN_OPENWRT_MASK: u32 = 0x0000_FFFF;
 /// Routing Target ID: 0 = default/wan, 1 = WARP, 2..255 = прочие туннели.
 pub const HIAWAN_ROUTE_MASK: u32 = 0x00FF_0000;
-/// Service / DPI Tag: 6 бит, биты 24..29.
-pub const HIAWAN_TAG_MASK: u32 = 0x3F00_0000;
+/// Service / DPI Tag: 4 бита, биты 24..27.
+pub const HIAWAN_TAG_MASK: u32 = 0x0F00_0000;
 /// Соединение классифицировано, больше не отправлять пакеты в `steerd`.
-pub const HIAWAN_BYPASS_BIT: u32 = 0x4000_0000;
+/// Вынесен из 0x40000000: этот бит используют zapret/zapret2 desync_mark.
+pub const HIAWAN_BYPASS_BIT: u32 = 0x1000_0000;
 /// Соединение заблокировано, сбрасывать пакеты в ядре.
 pub const HIAWAN_DROP_BIT: u32 = 0x8000_0000;
 pub const HIAWAN_ROUTE_SHIFT: u32 = 16;
@@ -32,7 +37,7 @@ pub const HIAWAN_FWMARK_KEEP_MASK: u32 = !HIAWAN_ROUTE_MASK;
 /// пересобираем принадлежащие Hiawan биты 16..31. Аналог C-функции
 /// `hiawan_apply_mark` из `include/hiawan_mark.h`.
 ///
-/// `tag` — 8 бит, но в поле помещается только 6 (биты 24..29); маскирование
+/// `tag` — 8 бит, но в поле помещается только 4 (биты 24..27); маскирование
 /// `HIAWAN_TAG_MASK` гарантирует, что `tag = 0xFF` не затрёт Bypass/Drop.
 pub fn apply_mark(current_ctmark: u32, route_id: u8, tag: u8, bypass: bool, drop: bool) -> u32 {
     let mut m = current_ctmark & HIAWAN_OPENWRT_MASK;
@@ -75,7 +80,7 @@ pub fn hiawan_bits(mark: u32) -> u32 {
 
 /// Чистый эквивалент правила шага 3 (трансляция `ctmark -> fwmark`):
 /// очищаются route-биты в `fwmark` с сохранением `0xFF00FFFF` (OpenWrt младшие
-/// 16 бит + tag 0x3F000000), затем в `fwmark` вносятся только route-биты из
+/// 16 бит + tag 0x0F000000), затем в `fwmark` вносятся только route-биты из
 /// `ctmark` (`0x00FF0000`). В nftables это атомарные statement'ы без смешивания
 /// `meta mark`/`ct mark` в одном RHS (совместимость с Linux 6.12/OpenWrt 25.12).
 pub fn translate_fwmark(fwmark: u32, ctmark: u32) -> u32 {

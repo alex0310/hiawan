@@ -13,8 +13,9 @@
 #define HIAWAN_MARK_MASK 0xFFFF0000u
 #define HIAWAN_OPENWRT_MASK 0x0000FFFFu
 #define HIAWAN_ROUTE_MASK 0x00FF0000u
-#define HIAWAN_TAG_MASK 0x3F000000u
-#define HIAWAN_BYPASS_BIT 0x40000000u
+#define HIAWAN_TAG_MASK 0x0F000000u
+/* 0x10000000: bit 30 is reserved for zapret/zapret2 desync_mark. */
+#define HIAWAN_BYPASS_BIT 0x10000000u
 #define HIAWAN_DROP_BIT 0x80000000u
 #define HIAWAN_FWMARK_KEEP_MASK 0xFF00FFFFu
 #define HIAWAN_ROUTE_SHIFT 16
@@ -30,7 +31,7 @@ struct hiawan_pubkey {
 /*
  * Safe modification of a mark: lower 16 bits (OpenWrt) are preserved,
  * Hiawan-owned bits 16..31 are rebuilt from scratch. `tag` is masked to
- * 6 bits so it can never touch Bypass/Drop.
+ * 4 bits so it can never touch Bypass/Drop.
  */
 static inline uint32_t hiawan_apply_mark(uint32_t current_ctmark,
                                          uint8_t route_id, uint8_t tag,
