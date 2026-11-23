@@ -116,7 +116,8 @@ fn translate_fwmark_copies_only_route_bits() {
 
 #[test]
 fn translate_fwmark_is_idempotent_for_same_ctmark() {
-    let ctmark = 0x4000_0000 | 0x0003_0000;
+    // 0x1000_0000 = HIAWAN_BYPASS_BIT, 0x0003_0000 = route bits.
+    let ctmark = 0x1000_0000 | 0x0003_0000;
     let once = translate_fwmark(0x0000_00FF, ctmark);
     let twice = translate_fwmark(once, ctmark);
     assert_eq!(once, twice);

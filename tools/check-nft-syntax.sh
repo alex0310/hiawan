@@ -19,8 +19,19 @@ NFT="${HIAWAN_NFT:-}"
 }
 
 FILE="etc/nftables.d/hiawan.nft"
+FEED_FILE="feeds/hiawan/hiawan/files/hiawan.nft"
 OUT=$(mktemp "${TMPDIR:-/tmp/opencode}/hiawan-nft.XXXXXX")
 trap 'rm -f "$OUT" "$OUT.broken"' EXIT
+
+# Feed-пакет ставит свою копию ruleset в /usr/share/hiawan/nftables.d/.
+# Оба файла помечены «rendered from hiawan-ctl emit-nft», поэтому обязаны
+# быть байт-в-байт одинаковыми: рассинхрон = на устройство уедет старая
+# bit-map/устаревший синтаксис (mixed-register RHS → EOPNOTSUPP на 6.12).
+if [ -f "$FEED_FILE" ] && ! cmp -s "$FILE" "$FEED_FILE"; then
+    echo "FAIL: $FEED_FILE рассинхронизирован с $FILE"
+    echo "      Синхронизируйте: cp $FILE $FEED_FILE"
+    exit 1
+fi
 
 # shellcheck disable=SC2086
 "$NFT" -c -f "$FILE" >"$OUT" 2>&1 || true
