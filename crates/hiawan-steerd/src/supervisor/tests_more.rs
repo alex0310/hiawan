@@ -1,4 +1,4 @@
-use super::{cfg, plugin_spec, tmpdir};
+use super::{cfg, log, plugin_spec, take_log, tmpdir};
 use crate::plugins::{backoff_ms, PluginState, STOP_TIMEOUT_MS};
 use crate::supervisor::*;
 use serde_json::json;
@@ -7,13 +7,13 @@ use std::fs;
 #[test]
 fn on_child_exit_paths() {
     let mut s = PluginSupervisor::new();
-    let mut logs = Vec::new();
+    let _ = take_log();
     // Неожиданный выход работающего плагина -> backoff.
     let mut p = RuntimePlugin::new("a".into(), 1);
     p.pid = Some(111);
     p.entry.state = PluginState::Running { pid: 111 };
     s.plugins.insert("a".into(), p);
-    s.on_child_exit("a", 111, 1 << 8, 5000, &mut |m| logs.push(m.to_string()));
+    s.on_child_exit("a", 111, 1 << 8, 5000, &mut log);
     let pa = &s.plugins["a"];
     assert_eq!(pa.pid, None);
     assert!(matches!(
@@ -29,7 +29,7 @@ fn on_child_exit_paths() {
     p.entry.state = PluginState::Stopping { pid: 222 };
     p.want_running = false;
     s.plugins.insert("b".into(), p);
-    s.on_child_exit("b", 222, 0, 6000, &mut |m| logs.push(m.to_string()));
+    s.on_child_exit("b", 222, 0, 6000, &mut log);
     let pb = &s.plugins["b"];
     assert_eq!(pb.entry.state, PluginState::Stopped);
     assert_eq!(pb.deadline_ms, None);
@@ -40,7 +40,7 @@ fn on_child_exit_paths() {
     p.entry.state = PluginState::Stopping { pid: 333 };
     p.want_running = true;
     s.plugins.insert("c".into(), p);
-    s.on_child_exit("c", 333, 0, 7000, &mut |m| logs.push(m.to_string()));
+    s.on_child_exit("c", 333, 0, 7000, &mut log);
     let pc = &s.plugins["c"];
     assert!(matches!(
         pc.entry.state,
@@ -49,15 +49,16 @@ fn on_child_exit_paths() {
     assert_eq!(pc.deadline_ms, Some(7000 + backoff_ms(0)));
 
     // Выход неизвестного имени — no-op.
-    s.on_child_exit("nope", 444, 0, 8000, &mut |_| {});
+    s.on_child_exit("nope", 444, 0, 8000, &mut log);
 }
 
 #[test]
 fn reap_children_is_safe() {
     let mut s = PluginSupervisor::new();
-    let mut logs = Vec::new();
+    let _ = take_log();
     // В тесте нет наших дочерних процессов -> waitpid вернёт <=0 сразу.
-    s.reap_children(1000, &mut |m| logs.push(m.to_string()));
+    s.reap_children(1000, &mut log);
+    let logs = take_log();
     assert!(logs.is_empty());
 }
 
@@ -71,19 +72,20 @@ fn tick_backoff_retries_when_wanted() {
     p.want_running = true;
     s.plugins.insert("x".into(), p);
     let c = cfg("/nope", false); // unsigned запрещён => снова уйдёт в backoff
-    let mut logs = Vec::new();
+    let _ = take_log();
     // До дедлайна — ничего.
-    s.tick(&c, 999, &mut |m| logs.push(m.to_string()));
+    s.tick(&c, 999, &mut log);
     assert!(matches!(
         s.plugins["x"].entry.state,
         PluginState::Backoff { failures: 1 }
     ));
     // После дедлайна — попробует старт и снова backoff (нет подписи).
-    s.tick(&c, 1000, &mut |m| logs.push(m.to_string()));
+    s.tick(&c, 1000, &mut log);
     assert!(matches!(
         s.plugins["x"].entry.state,
         PluginState::Backoff { failures: 2 }
     ));
+    let logs = take_log();
     assert!(logs.iter().any(|l| l.contains("unsigned запрещён")));
 }
 
@@ -96,8 +98,8 @@ fn tick_backoff_not_wanted_clears_nothing_bad() {
     p.want_running = false;
     s.plugins.insert("x".into(), p);
     let c = cfg("/nope", false);
-    let mut logs = Vec::new();
-    s.tick(&c, 1000, &mut |m| logs.push(m.to_string()));
+    let _ = take_log();
+    s.tick(&c, 1000, &mut log);
     // Не wanted — старт не вызывается, дедлайн остаётся как был (ветка не срабатывает для рестарта).
     assert!(matches!(
         s.plugins["x"].entry.state,
@@ -114,8 +116,9 @@ fn tick_stopping_timeout_escalates() {
     p.deadline_ms = Some(1000);
     s.plugins.insert("x".into(), p);
     let c = cfg("/nope", true);
-    let mut logs = Vec::new();
-    s.tick(&c, 1000, &mut |m| logs.push(m.to_string()));
+    let _ = take_log();
+    s.tick(&c, 1000, &mut log);
+    let logs = take_log();
     assert!(logs.iter().any(|l| l.contains("SIGKILL")));
     // Дедлайн сдвинут для повторной эскалации/ожидания SIGCHLD.
     assert_eq!(s.plugins["x"].deadline_ms, Some(1000 + STOP_TIMEOUT_MS));
@@ -130,7 +133,7 @@ fn tick_clears_unknown_state_deadline() {
     p.deadline_ms = Some(1000);
     s.plugins.insert("x".into(), p);
     let c = cfg("/nope", true);
-    s.tick(&c, 1000, &mut |_| {});
+    s.tick(&c, 1000, &mut log);
     assert_eq!(s.plugins["x"].deadline_ms, None);
 }
 
@@ -145,8 +148,8 @@ fn shutdown_begin_and_has_live() {
     p2.pid = None;
     p2.entry.state = PluginState::Stopped;
     s.plugins.insert("y".into(), p2);
-    let mut logs = Vec::new();
-    s.shutdown_begin(2000, &mut |m| logs.push(m.to_string()));
+    let _ = take_log();
+    s.shutdown_begin(2000, &mut log);
     assert!(s.has_live_children());
     assert!(!s.plugins["x"].want_running);
     assert!(matches!(
@@ -164,8 +167,9 @@ fn check_rss_noop_when_not_running() {
     p.entry.state = PluginState::Backoff { failures: 1 };
     p.pid = Some(1);
     s.plugins.insert("x".into(), p);
-    let mut logs = Vec::new();
-    s.check_rss(1000, &mut |m| logs.push(m.to_string()), 1);
+    let _ = take_log();
+    s.check_rss(1000, &mut log, 1);
+    let logs = take_log();
     assert!(logs.is_empty());
 }
 
@@ -177,9 +181,10 @@ fn check_rss_on_self_process_high_limit_no_restart() {
     p.entry.state = PluginState::Running { pid };
     p.pid = Some(pid);
     s.plugins.insert("x".into(), p);
-    let mut logs = Vec::new();
+    let _ = take_log();
     // Очень высокий лимит — не должен перезапускать.
-    s.check_rss(1000, &mut |m| logs.push(m.to_string()), u64::MAX / 2);
+    s.check_rss(1000, &mut log, u64::MAX / 2);
+    let logs = take_log();
     assert!(logs.is_empty());
     assert!(matches!(
         s.plugins["x"].entry.state,
@@ -217,8 +222,8 @@ fn name_by_pid_and_dns_config_passthrough() {
     let prepared = crate::plugins::prepare_spec(&path).unwrap();
     assert!(prepared.plugin_names.contains(&"dnsd".to_string()));
     let c = cfg(path.to_str().unwrap(), false);
-    let mut logs = Vec::new();
-    let out = s.apply_prepared(&c, Some(prepared), 1000, &mut |m| logs.push(m.to_string()));
+    let _ = take_log();
+    let out = s.apply_prepared(&c, Some(prepared), 1000, &mut log);
     // dnsd желаем, но unsigned запрещён -> backoff/degraded, однако apply ok (план принят).
     assert!(out.ok);
     assert!(out.degraded || s.status_degraded());
@@ -234,9 +239,9 @@ fn apply_switch_generation_stops_old() {
     p.entry.state = PluginState::Running { pid: 999_999 };
     s.plugins.insert("dnsd".into(), p);
     let c = cfg("/nope", true);
-    let mut logs = Vec::new();
+    let _ = take_log();
     // Пустой prepared (нет плагинов) -> остановка dnsd.
-    let out = s.apply_prepared(&c, None, 1000, &mut |m| logs.push(m.to_string()));
+    let out = s.apply_prepared(&c, None, 1000, &mut log);
     assert!(out.ok);
     assert!(matches!(
         s.plugins["dnsd"].entry.state,
@@ -251,7 +256,7 @@ fn degraded_flag_clears_when_resolved() {
     s.degraded = true;
     // Пустой apply без плагинов -> degraded пересчитывается.
     let c = cfg("/nope", true);
-    let out = s.apply_prepared(&c, None, 1000, &mut |_| {});
+    let out = s.apply_prepared(&c, None, 1000, &mut log);
     assert!(out.ok);
     assert!(!out.degraded);
     assert!(!s.status_degraded());
@@ -267,13 +272,13 @@ fn try_start_with_existing_sig_missing_exec_backoff() {
     s.plugins
         .insert("z".into(), RuntimePlugin::new("z".into(), 1));
     let c = cfg("/nope", true); // allow unsigned -> пойдёт к prepare/runtime
-    let mut logs = Vec::new();
+    let _ = take_log();
     s.try_start(
         "z",
         &c,
         Some(&json!({"fakeip":"198.18.0.0/15"})),
         1000,
-        &mut |m| logs.push(m.to_string()),
+        &mut log,
     );
     // Результат зависит от возможности создать /run/hiawan/plugins/z:
     // либо spawn ok (запущен pid, но бинаря нет -> ребёнок выйдет 127),

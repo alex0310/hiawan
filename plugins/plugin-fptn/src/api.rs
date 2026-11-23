@@ -60,6 +60,37 @@ pub fn json_value(body: &str, key: &str) -> Option<String> {
     None
 }
 
+/// Interpret a login HTTP response. Kept separate from the TLS/HTTP exchange so
+/// the status and body handling can be exercised without a server.
+fn login_response(body: &str, status: u16) -> io::Result<String> {
+    if status != 200 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("login failed: HTTP {}", status),
+        ));
+    }
+    json_value(body, "access_token").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "no access_token in login response",
+        )
+    })
+}
+
+/// Interpret a DNS HTTP response (same rationale as [`login_response`]).
+fn dns_response(body: &str, status: u16) -> io::Result<(String, String)> {
+    if status != 200 {
+        return Err(io::Error::new(
+            io::ErrorKind::ConnectionRefused,
+            format!("dns failed: HTTP {}", status),
+        ));
+    }
+    let dns = json_value(body, "dns")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no dns in response"))?;
+    let dns_ipv6 = json_value(body, "dns_ipv6").unwrap_or_default();
+    Ok((dns, dns_ipv6))
+}
+
 /// Log in and return the JWT access token.
 pub fn login(
     host: &str,
@@ -100,18 +131,7 @@ pub fn login_with_mark(
         Some(body.as_bytes()),
         timeout,
     )?;
-    if resp.status() != 200 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("login failed: HTTP {}", resp.status()),
-        ));
-    }
-    json_value(resp.body_str(), "access_token").ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "no access_token in login response",
-        )
-    })
+    login_response(resp.body_str(), resp.status())
 }
 
 /// Fetch DNS settings; returns `(dns, dns_ipv6)`.
@@ -146,16 +166,7 @@ pub fn dns_with_mark(
         None,
         timeout,
     )?;
-    if resp.status() != 200 {
-        return Err(io::Error::new(
-            io::ErrorKind::ConnectionRefused,
-            format!("dns failed: HTTP {}", resp.status()),
-        ));
-    }
-    let dns = json_value(resp.body_str(), "dns")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no dns in response"))?;
-    let dns_ipv6 = json_value(resp.body_str(), "dns_ipv6").unwrap_or_default();
-    Ok((dns, dns_ipv6))
+    dns_response(resp.body_str(), resp.status())
 }
 
 #[cfg(test)]
@@ -181,5 +192,48 @@ mod tests {
     fn json_handles_escapes() {
         let body = r#"{"token": "a\"b\nc"}"#;
         assert_eq!(json_value(body, "token").as_deref(), Some("a\"b\nc"));
+    }
+
+    #[test]
+    fn client_agent_and_json_escape() {
+        assert_eq!(client_agent("1.2.3"), "FptnClient(Linux/1.2.3)");
+        assert_eq!(json_escape("a\"b\\c\nd\re\tf"), "a\\\"b\\\\c\\nd\\re\\tf");
+    }
+
+    #[test]
+    fn login_response_covers_success_and_failures() {
+        let ok = r#"{"access_token":"tok.en"}"#;
+        assert_eq!(login_response(ok, 200).unwrap(), "tok.en");
+        let e = login_response(ok, 401).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        assert!(e.to_string().contains("HTTP 401"));
+        let e = login_response(r#"{"other":1}"#, 200).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn dns_response_covers_success_and_failures() {
+        let ok = r#"{"dns":"1.1.1.1","dns_ipv6":"fd00::1"}"#;
+        assert_eq!(
+            dns_response(ok, 200).unwrap(),
+            ("1.1.1.1".to_string(), "fd00::1".to_string())
+        );
+        assert_eq!(
+            dns_response(r#"{"dns":"8.8.8.8"}"#, 200).unwrap(),
+            ("8.8.8.8".to_string(), String::new())
+        );
+        let e = dns_response(ok, 500).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::ConnectionRefused);
+        assert!(e.to_string().contains("HTTP 500"));
+        let e = dns_response(r#"{"other":1}"#, 200).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn login_and_dns_wrappers_report_unreachable_endpoint() {
+        // No real network/root: 127.0.0.1:1 refuses the TCP connect at once.
+        let t = Duration::from_millis(50);
+        assert!(login("127.0.0.1", 1, "sni", "u", "p", false, t).is_err());
+        assert!(dns("127.0.0.1", 1, "sni", "tok", false, t).is_err());
     }
 }

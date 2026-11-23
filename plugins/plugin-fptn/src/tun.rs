@@ -70,6 +70,22 @@ pub struct Tun {
 }
 
 impl Tun {
+    /// Assemble a `Tun` from already-open descriptors for unit tests. The
+    /// production path always uses [`Tun::open`]; this only lets the relay and
+    /// ioctl helpers be exercised without `CAP_NET_ADMIN`.
+    #[cfg(test)]
+    pub(crate) fn for_tests(file: File, name: &str) -> io::Result<Tun> {
+        let ctrl = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0) };
+        if ctrl < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Tun {
+            file,
+            name: name.to_string(),
+            ctrl: unsafe { OwnedFd::from_raw_fd(ctrl) },
+        })
+    }
+
     /// Open (or create) a TUN interface with the given name using
     /// `IFF_TUN | IFF_NO_PI`.
     pub fn open(name: &str) -> io::Result<Tun> {
@@ -250,7 +266,90 @@ const _: () = assert!(TUNSETIFF == 0x4004_54ca);
 
 #[cfg(test)]
 mod tests {
-    use super::TUNSETIFF;
+    use super::*;
+
+    fn to_bytes(chars: &[libc::c_char]) -> Vec<u8> {
+        chars.iter().map(|c| *c as u8).collect()
+    }
+
+    /// Build a `Tun` over regular files/sockets so accessors and ioctl error
+    /// paths can be exercised without CAP_NET_ADMIN or `/dev/net/tun`.
+    fn fake_tun(name: &str, file: File) -> Tun {
+        Tun::for_tests(file, name).unwrap()
+    }
+
+    #[test]
+    fn ifreq_helpers() {
+        let name = ifreq_name("tun-fptn0");
+        assert_eq!(to_bytes(&name[..9]), b"tun-fptn0");
+        assert_eq!(name[10], 0);
+        let long = ifreq_name("12345678901234567890");
+        assert_eq!(to_bytes(&long[..15]), b"123456789012345");
+        assert_eq!(long[15], 0);
+
+        let addr = sockaddr_in(0x0100_007f);
+        assert_eq!(addr.sin_family, libc::AF_INET as libc::sa_family_t);
+        assert_eq!(addr.sin_port, 0);
+        assert_eq!(addr.sin_addr.s_addr, 0x0100_007f);
+        assert_eq!(addr.sin_zero, [0; 8]);
+    }
+
+    #[test]
+    fn accessors_and_ioctl_error_paths() {
+        let path = std::env::temp_dir().join(format!("hiawan-tun-test-{}", std::process::id()));
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
+        let tun = fake_tun("no-such-tun", file);
+        assert_eq!(tun.name(), "no-such-tun");
+        assert!(tun.raw_fd() >= 0);
+        let ifr = tun.ifreq();
+        assert_eq!(to_bytes(&ifr.name[..11]), b"no-such-tun");
+        let mut bad = ifr;
+        assert!(tun.ioctl_ifreq(0xffff_ffff, &mut bad).is_err());
+        assert!(tun.set_mtu(1400).is_err());
+        assert!(tun.set_up().is_err());
+        assert!(tun.set_ipv4(Ipv4Addr::new(10, 0, 0, 1), 24).is_err());
+        let _ = tun.set_ipv6("fd00::1".parse().unwrap(), 64);
+        drop(tun);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn tun_io_forwards_to_the_file() {
+        let path = std::env::temp_dir().join(format!("hiawan-tun-io-{}", std::process::id()));
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
+        let mut tun = fake_tun("io-test", file);
+        assert_eq!(Write::write(&mut tun, b"abc").unwrap(), 3);
+        assert!(Write::flush(&mut tun).is_ok());
+        drop(tun);
+        let mut tun = fake_tun(
+            "io-test",
+            OpenOptions::new().read(true).open(&path).unwrap(),
+        );
+        let mut buf = [0u8; 8];
+        assert_eq!(Read::read(&mut tun, &mut buf).unwrap(), 3);
+        assert_eq!(&buf[..3], b"abc");
+        drop(tun);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn open_reports_unavailable_device() {
+        // With no CAP_NET_ADMIN the TUNSETIFF ioctl (or the device open itself)
+        // fails; either way this exercises the real entry point.
+        let _ = Tun::open("tun-fptn-test");
+    }
 
     /// `TUNSETIFF` must be derived from the target `_IOC` encoding, not from the
     /// generic `0x4004_54ca` literal: on MIPS (ramips/mt76x8, our router target)

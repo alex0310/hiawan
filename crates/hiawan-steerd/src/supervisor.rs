@@ -168,7 +168,7 @@ impl PluginSupervisor {
                 p.entry.state = PluginState::Running { pid };
                 log(&format!("plugin {name}: запущен pid={pid}"));
                 if name == "fptn" {
-                    self.fptn.on_plugin_started(now_ms, &mut |m| log(m));
+                    self.fptn.on_plugin_started(now_ms, log);
                 }
             }
             Err(e) => {
@@ -209,7 +209,7 @@ impl PluginSupervisor {
             cleanup_plugin_socket(name);
         }
         if name == "fptn" {
-            self.fptn_on_stopping(&mut |m| log(m));
+            self.fptn_on_stopping(log);
             let _ = had_pid;
         }
     }
@@ -282,7 +282,7 @@ impl PluginSupervisor {
             (was_stopping, p.want_running)
         };
         if name == "fptn" {
-            self.fptn_on_crash(now_ms, &mut |m| log(m));
+            self.fptn_on_crash(now_ms, log);
         }
         let _ = _want_running;
     }
@@ -329,7 +329,7 @@ impl PluginSupervisor {
                 }
             }
         }
-        self.tick_fptn(now_ms, &mut |m| log(m));
+        self.tick_fptn(now_ms, log);
         self.degraded = self.status_degraded();
     }
 
@@ -381,3 +381,5 @@ mod fptn;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_fptn;

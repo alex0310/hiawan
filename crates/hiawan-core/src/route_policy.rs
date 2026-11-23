@@ -2,15 +2,67 @@
 //! Sans-I/O: только нормализация доменов и поиск по suffix, без файлов и syscall.
 //! Правила приходят из спеки через системную обвязку (steerd).
 
+use crate::dns_cache::IpAddr;
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+
+/// Маршрут, который не должен идти через туннель (основная таблица).
+pub const DIRECT_ROUTE_ID: u8 = 0;
+
+/// Сеть, для которой маршрут принудительно остаётся прямым.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cidr {
+    family: u8,
+    network: [u8; 16],
+    prefix: u8,
+}
+
+impl Cidr {
+    pub fn new_v4(octets: [u8; 4], prefix: u8) -> Cidr {
+        let mut network = [0u8; 16];
+        network[..4].copy_from_slice(&octets);
+        Cidr {
+            family: 4,
+            network,
+            prefix: prefix.min(32),
+        }
+    }
+
+    pub fn new_v6(bytes: [u8; 16], prefix: u8) -> Cidr {
+        Cidr {
+            family: 6,
+            network: bytes,
+            prefix: prefix.min(128),
+        }
+    }
+
+    pub fn contains(&self, ip: &IpAddr) -> bool {
+        let (net, addr, prefix) = match ip {
+            IpAddr::V4(v4) if self.family == 4 => (&self.network[..4], &v4[..], self.prefix),
+            IpAddr::V6(v6) if self.family == 6 => (&self.network[..], &v6[..], self.prefix),
+            _ => return false,
+        };
+        let bits = prefix as usize;
+        let whole = bits / 8;
+        if net[..whole] != addr[..whole] {
+            return false;
+        }
+        let rest = bits % 8;
+        if rest == 0 {
+            return true;
+        }
+        let mask = 0xffu8 << (8 - rest);
+        net[whole] & mask == addr[whole] & mask
+    }
+}
 
 /// Детерминированная карта доменов в идентификаторы маршрута.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoutePolicy {
     domains: BTreeMap<String, u8>,
     default_route_id: u8,
+    direct_networks: Vec<Cidr>,
 }
 
 impl RoutePolicy {
@@ -18,11 +70,30 @@ impl RoutePolicy {
         RoutePolicy {
             domains: BTreeMap::new(),
             default_route_id,
+            direct_networks: Vec::new(),
         }
     }
 
     pub fn default_route_id(&self) -> u8 {
         self.default_route_id
+    }
+
+    /// Для exclude-режима спеку задаёт туннель как маршрут по умолчанию.
+    pub fn set_default_route(&mut self, route_id: u8) {
+        self.default_route_id = route_id;
+    }
+
+    /// Сети, которые всегда идут в основную таблицу, а не через туннель.
+    pub fn set_direct_networks(&mut self, networks: Vec<Cidr>) {
+        self.direct_networks = networks;
+    }
+
+    /// `Some(DIRECT_ROUTE_ID)`, если адрес попадает в сеть-исключение.
+    pub fn route_id_for_addr(&self, ip: &IpAddr) -> Option<u8> {
+        self.direct_networks
+            .iter()
+            .any(|net| net.contains(ip))
+            .then_some(DIRECT_ROUTE_ID)
     }
 
     pub fn len(&self) -> usize {
@@ -129,6 +200,49 @@ mod tests {
     }
 
     #[test]
+    fn cidr_matches_only_its_own_family_and_prefix() {
+        let v4 = Cidr::new_v4([10, 0, 0, 0], 8);
+        assert!(v4.contains(&IpAddr::V4([10, 1, 2, 3])));
+        assert!(!v4.contains(&IpAddr::V4([11, 1, 2, 3])));
+        assert!(!v4.contains(&IpAddr::V6([0; 16])));
+
+        let mut v6net = [0u8; 16];
+        v6net[..4].copy_from_slice(&[0x20, 0x01, 0x0d, 0xb8]);
+        let v6 = Cidr::new_v6(v6net, 32);
+        let mut inside = v6net;
+        inside[15] = 1;
+        assert!(v6.contains(&IpAddr::V6(inside)));
+        let mut outside = v6net;
+        outside[3] = 0xb9;
+        assert!(!v6.contains(&IpAddr::V6(outside)));
+        assert!(!v6.contains(&IpAddr::V4([0x20, 0x01, 0x0d, 0xb8])));
+
+        // Не байт-выровненные префиксы: младшие биты маскируются.
+        let v4_partial = Cidr::new_v4([10, 20, 0, 0], 20);
+        assert!(v4_partial.contains(&IpAddr::V4([10, 20, 15, 9])));
+        assert!(!v4_partial.contains(&IpAddr::V4([10, 20, 16, 9])));
+        let mut v6_partial_net = [0u8; 16];
+        v6_partial_net[..4].copy_from_slice(&[0x20, 0x01, 0x0d, 0xb8]);
+        let v6_partial = Cidr::new_v6(v6_partial_net, 36);
+        let mut v6_inside = v6_partial_net;
+        v6_inside[4] = 0x0f;
+        assert!(v6_partial.contains(&IpAddr::V6(v6_inside)));
+        let mut v6_outside = v6_partial_net;
+        v6_outside[4] = 0x10;
+        assert!(!v6_partial.contains(&IpAddr::V6(v6_outside)));
+    }
+
+    #[test]
+    fn direct_networks_force_wan_and_default_can_be_changed() {
+        let mut p = RoutePolicy::new(1);
+        p.set_direct_networks(Vec::from([Cidr::new_v4([192, 168, 0, 0], 16)]));
+        assert_eq!(p.route_id_for_addr(&IpAddr::V4([192, 168, 10, 1])), Some(0));
+        assert_eq!(p.route_id_for_addr(&IpAddr::V4([10, 0, 0, 1])), None);
+        p.set_default_route(2);
+        assert_eq!(p.default_route_id(), 2);
+    }
+
+    #[test]
     fn later_rule_overwrites_earlier() {
         let mut p = RoutePolicy::new(0);
         p.add_domain("a.example", 1);
@@ -136,5 +250,6 @@ mod tests {
         assert_eq!(p.len(), 1);
         assert_eq!(p.route_id_for("a.example"), 2);
         assert_eq!(p.default_route_id(), 0);
+        assert_eq!(p.domains(), vec![("a.example", 2)]);
     }
 }

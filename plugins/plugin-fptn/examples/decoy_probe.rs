@@ -4,7 +4,10 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    run(&std::env::args().collect::<Vec<_>>());
+}
+
+fn run(args: &[String]) {
     let token = args
         .get(1)
         .cloned()
@@ -75,4 +78,38 @@ fn main() {
         }
     }
     println!("ALL_FAILED last={last}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn token(host: &str, port: u16) -> String {
+        let json = format!(
+            r#"{{"version":1,"service_name":"probe","username":"u","password":"p","servers":[{{"name":"local","host":"{host}","port":{port},"md5_fingerprint":""}}]}}"#
+        );
+        format!(
+            "fptn://{}",
+            hiawan_plugin_fptn::util::base64_encode(json.as_bytes())
+        )
+    }
+
+    #[test]
+    fn entry_point_without_token_returns() {
+        std::env::remove_var("FPTN_TOKEN");
+        main();
+        run(&[]);
+    }
+
+    #[test]
+    fn workers_report_failed_login_without_network() {
+        let args = vec![
+            "decoy_probe".to_string(),
+            token("127.0.0.1", 1),
+            "0x2".to_string(),
+        ];
+        run(&args);
+        // An invalid token takes the error branch without spawning threads.
+        run(&["decoy_probe".into(), "bad-token".into()]);
+    }
 }

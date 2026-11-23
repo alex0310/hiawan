@@ -301,7 +301,7 @@ pub fn run() -> i32 {
     let _ = fs::set_permissions("/run/hiawan", fs::Permissions::from_mode(0o755));
 
     let _ = fs::remove_file(&cfg.dns_socket);
-    let dns = match DnsListener::bind(&cfg.dns_socket) {
+    let mut dns = match DnsListener::bind(&cfg.dns_socket) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("hiawan-steerd: DNS UDS: {e}");
@@ -327,7 +327,7 @@ pub fn run() -> i32 {
     let dfd = dns.fd();
     let cfd = ctl.as_raw_fd();
     let mfd = metrics_listener.as_raw_fd();
-    let mut fds = vec![dfd, cfd, mfd, timer, signal];
+    let mut fds = vec![cfd, mfd, timer, signal];
     if gfd >= 0 {
         fds.push(gfd);
     }
@@ -336,6 +336,12 @@ pub fn run() -> i32 {
             eprintln!("hiawan-steerd: {e}");
             return 1;
         }
+    }
+    // dns.register_epoll сохраняет epfd: принятые соединения регистрируются в
+    // нём же и не теряются, если клиент пишет NDJSON позже connect().
+    if let Err(e) = dns.register_epoll(epfd) {
+        eprintln!("hiawan-steerd: dns epoll: {e}");
+        return 1;
     }
 
     let scfg = daemon_sup::sup_config(&cfg);
@@ -378,7 +384,7 @@ pub fn run() -> i32 {
                         Err(e) => log(&mut ring, LogLevel::Warn, &format!("genl recv: {e}")),
                     }
                 }
-            } else if fd == dfd {
+            } else if fd == dfd || dns.owns_fd(fd) {
                 match dns.poll_once() {
                     Ok(records) => {
                         for rec in records {

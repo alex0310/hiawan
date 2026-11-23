@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartParams {
+    /// `keepalive_idle` from the spec in seconds. `None` keeps the built-in
+    /// 15 s ping interval; `Some(0)` disables keep-alive and dead detection.
+    pub keepalive_idle: Option<u32>,
     pub access_token: String,
     pub vpn_dns: Vec<String>,
     pub fwmark: u32,
@@ -286,6 +289,10 @@ impl RpcServer {
 }
 
 fn parse_start_params(p: &JVal) -> Result<StartParams, String> {
+    let keepalive_idle = p
+        .get("keepalive_idle")
+        .and_then(|v| v.as_u64())
+        .and_then(|v| u32::try_from(v).ok());
     let access_token = p
         .get("access_token")
         .and_then(|v| v.as_str())
@@ -331,6 +338,7 @@ fn parse_start_params(p: &JVal) -> Result<StartParams, String> {
         None => Vec::new(),
     };
     Ok(StartParams {
+        keepalive_idle,
         access_token,
         vpn_dns,
         fwmark,

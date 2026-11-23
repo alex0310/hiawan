@@ -53,9 +53,9 @@ impl PluginSupervisor {
         self.last_fptn_configs = fptn_configs;
         self.fptn.configure(self.last_fptn_configs.first().cloned());
         if !desired_all.iter().any(|n| n == "fptn") {
-            self.fptn_cleanup_routes(&mut |m| log(m));
+            self.fptn_cleanup_routes(log);
             self.fptn.client.close();
-            self.fptn.sync_epoll(&mut |m| log(m));
+            self.fptn.sync_epoll(log);
         }
         let (desired, rejected) = limit_plugins(&desired_all);
         for name in &rejected {

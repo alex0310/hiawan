@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 use std::time::Duration;
 
-use super::poll::{flush_blocking, poll_one, POLLIN};
+use super::poll::{flush_blocking, PollStream, POLLIN};
 use super::tls::TlsStream;
 
 pub const OP_TEXT: u8 = 0x1;
@@ -18,7 +18,7 @@ pub enum Frame {
     Close,
 }
 
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+pub(crate) fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || haystack.len() < needle.len() {
         return None;
     }
@@ -49,12 +49,37 @@ fn base64(data: &[u8]) -> String {
     out
 }
 
-fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
-    getrandom::getrandom(buf).map_err(|e| io::Error::other(e.to_string()))
+pub(crate) fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
+    match getrandom::getrandom(buf) {
+        Ok(()) => Ok(()),
+        Err(e) => Err(io::Error::other(e.to_string())),
+    }
 }
 
-fn send_upgrade_request(
-    stream: &mut TlsStream,
+/// Operations the WebSocket client needs from its transport. `TlsStream` is
+/// the production implementation; tests use an in-memory stream.
+pub trait WsIo: PollStream {
+    fn send_plaintext(&mut self, data: &[u8]) -> io::Result<()>;
+    fn pull_plaintext(&mut self, out: &mut Vec<u8>) -> io::Result<()>;
+    fn read_tls_from_socket(&mut self, out: &mut Vec<u8>) -> io::Result<usize>;
+}
+
+impl WsIo for TlsStream {
+    fn send_plaintext(&mut self, data: &[u8]) -> io::Result<()> {
+        TlsStream::send_plaintext(self, data)
+    }
+
+    fn pull_plaintext(&mut self, out: &mut Vec<u8>) -> io::Result<()> {
+        TlsStream::pull_plaintext(self, out)
+    }
+
+    fn read_tls_from_socket(&mut self, out: &mut Vec<u8>) -> io::Result<usize> {
+        TlsStream::read_tls_from_socket(self, out)
+    }
+}
+
+pub(crate) fn send_upgrade_request<S: WsIo>(
+    stream: &mut S,
     host_header: &str,
     path: &str,
     token: &str,
@@ -174,14 +199,14 @@ fn parse_frame(
     }
 }
 
-pub struct WsClient {
-    stream: TlsStream,
+pub struct WsClient<S: WsIo = TlsStream> {
+    stream: S,
     rbuf: Vec<u8>,
     frag: Vec<u8>,
     frag_opcode: u8,
 }
 
-impl WsClient {
+impl WsClient<TlsStream> {
     /// Establish a TLS connection and perform the WebSocket upgrade.
     #[allow(clippy::too_many_arguments)]
     pub fn connect(
@@ -236,52 +261,73 @@ impl WsClient {
             timeout,
         )?;
 
-        let mut rbuf: Vec<u8> = Vec::new();
-        let head_end = loop {
-            stream.pull_plaintext(&mut rbuf)?;
-            if let Some(p) = find_subslice(&rbuf, b"\r\n\r\n") {
-                break p + 4;
-            }
-            if poll_one(stream.raw_fd(), POLLIN, Some(timeout))? == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "websocket upgrade timeout",
-                ));
-            }
-            match stream.read_tls_from_socket(&mut rbuf) {
-                Ok(0) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "connection closed during websocket upgrade",
-                    ))
-                }
-                Ok(_) => {}
-                Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                Err(e) => return Err(e),
-            }
-        };
+        finish_upgrade(stream, Vec::new(), timeout)
+    }
+}
 
-        let status_line_end = find_subslice(&rbuf, b"\r\n").unwrap_or(head_end);
-        let status_line = std::str::from_utf8(&rbuf[..status_line_end]).unwrap_or("");
-        let status = status_line
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or(0);
-        if status != 101 {
-            return Err(io::Error::other(format!(
-                "websocket upgrade failed: {}",
-                status_line
-            )));
+/// Read the HTTP upgrade response from an established stream and construct
+/// a client from whatever frame bytes follow the header.
+pub(crate) fn finish_upgrade<S: WsIo>(
+    mut stream: S,
+    mut rbuf: Vec<u8>,
+    timeout: Duration,
+) -> io::Result<WsClient<S>> {
+    let head_end = loop {
+        stream.pull_plaintext(&mut rbuf)?;
+        if let Some(p) = find_subslice(&rbuf, b"\r\n\r\n") {
+            break p + 4;
         }
+        if stream.poll_ready(POLLIN, timeout)? == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "websocket upgrade timeout",
+            ));
+        }
+        match stream.read_tls_from_socket(&mut rbuf) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "connection closed during websocket upgrade",
+                ))
+            }
+            Ok(_) => {}
+            Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) => return Err(e),
+        }
+    };
 
-        let leftover = rbuf[head_end..].to_vec();
-        Ok(WsClient {
+    let status_line_end = find_subslice(&rbuf, b"\r\n").unwrap_or(head_end);
+    let status_line = std::str::from_utf8(&rbuf[..status_line_end]).unwrap_or("");
+    let status = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    if status != 101 {
+        return Err(io::Error::other(format!(
+            "websocket upgrade failed: {}",
+            status_line
+        )));
+    }
+
+    let leftover = rbuf[head_end..].to_vec();
+    Ok(WsClient {
+        stream,
+        rbuf: leftover,
+        frag: Vec::new(),
+        frag_opcode: OP_BINARY,
+    })
+}
+
+impl<S: WsIo> WsClient<S> {
+    #[cfg(test)]
+    pub(crate) fn from_stream(stream: S, rbuf: Vec<u8>) -> Self {
+        Self {
             stream,
-            rbuf: leftover,
+            rbuf,
             frag: Vec::new(),
             frag_opcode: OP_BINARY,
-        })
+        }
     }
 
     pub fn raw_fd(&self) -> std::os::fd::RawFd {
@@ -361,7 +407,7 @@ impl WsClient {
             if let Some(frame) = self.next_frame()? {
                 return Ok(frame);
             }
-            let rev = poll_one(self.stream.raw_fd(), POLLIN, Some(timeout))?;
+            let rev = self.stream.poll_ready(POLLIN, timeout)?;
             if rev == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,

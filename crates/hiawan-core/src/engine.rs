@@ -177,16 +177,26 @@ impl SteerEngine {
                     None => packet_num & 0x3f,
                 };
                 let now_sec = now_ms / 1000;
-                let new_ctmark =
-                    match self
-                        .cache
-                        .ctmark_for(&tuple.dst_addr(), now_sec, current_ctmark, tag)
-                    {
-                        Some(m) => m,
-                        None => {
-                            mark::apply_mark(current_ctmark, DEFAULT_ROUTE_WAN, tag, true, false)
+                let new_ctmark = match self.policy.route_id_for_addr(&tuple.dst_addr()) {
+                    // exclude_tunnel_networks: сеть-исключение всегда идёт в WAN,
+                    // даже если DNS-кэш классифицировал её как туннельную.
+                    Some(route) => mark::apply_mark(current_ctmark, route, tag, true, false),
+                    None => {
+                        match self
+                            .cache
+                            .ctmark_for(&tuple.dst_addr(), now_sec, current_ctmark, tag)
+                        {
+                            Some(m) => m,
+                            None => mark::apply_mark(
+                                current_ctmark,
+                                DEFAULT_ROUTE_WAN,
+                                tag,
+                                true,
+                                false,
+                            ),
                         }
-                    };
+                    }
+                };
                 self.counters.verdicts += 1;
                 actions.push(EngineAction::SetCtVerdict {
                     ct_id,
@@ -228,6 +238,7 @@ impl Default for SteerEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::route_policy::Cidr;
 
     fn tuple(dst: [u8; 4]) -> FiveTuple {
         let mut t = FiveTuple {
@@ -311,6 +322,39 @@ mod tests {
         };
         assert_eq!(mark::route_id(mark), 2);
         assert!(mark::is_bypass(mark));
+    }
+
+    #[test]
+    fn excluded_network_overrides_dns_route() {
+        let mut e = SteerEngine::new();
+        let mut policy = RoutePolicy::new(0);
+        policy.add_domain("vpn.example", 2);
+        policy.set_direct_networks(Vec::from([Cidr::new_v4([203, 0, 113, 0], 24)]));
+        e.set_policy(policy);
+
+        let tunnel_ip = IpAddr::V4([198, 51, 100, 5]);
+        let direct_ip = IpAddr::V4([203, 0, 113, 5]);
+        e.handle(EngineEvent::DnsResolved {
+            domain: "vpn.example",
+            ips: &[tunnel_ip, direct_ip],
+            ttl_sec: 60,
+            now_ms: 1_000,
+        });
+        for (dst, expected) in [([198, 51, 100, 5], 2u8), ([203, 0, 113, 5], 0)] {
+            let actions = e.handle(EngineEvent::PacketCaptured {
+                ct_id: 7,
+                tuple: tuple(dst),
+                packet_num: 1,
+                payload: &[],
+                current_ctmark: 0,
+                now_ms: 1_100,
+            });
+            let mark = match actions.first() {
+                Some(EngineAction::SetCtVerdict { new_ctmark, .. }) => *new_ctmark,
+                other => panic!("unexpected action: {other:?}"),
+            };
+            assert_eq!(mark::route_id(mark), expected);
+        }
     }
 
     #[test]

@@ -142,6 +142,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_is_empty() {
+        let mut ob = Obfuscator::default();
+        assert!(!ob.has_pending());
+        assert!(ob.try_deobfuscate().is_none());
+        ob.push(b"x");
+        assert!(ob.has_pending());
+    }
+
+    #[test]
     fn roundtrip_one_record() {
         let ob = Obfuscator::new();
         let record = ob.obfuscate(b"hello world");

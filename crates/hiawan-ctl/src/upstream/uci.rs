@@ -88,7 +88,7 @@ mod tests {
     fn dns_servers_from_spec_extracts_fields() {
         let root = json!({
             "dns": {"servers": [
-                {"protocol":"doh","address":"1.1.1.1","port":443,"sni":"cf","path":"/dns-query","origin_url":"https://cf/dns-query"},
+                {"protocol":"doh","address":"1.1.1.1","port":443,"sni":"cf","path":"/dns-query","detour":"wg0","origin_url":"https://cf/dns-query"},
                 {"protocol":"dot","address":"9.9.9.9","port":853}
             ]}
         });
@@ -96,6 +96,7 @@ mod tests {
         assert_eq!(servers.len(), 2);
         assert_eq!(servers[0].address, "1.1.1.1");
         assert_eq!(servers[0].port, Some(443));
+        assert_eq!(servers[0].detour.as_deref(), Some("wg0"));
         assert_eq!(
             servers[0].origin_url.as_deref(),
             Some("https://cf/dns-query")

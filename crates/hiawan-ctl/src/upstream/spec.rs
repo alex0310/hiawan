@@ -40,9 +40,12 @@ pub fn load_or_init_spec(path: &Path) -> Result<Value, String> {
     }
 }
 
+fn serialize_error(e: serde_json::Error) -> String {
+    format!("ошибка сериализации spec.json: {e}")
+}
+
 pub fn save_spec_atomic(path: &Path, root: &Value) -> Result<(), String> {
-    let out = serde_json::to_string_pretty(root)
-        .map_err(|e| format!("ошибка сериализации spec.json: {e}"))?;
+    let out = serde_json::to_string_pretty(root).map_err(serialize_error)?;
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, out + "\n")
         .map_err(|e| format!("не удалось записать {}: {e}", tmp.display()))?;
@@ -246,5 +249,74 @@ mod tests {
         let root = load_or_init_spec(&p).unwrap();
         assert_eq!(root["version"], 2);
         let _ = fs::remove_file(&p);
+    }
+
+    #[test]
+    fn load_or_init_spec_reports_bad_json_and_mkdir_failure() {
+        let p = tmp("init-bad-json");
+        fs::write(&p, "not json").unwrap();
+        assert!(load_or_init_spec(&p)
+            .unwrap_err()
+            .contains("некорректный JSON"));
+        let _ = fs::remove_file(&p);
+
+        // /proc root rejects mkdir, while reading a missing path there is NotFound.
+        let err = load_or_init_spec(Path::new("/proc/hiawan-ctl-coverage/spec.json")).unwrap_err();
+        assert!(err.contains("не удалось создать директорию"), "{err}");
+    }
+
+    #[test]
+    fn save_spec_atomic_reports_write_and_rename_errors() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("hiawan-spec-atomic-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let missing_dir = dir.join("absent/spec.json");
+        assert!(save_spec_atomic(&missing_dir, &json!({"version": 2}))
+            .unwrap_err()
+            .contains("не удалось записать"));
+
+        let target_dir = dir.join("spec.json");
+        fs::create_dir(&target_dir).unwrap();
+        assert!(save_spec_atomic(&target_dir, &json!({"version": 2}))
+            .unwrap_err()
+            .contains("не удалось переименовать"));
+        let _ = fs::remove_file(target_dir.with_extension("json.tmp"));
+        let _ = fs::remove_dir_all(&dir);
+
+        let bad = serde_json::from_str::<Value>("{").unwrap_err();
+        assert!(serialize_error(bad).contains("ошибка сериализации spec.json"));
+    }
+
+    #[test]
+    fn dns_sections_are_created_and_type_errors_reported() {
+        let mut root = json!(42);
+        assert!(ensure_dns(&mut root).is_err());
+
+        let mut root = json!({"dns": 5});
+        assert!(ensure_dns(&mut root).is_err());
+
+        let mut root = json!({"dns": {"servers": 5}});
+        assert!(append_servers(&mut root, &[sample_spec()]).is_err());
+        assert!(
+            replace_origin_servers(&mut root, "https://x.test/dns-query", &[sample_spec()])
+                .is_err()
+        );
+
+        // Missing dns/servers entries are created by both patch helpers.
+        let mut root = json!({"dns": {}});
+        assert_eq!(
+            append_servers(&mut root, &[sample_spec()]).unwrap().len(),
+            1
+        );
+        let mut root = json!({"dns": {}});
+        assert!(
+            replace_origin_servers(&mut root, "https://x.test/dns-query", &[sample_spec()])
+                .unwrap()
+        );
+        assert_eq!(root["dns"]["servers"].as_array().unwrap().len(), 1);
     }
 }

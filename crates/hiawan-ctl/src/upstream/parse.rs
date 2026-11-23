@@ -250,6 +250,16 @@ mod tests {
     }
 
     #[test]
+    fn parse_bracketed_ipv6_port_error() {
+        assert_eq!(
+            parse_host_port("[::1]:853", 53).unwrap(),
+            ("::1".to_string(), 853)
+        );
+        assert!(parse_uri("tls://[::1]:bad#ip6", &opts()).is_err());
+        assert!(parse_uri("https://[::1]:bad/", &opts()).is_err());
+    }
+
+    #[test]
     fn to_json_has_origin_url() {
         let u = parse_uri("https://cf.dns-ai.ru/dns-query", &opts()).unwrap();
         let v = u.to_json();

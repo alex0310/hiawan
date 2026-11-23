@@ -14,6 +14,13 @@ use std::time::Duration;
 static ROOTS: OnceLock<RootCertStore> = OnceLock::new();
 static TLS_CFG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
 
+/// In-memory doubles implement the same byte-oriented interface as the TLS
+/// stream; production still uses `StreamOwned<ClientConnection, TcpStream>`.
+trait IoStream: Read + Write {}
+impl<T: Read + Write> IoStream for T {}
+
+type Connector = fn(SocketAddr, &str, Duration) -> io::Result<Box<dyn IoStream>>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeOk {
     pub ip: IpAddr,
@@ -32,18 +39,28 @@ pub fn probe_candidate(
     ip: IpAddr,
     timeout: Duration,
 ) -> Result<ProbeOk, ProbeErr> {
+    probe_candidate_with(spec, ip, timeout, connect_tls)
+}
+
+fn probe_candidate_with(
+    spec: &UpstreamSpec,
+    ip: IpAddr,
+    timeout: Duration,
+    connect: Connector,
+) -> Result<ProbeOk, ProbeErr> {
     let start = std::time::Instant::now();
     let addr = SocketAddr::new(ip, spec.port);
     let sni = spec.sni.as_deref().unwrap_or(&spec.address);
-    let mut tls = connect_tls(addr, sni, timeout).map_err(|e| ProbeErr {
+    let mut tls = connect(addr, sni, timeout).map_err(|e| ProbeErr {
         ip,
         stage: "tls",
         detail: e.to_string(),
     })?;
+    let stream: &mut dyn IoStream = tls.as_mut();
     let resp = match spec.protocol.as_str() {
-        "dot" => probe_dot(&mut tls, timeout),
+        "dot" => probe_dot(stream, timeout),
         "doh" => probe_doh(
-            &mut tls,
+            stream,
             sni,
             spec.path.as_deref().unwrap_or("/dns-query"),
             timeout,
@@ -152,20 +169,24 @@ fn decode_base64(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn connect_tls(
-    addr: SocketAddr,
-    sni: &str,
-    timeout: Duration,
-) -> io::Result<StreamOwned<ClientConnection, TcpStream>> {
+fn server_name(sni: &str) -> io::Result<ServerName<'static>> {
+    ServerName::try_from(sni.to_string())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "bad sni"))
+}
+
+fn client_conn_error(e: rustls::Error) -> io::Error {
+    io::Error::other(e.to_string())
+}
+
+fn connect_tls(addr: SocketAddr, sni: &str, timeout: Duration) -> io::Result<Box<dyn IoStream>> {
     let cfg = tls_config()?;
-    let name = ServerName::try_from(sni.to_string())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "bad sni"))?;
+    let name = server_name(sni)?;
     let tcp = connect_marked_timeout(addr, timeout)?;
     tcp.set_read_timeout(Some(timeout))?;
     tcp.set_write_timeout(Some(timeout))?;
     tcp.set_nodelay(true)?;
-    let conn = ClientConnection::new(cfg, name).map_err(|e| io::Error::other(e.to_string()))?;
-    Ok(StreamOwned::new(conn, tcp))
+    let conn = ClientConnection::new(cfg, name).map_err(client_conn_error)?;
+    Ok(Box::new(StreamOwned::new(conn, tcp)))
 }
 
 fn connect_marked_timeout(addr: SocketAddr, timeout: Duration) -> io::Result<TcpStream> {
@@ -291,12 +312,12 @@ fn finish_connect(fd: libc::c_int, ret: libc::c_int, timeout: Duration) -> io::R
     Ok(unsafe { TcpStream::from_raw_fd(fd) })
 }
 
-fn probe_dot(
-    tls: &mut StreamOwned<ClientConnection, TcpStream>,
-    _timeout: Duration,
-) -> io::Result<Vec<u8>> {
-    let q = build_query("example.com", 1)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+fn build_probe_query(host: &str) -> io::Result<Vec<u8>> {
+    build_query(host, 1).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))
+}
+
+fn probe_dot(tls: &mut dyn IoStream, _timeout: Duration) -> io::Result<Vec<u8>> {
+    let q = build_probe_query("example.com")?;
     let len = (q.len() as u16).to_be_bytes();
     tls.write_all(&len)?;
     tls.write_all(&q)?;
@@ -316,13 +337,12 @@ fn probe_dot(
 }
 
 fn probe_doh(
-    tls: &mut StreamOwned<ClientConnection, TcpStream>,
+    tls: &mut dyn IoStream,
     host: &str,
     path: &str,
     _timeout: Duration,
 ) -> io::Result<Vec<u8>> {
-    let q = build_query("example.com", 1)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let q = build_probe_query("example.com")?;
     let req = format!(
         "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/dns-message\r\nAccept: application/dns-message\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         path, host, q.len()
@@ -333,7 +353,7 @@ fn probe_doh(
     read_doh_body(tls)
 }
 
-fn read_full<R: Read>(r: &mut R, buf: &mut [u8]) -> io::Result<()> {
+fn read_full(r: &mut dyn IoStream, buf: &mut [u8]) -> io::Result<()> {
     let mut off = 0;
     while off < buf.len() {
         let n = r.read(&mut buf[off..])?;
@@ -345,7 +365,7 @@ fn read_full<R: Read>(r: &mut R, buf: &mut [u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn read_doh_body(tls: &mut StreamOwned<ClientConnection, TcpStream>) -> io::Result<Vec<u8>> {
+fn read_doh_body(tls: &mut dyn IoStream) -> io::Result<Vec<u8>> {
     let mut resp = Vec::with_capacity(4096);
     let mut tmp = [0u8; 2048];
     loop {
@@ -411,6 +431,9 @@ fn parse_doh_resp(resp: &[u8], hend: usize, cl: usize) -> io::Result<Vec<u8>> {
     }
     Ok(body[..cl].to_vec())
 }
+
+#[cfg(test)]
+mod injected_tests;
 
 #[cfg(test)]
 mod tests {

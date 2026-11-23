@@ -47,6 +47,9 @@ impl std::error::Error for ApplyError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FptnPluginConfig {
     pub output_name: String,
+    /// `keepalive_idle` из спеки в секундах: `None` — значения плагина по
+    /// умолчанию, `Some(0)` — отключить пинги и детект мёртвого туннеля.
+    pub keepalive_idle: Option<u32>,
     pub access_token: String,
     pub vpn_dns: Vec<String>,
     pub route_id: u8,
@@ -162,6 +165,7 @@ pub fn extract_fptn_configs(spec: &hiawan_core::model::Spec) -> Vec<FptnPluginCo
         let exclude_tunnel_networks = output.exclude_tunnel_networks.clone();
         out.push(FptnPluginConfig {
             output_name: name.clone(),
+            keepalive_idle: output.keepalive_idle,
             access_token,
             vpn_dns,
             route_id: next_route_id,
@@ -213,11 +217,18 @@ pub fn prepare_plugin_runtime(name: &str, dns_config: Option<&Value>) -> io::Res
     }
     if name == "dnsd" {
         if let Some(cfg) = dns_config {
-            let text = serde_json::to_string(cfg).unwrap_or_else(|_| "{}".to_string());
-            fs::write(plugin_config_path(name), text)?;
+            fs::write(plugin_config_path(name), config_json_text(cfg))?;
         }
     }
     Ok(())
+}
+
+/// Сериализация DNS-конфига с безопасным fallback-значением.
+fn config_json_text(cfg: &Value) -> String {
+    match serde_json::to_string(cfg) {
+        Ok(text) => text,
+        Err(_) => "{}".to_string(),
+    }
 }
 
 /// Удалить сокет плагина после остановки (best-effort).

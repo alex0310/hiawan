@@ -76,10 +76,7 @@ impl UdsNdjsonClient {
             self.connect()?;
         }
         let res = (|| -> io::Result<()> {
-            let s = self
-                .stream
-                .as_mut()
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "no stream"))?;
+            let s = self.stream.as_mut().ok_or_else(Self::no_stream_error)?;
             s.write_all(line.as_bytes())?;
             s.write_all(b"\n")?;
             s.flush()
@@ -106,6 +103,10 @@ impl UdsNdjsonClient {
 
     pub fn failures(&self) -> u32 {
         self.failures
+    }
+
+    fn no_stream_error() -> io::Error {
+        io::Error::new(io::ErrorKind::NotConnected, "no stream")
     }
 }
 
@@ -177,6 +178,20 @@ mod tests {
         let e = c.send_line(&big).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
         let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn accepts_owned_path() {
+        let p = tmp("owned").to_string_lossy().into_owned();
+        let c = UdsNdjsonClient::new(p.clone());
+        assert_eq!(c.path(), Path::new(&p));
+    }
+
+    #[test]
+    fn no_stream_error_is_not_connected() {
+        let e = UdsNdjsonClient::no_stream_error();
+        assert_eq!(e.kind(), io::ErrorKind::NotConnected);
+        assert!(e.to_string().contains("no stream"));
     }
 
     #[test]

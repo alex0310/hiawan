@@ -3,9 +3,10 @@
 //! в `SteerEngine` только после успешного `apply` спеки.
 
 use crate::plugins::extract_fptn_configs;
+use crate::rtnetlink::{parse_ipv4, parse_ipv6};
 use hiawan_core::dns_cache::ROUTE_ID_WARP;
 use hiawan_core::model::{OutputKind, Spec};
-use hiawan_core::route_policy::RoutePolicy;
+use hiawan_core::route_policy::{Cidr, RoutePolicy};
 use hiawan_core::spec::parse_spec;
 use std::collections::BTreeMap;
 use std::fs;
@@ -35,7 +36,7 @@ pub fn build_from_spec(spec_path: &Path) -> BuildResult {
             }
         }
     };
-    let base = spec_path.parent().unwrap_or_else(|| Path::new("/"));
+    let base = spec_path.parent().unwrap_or(Path::new("/"));
     build_from_text(&text, base)
 }
 
@@ -110,7 +111,78 @@ fn build_from_parsed(spec: &Spec, base: &Path) -> BuildResult {
     for (domain, route_id) in domains {
         policy.add_domain(&domain, route_id);
     }
+    apply_split_tunnel(&mut policy, &fptn, base, &mut warnings);
     BuildResult { policy, warnings }
+}
+
+/// Поведенческий split-tunnel: режим `include` добавляет домены в туннель,
+/// `exclude` (значение по умолчанию) — делает туннель маршрутом по умолчанию и
+/// отправляет перечисленные домены в WAN. Сети-исключения действуют в обоих
+/// режимах: движок выставляет для них принудительный route 0.
+fn apply_split_tunnel(
+    policy: &mut RoutePolicy,
+    fptn: &[crate::plugins::FptnPluginConfig],
+    base: &Path,
+    warnings: &mut Vec<String>,
+) {
+    let mut direct_networks = Vec::new();
+    for cfg in fptn.iter().filter(|c| c.enable_split_tunnel) {
+        let include = cfg.split_tunnel_mode.eq_ignore_ascii_case("include");
+        if cfg.split_tunnel_domains_file.is_empty() {
+            warnings.push(format!(
+                "fptn '{}': enable_split_tunnel без split_tunnel_domains_file",
+                cfg.output_name
+            ));
+        } else {
+            let path = resolve_path(base, &cfg.split_tunnel_domains_file);
+            match fs::read_to_string(&path) {
+                Ok(text) => {
+                    let domains = parse_domains(&text);
+                    if domains.is_empty() {
+                        warnings.push(format!(
+                            "fptn '{}': пустой список доменов {}",
+                            cfg.output_name,
+                            path.display()
+                        ));
+                    }
+                    let count = domains.len();
+                    for domain in domains {
+                        policy.add_domain(&domain, if include { cfg.route_id } else { 0 });
+                    }
+                    // Пустой список не должен отправлять в туннель весь трафик.
+                    if !include && count > 0 {
+                        policy.set_default_route(cfg.route_id);
+                    }
+                }
+                Err(e) => warnings.push(format!(
+                    "fptn '{}': не удалось прочитать {}: {}",
+                    cfg.output_name,
+                    path.display(),
+                    e
+                )),
+            }
+        }
+        for net in &cfg.exclude_tunnel_networks {
+            match parse_cidr(net) {
+                Ok(cidr) => direct_networks.push(cidr),
+                Err(_) => warnings.push(format!(
+                    "fptn '{}': некорректная сеть-исключение '{net}'",
+                    cfg.output_name
+                )),
+            }
+        }
+    }
+    policy.set_direct_networks(direct_networks);
+}
+
+fn parse_cidr(s: &str) -> Result<Cidr, crate::rtnetlink::RtError> {
+    if s.contains(':') {
+        let (prefix, bytes) = parse_ipv6(s)?;
+        Ok(Cidr::new_v6(bytes, prefix))
+    } else {
+        let (prefix, bytes) = parse_ipv4(s)?;
+        Ok(Cidr::new_v4(bytes, prefix))
+    }
 }
 
 fn resolve_path(base: &Path, file: &str) -> PathBuf {
@@ -134,6 +206,7 @@ pub fn parse_domains(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hiawan_core::dns_cache::IpAddr;
 
     fn temp_dir(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("hiawan-route-policy-{name}"));
@@ -177,6 +250,117 @@ mod tests {
     }
 
     #[test]
+    fn split_include_adds_domains_to_fptn_route() {
+        let dir = temp_dir("split-include");
+        fs::write(dir.join("split.txt"), "# comment\nsplit.example\n").unwrap();
+        let spec = r#"{
+          "version":2,
+          "lan":{"devices":["br-lan"]},
+          "outputs":{
+            "direct":{"kind":"direct"},
+            "fptn":{"kind":"plugin","plugin":"fptn","access_token":"x",
+              "enable_split_tunnel":true,"split_tunnel_mode":"include",
+              "split_tunnel_domains_file":"split.txt"}
+          },
+          "plugins":{"allow":["fptn"]},
+          "rules":[{"name":"all","out":"direct","to":["all"]}]
+        }"#;
+        let out = build_from_text(spec, &dir);
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        assert_eq!(out.policy.default_route_id(), 0);
+        assert_eq!(out.policy.route_id_for("www.split.example"), 1);
+        assert_eq!(out.policy.route_id_for("unknown.example"), 0);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn split_exclude_makes_tunnel_default_and_domains_direct() {
+        let dir = temp_dir("split-exclude");
+        fs::write(dir.join("split.txt"), "split.example\n").unwrap();
+        let spec = r#"{
+          "version":2,
+          "lan":{"devices":["br-lan"]},
+          "lists":{"vpn":{"domains_file":"split.txt"}},
+          "outputs":{
+            "direct":{"kind":"direct"},
+            "fptn":{"kind":"plugin","plugin":"fptn","access_token":"x",
+              "enable_split_tunnel":true,"split_tunnel_mode":"exclude",
+              "split_tunnel_domains_file":"split.txt"}
+          },
+          "plugins":{"allow":["fptn"]},
+          "rules":[
+            {"name":"vpn","out":"fptn","to":["vpn"]},
+            {"name":"all","out":"direct","to":["all"]}
+          ]
+        }"#;
+        let out = build_from_text(spec, &dir);
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        assert_eq!(out.policy.default_route_id(), 1);
+        assert_eq!(out.policy.route_id_for("split.example"), 0);
+        assert_eq!(out.policy.route_id_for("www.split.example"), 0);
+        assert_eq!(out.policy.route_id_for("unknown.example"), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn empty_exclude_list_keeps_direct_default() {
+        let dir = temp_dir("split-empty");
+        fs::write(dir.join("split.txt"), "# only a comment\n").unwrap();
+        let spec = r#"{
+          "version":2,
+          "lan":{"devices":["br-lan"]},
+          "outputs":{
+            "direct":{"kind":"direct"},
+            "fptn":{"kind":"plugin","plugin":"fptn","access_token":"x",
+              "enable_split_tunnel":true,"split_tunnel_mode":"exclude",
+              "split_tunnel_domains_file":"split.txt"}
+          },
+          "plugins":{"allow":["fptn"]},
+          "rules":[{"name":"all","out":"direct","to":["all"]}]
+        }"#;
+        let out = build_from_text(spec, &dir);
+        assert_eq!(out.warnings.len(), 1);
+        assert!(out.warnings[0].contains("пустой список доменов"));
+        assert_eq!(out.policy.default_route_id(), 0);
+        assert_eq!(out.policy.route_id_for("unknown.example"), 0);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn split_network_exceptions_and_invalid_cidr() {
+        let dir = temp_dir("split-nets");
+        fs::write(dir.join("split.txt"), "split.example\n").unwrap();
+        let spec = r#"{
+          "version":2,
+          "lan":{"devices":["br-lan"]},
+          "outputs":{
+            "direct":{"kind":"direct"},
+            "fptn":{"kind":"plugin","plugin":"fptn","access_token":"x",
+              "enable_split_tunnel":true,"split_tunnel_mode":"include",
+              "split_tunnel_domains_file":"split.txt",
+              "exclude_tunnel_networks":["10.0.0.0/8","2001:db8::/32","bad-cidr"]}
+          },
+          "plugins":{"allow":["fptn"]},
+          "rules":[{"name":"all","out":"direct","to":["all"]}]
+        }"#;
+        let out = build_from_text(spec, &dir);
+        assert_eq!(out.warnings.len(), 1);
+        assert!(out.warnings[0].contains("bad-cidr"), "{:?}", out.warnings);
+        assert_eq!(
+            out.policy.route_id_for_addr(&IpAddr::V4([10, 1, 2, 3])),
+            Some(0)
+        );
+        let mut v6 = [0u8; 16];
+        v6[..4].copy_from_slice(&[0x20, 0x01, 0x0d, 0xb8]);
+        assert_eq!(out.policy.route_id_for_addr(&IpAddr::V6(v6)), Some(0));
+        assert_eq!(
+            out.policy.route_id_for_addr(&IpAddr::V4([11, 1, 2, 3])),
+            None
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn missing_domain_file_is_a_warning_not_a_failure() {
         let dir = temp_dir("missing");
         let spec = r#"{
@@ -192,6 +376,30 @@ mod tests {
         assert_eq!(out.warnings.len(), 1);
         assert!(out.policy.is_empty());
         assert_eq!(out.policy.default_route_id(), ROUTE_ID_WARP);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn build_from_spec_reads_file_and_reports_missing_file() {
+        let dir = temp_dir("from-file");
+        let path = dir.join("spec.json");
+        fs::write(
+            &path,
+            r#"{
+          "version":2,"lan":{"devices":["br-lan"]},
+          "outputs":{"direct":{"kind":"direct"}},
+          "rules":[{"name":"all","out":"direct","to":["all"]}]
+        }"#,
+        )
+        .unwrap();
+        let out = build_from_spec(&path);
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        assert_eq!(out.policy.default_route_id(), 0);
+
+        let missing = build_from_spec(&dir.join("missing.json"));
+        assert_eq!(missing.policy.default_route_id(), ROUTE_ID_WARP);
+        assert_eq!(missing.warnings.len(), 1);
+        assert!(missing.warnings[0].contains("не удалось прочитать спеку"));
         let _ = fs::remove_dir_all(dir);
     }
 

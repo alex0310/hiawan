@@ -24,6 +24,7 @@ fn recv_line(stream: &mut std::os::unix::net::UnixStream) -> String {
 
 fn start_params() -> FptnStartParams {
     FptnStartParams {
+        keepalive_idle: Some(5),
         access_token: "tok".into(),
         vpn_dns: vec!["10.0.0.1".into()],
         fwmark: 0x0001_0000,
@@ -63,6 +64,7 @@ fn start_stop_status_roundtrip_and_notifications() {
     let v: Value = serde_json::from_str(req.trim()).unwrap();
     assert_eq!(v["method"], "fptn.start");
     assert_eq!(v["id"], id);
+    assert_eq!(v["params"]["keepalive_idle"], 5);
     assert_eq!(v["params"]["access_token"], "tok");
     assert_eq!(v["params"]["fwmark"], 65536);
     assert_eq!(v["params"]["sni"], "google.com");
@@ -171,10 +173,70 @@ fn parse_errors_and_unknown() {
 }
 
 #[test]
+fn error_display_covers_all_variants() {
+    assert!(FptnRpcError::Io("x".into())
+        .to_string()
+        .contains("fptn rpc io"));
+    assert!(!FptnRpcError::BadJson.to_string().is_empty());
+    assert!(FptnRpcError::FrameTooLarge.to_string().contains("16384"));
+    assert!(!FptnRpcError::NotConnected.to_string().is_empty());
+    assert!(FptnRpcError::Remote {
+        code: 7,
+        message: "m".into()
+    }
+    .to_string()
+    .contains('7'));
+    assert!(FptnRpcError::BadResponse("b".into())
+        .to_string()
+        .contains('b'));
+}
+
+#[test]
+fn accessors_and_finish_connect_without_network() {
+    use std::os::unix::io::IntoRawFd;
+    let p = tmp_sock("accessors");
+    let mut c = FptnRpcClient::new(&p);
+    assert_eq!(c.path(), p.as_path());
+    assert!(!c.wants_write());
+    // Не в процессе соединения: возвращает текущий флаг без syscall.
+    assert!(!c.finish_connect().unwrap());
+
+    // Реальный fd без сервера: SO_ERROR == 0 завершает соединение успешно.
+    let (local, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    c.fd = Some(local.into_raw_fd());
+    c.connecting = true;
+    assert!(c.finish_connect().unwrap());
+    assert!(c.connected);
+    assert!(!c.connecting);
+
+    // Очередь записи видна через wants_write.
+    c.send_stop().unwrap();
+    assert!(c.wants_write());
+}
+
+#[test]
+fn result_parsers_report_missing_fields() {
+    let v = serde_json::json!({});
+    assert!(matches!(
+        parse_start_result(&v),
+        Err(FptnRpcError::BadResponse(_))
+    ));
+    assert!(matches!(
+        parse_status(&v),
+        Err(FptnRpcError::BadResponse(_))
+    ));
+    assert!(matches!(
+        parse_state_notif(&v),
+        Err(FptnRpcError::BadResponse(_))
+    ));
+}
+
+#[test]
 fn send_when_not_connected_fails() {
     let mut c = FptnRpcClient::new("/tmp/nope-fptn.sock");
     assert!(matches!(
         c.send_start(&FptnStartParams {
+            keepalive_idle: None,
             access_token: "t".into(),
             vpn_dns: Vec::new(),
             fwmark: 0,

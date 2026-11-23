@@ -275,6 +275,12 @@ fn prepare_plugin_runtime_and_cleanup_socket() {
 }
 
 #[test]
+fn config_json_text_serializes_and_never_panics() {
+    assert_eq!(config_json_text(&json!({"a": 1})), "{\"a\":1}");
+    assert_eq!(config_json_text(&Value::Null), "null");
+}
+
+#[test]
 fn rss_helpers_do_not_panic() {
     let pid = std::process::id() as i32;
     // На Linux должен читать statm текущего процесса; на других платформах — None.
@@ -314,7 +320,7 @@ fn extract_fptn_configs_route_ids_and_vpn_dns() {
       "lan": { "devices": ["br-lan"] },
       "outputs": {
         "direct": { "kind": "direct" },
-        "z-fptn": { "kind": "plugin", "plugin": "fptn", "access_token": "tok-z", "vpn_dns": "10.0.0.1", "sni": "decoy-z.example", "preferred_server": "Germany-1", "enable_split_tunnel": true, "split_tunnel_mode": "domains", "split_tunnel_domains_file": "vpn.txt", "exclude_tunnel_networks": ["10.0.0.0/8", "192.168.0.0/16"] },
+        "z-fptn": { "kind": "plugin", "plugin": "fptn", "access_token": "tok-z", "keepalive_idle": 5, "vpn_dns": "10.0.0.1", "sni": "decoy-z.example", "preferred_server": "Germany-1", "enable_split_tunnel": true, "split_tunnel_mode": "domains", "split_tunnel_domains_file": "vpn.txt", "exclude_tunnel_networks": ["10.0.0.0/8", "192.168.0.0/16"] },
         "a-fptn": { "kind": "plugin", "plugin": "fptn", "access_token": "tok-a", "vpn_dns": "10.0.0.2" }
       },
       "rules": [ { "name": "all", "out": "direct" } ],
@@ -326,6 +332,7 @@ fn extract_fptn_configs_route_ids_and_vpn_dns() {
     // BTreeMap order by output name: a-fptn, z-fptn
     assert_eq!(cfgs.len(), 2);
     assert_eq!(cfgs[0].output_name, "a-fptn");
+    assert_eq!(cfgs[0].keepalive_idle, None);
     assert_eq!(cfgs[0].access_token, "tok-a");
     assert_eq!(cfgs[0].vpn_dns, vec!["10.0.0.2".to_string()]);
     assert_eq!(cfgs[0].sni, "");
@@ -336,6 +343,7 @@ fn extract_fptn_configs_route_ids_and_vpn_dns() {
     assert!(cfgs[0].exclude_tunnel_networks.is_empty());
     assert_eq!(cfgs[0].route_id, 1);
     assert_eq!(cfgs[1].output_name, "z-fptn");
+    assert_eq!(cfgs[1].keepalive_idle, Some(5));
     assert_eq!(cfgs[1].sni, "decoy-z.example");
     assert_eq!(cfgs[1].preferred_server, "Germany-1");
     assert!(cfgs[1].enable_split_tunnel);

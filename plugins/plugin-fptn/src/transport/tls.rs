@@ -83,7 +83,6 @@ pub struct TlsStream {
     sock: TcpStream,
 }
 
-include!("tls_util.rs");
 fn connect_tcp_marked(
     addr: &std::net::SocketAddr,
     timeout: Duration,
@@ -208,7 +207,45 @@ fn connect_tcp_marked(
     Ok(unsafe { TcpStream::from_raw_fd(fd) })
 }
 
+/// Try every resolved address (and, in reality mode, every attempt) in order.
+fn connect_addrs(
+    addrs: &[std::net::SocketAddr],
+    name: &str,
+    reality: bool,
+    timeout: Duration,
+    fwmark: u32,
+) -> io::Result<TlsStream> {
+    let attempts = if reality { REALITY_ATTEMPTS } else { 1 };
+    let mut last_err = None;
+    for addr in addrs {
+        for _ in 0..attempts {
+            match TlsStream::connect_once(addr, name, reality, timeout, fwmark) {
+                Ok(stream) => return Ok(stream),
+                Err(e) => last_err = Some(e),
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| io::Error::other("connect failed")))
+}
+
+/// Translate a rustls connection-creation failure into an IO error. Kept as a
+/// helper so the error mapping can be exercised without a failing handshake.
+fn map_client_conn_error(
+    result: Result<ClientConnection, rustls::Error>,
+) -> io::Result<ClientConnection> {
+    result.map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))
+}
+
 impl TlsStream {
+    /// Build an unhandshaken stream over an existing socket for unit tests of
+    /// the HTTP/WebSocket/poll helpers. The production paths never use it.
+    #[cfg(test)]
+    pub(crate) fn from_test_socket(sock: TcpStream, name: &str) -> io::Result<Self> {
+        let conn =
+            map_client_conn_error(ClientConnection::new(build_config(), server_name(name)?))?;
+        Ok(Self { conn, sock })
+    }
+
     /// Connect TCP and run the FPTN TLS handshake.
     ///
     /// When `reality` is set, the behaviour matches upstream reality mode 2:
@@ -240,17 +277,7 @@ impl TlsStream {
     ) -> io::Result<Self> {
         let addrs = crate::net::resolve_addrs_marked(host, port, fwmark, timeout)?;
         let name = if sni.is_empty() { host } else { sni };
-        let attempts = if reality { REALITY_ATTEMPTS } else { 1 };
-        let mut last_err = None;
-        for addr in &addrs {
-            for _ in 0..attempts {
-                match Self::connect_once(addr, name, reality, timeout, fwmark) {
-                    Ok(stream) => return Ok(stream),
-                    Err(e) => last_err = Some(e),
-                }
-            }
-        }
-        Err(last_err.unwrap_or_else(|| io::Error::other("connect failed")))
+        connect_addrs(&addrs, name, reality, timeout, fwmark)
     }
 
     fn connect_once(
@@ -266,8 +293,8 @@ impl TlsStream {
         sock.set_read_timeout(Some(timeout))?;
         sock.set_write_timeout(Some(timeout))?;
 
-        let conn = ClientConnection::new(build_config(), server_name(name)?)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
+        let conn =
+            map_client_conn_error(ClientConnection::new(build_config(), server_name(name)?))?;
 
         let mut stream = TlsStream { conn, sock };
         if reality {
@@ -418,3 +445,7 @@ impl TlsStream {
         Ok(())
     }
 }
+
+// Keep the included test module last so clippy's items-after-test-module lint
+// stays clean; Rust item order does not affect visibility or resolution.
+include!("tls_util.rs");

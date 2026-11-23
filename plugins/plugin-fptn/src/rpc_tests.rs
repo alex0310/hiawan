@@ -113,6 +113,7 @@ fn parse_start_params_defaults_optional_fields() {
     let p = json::parse("{\"access_token\":\"a\"}").unwrap();
     let sp = parse_start_params(&p).unwrap();
     assert_eq!(sp.access_token, "a");
+    assert_eq!(sp.keepalive_idle, None);
     assert_eq!(sp.sni, "");
     assert_eq!(sp.preferred_server, "");
     assert!(sp.vpn_dns.is_empty());
@@ -124,13 +125,24 @@ fn parse_start_params_defaults_optional_fields() {
 }
 
 #[test]
+fn zero_keepalive_idle_disables_it() {
+    let p = json::parse("{\"keepalive_idle\":0}").unwrap();
+    let sp = parse_start_params(&p).unwrap();
+    assert_eq!(sp.keepalive_idle, Some(0));
+    // Значение вне u32 не должно молча обрезаться до 0 и отключать keep-alive.
+    let big = json::parse("{\"keepalive_idle\":4294967296}").unwrap();
+    assert_eq!(parse_start_params(&big).unwrap().keepalive_idle, None);
+}
+
+#[test]
 fn parse_and_encode_helpers() {
     let p = json::parse(
-        "{\"access_token\":\"a\",\"vpn_dns\":[\"1.1.1.1\"],\"fwmark\":65536,\"sni\":\"google.com\",\"preferred_server\":\"Germany-1\",\"enable_split_tunnel\":true,\"split_tunnel_mode\":\"domains\",\"split_tunnel_domains_file\":\"vpn.txt\",\"exclude_tunnel_networks\":[\"10.0.0.0/8\",\"192.168.0.0/16\"]}",
+        "{\"access_token\":\"a\",\"keepalive_idle\":5,\"vpn_dns\":[\"1.1.1.1\"],\"fwmark\":65536,\"sni\":\"google.com\",\"preferred_server\":\"Germany-1\",\"enable_split_tunnel\":true,\"split_tunnel_mode\":\"domains\",\"split_tunnel_domains_file\":\"vpn.txt\",\"exclude_tunnel_networks\":[\"10.0.0.0/8\",\"192.168.0.0/16\"]}",
     )
     .unwrap();
     let sp = parse_start_params(&p).unwrap();
     assert_eq!(sp.access_token, "a");
+    assert_eq!(sp.keepalive_idle, Some(5));
     assert_eq!(sp.fwmark, 65536);
     assert_eq!(sp.vpn_dns, vec!["1.1.1.1"]);
     assert_eq!(sp.sni, "google.com");
@@ -177,4 +189,64 @@ fn parse_and_encode_helpers() {
     assert!(encode_stats_notif(&stats).contains("\"rx_bytes\":10"));
     assert!(ok_resp(Some(1), "{\"ok\":true}").contains("\"id\":1"));
     assert!(err_resp(None, -32601, "no").contains("\"id\":null"));
+}
+
+#[test]
+fn stub_backend_covers_trait_methods() {
+    let empty = StartParams {
+        keepalive_idle: None,
+        access_token: String::new(),
+        vpn_dns: Vec::new(),
+        fwmark: 0,
+        sni: String::new(),
+        preferred_server: String::new(),
+        enable_split_tunnel: false,
+        split_tunnel_mode: String::new(),
+        split_tunnel_domains_file: String::new(),
+        exclude_tunnel_networks: Vec::new(),
+    };
+    let mut b = StubBackend::default();
+    assert_eq!(StubBackend::new().status().state, "down");
+    assert_eq!(b.status().state, "down");
+    assert!(b.poll_state().is_none());
+    assert!(b.poll_stats().is_none());
+    assert!(b.stop().unwrap());
+    let mut token_params = empty.clone();
+    token_params.access_token = "tok".into();
+    assert!(b.start(token_params).is_err());
+    assert_eq!(b.status().state, "error");
+    assert!(b.stop().unwrap());
+    assert!(b.start(empty).unwrap_err().contains("access_token"));
+
+    let mut started = StubBackend::new();
+    started.started = Some(Instant::now() - Duration::from_secs(2));
+    assert!(started.status().uptime_sec >= 2);
+}
+
+#[test]
+fn rpc_bind_uses_the_real_backend() {
+    let path = tmp("bind");
+    let srv = RpcServer::bind(&path).unwrap();
+    assert!(std::path::Path::new(&path).exists());
+    drop(srv);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn real_backend_status_through_rpc_server() {
+    let path = tmp("real-status");
+    let mut srv =
+        RpcServer::bind_with_backend(&path, Box::new(crate::backend::RealFptnBackend::new()))
+            .unwrap();
+    let resp = srv.handle_status(Some(9));
+    assert!(resp.contains("\"state\":\"down\""), "{resp}");
+    drop(srv);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn test_backend_notification_polls() {
+    let mut b = TestBackend { started: false };
+    assert!(b.poll_state().is_none());
+    assert!(b.poll_stats().is_none());
 }

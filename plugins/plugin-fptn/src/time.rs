@@ -46,4 +46,14 @@ mod tests {
         // default base is none in fresh process; other tests may set, so just call
         let _ = is_synced();
     }
+
+    #[test]
+    fn poisoned_base_is_recovered() {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = BASE.lock().unwrap();
+            panic!("poison the time base");
+        }));
+        let _ = now_timestamp();
+        let _ = is_synced();
+    }
 }

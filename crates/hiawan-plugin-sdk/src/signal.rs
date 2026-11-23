@@ -133,6 +133,15 @@ mod tests {
     }
 
     #[test]
+    fn on_term_sets_shutdown_flag() {
+        reset_shutdown_flag();
+        assert!(!shutdown_requested());
+        on_term(SIGTERM);
+        assert!(shutdown_requested());
+        reset_shutdown_flag();
+    }
+
+    #[test]
     fn request_shutdown_sets_flag() {
         reset_shutdown_flag();
         assert!(!shutdown_requested());

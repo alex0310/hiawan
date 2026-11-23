@@ -1,8 +1,11 @@
 //! Bootstrap/system DNS resolution for upstream hostnames.
 
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::os::unix::io::AsRawFd;
 use std::time::Duration;
+
+type QueryFn = fn(&str, IpAddr, u16) -> Result<Vec<IpAddr>, String>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FamilyFilter {
@@ -35,7 +38,7 @@ pub fn resolve_host(
         };
     }
     let mut ips = if let Some(b) = bootstrap {
-        resolve_via_bootstrap(host, b)?
+        resolve_via_bootstrap(host, b, query_bootstrap)?
     } else {
         resolve_system(host, port)?
     };
@@ -57,20 +60,40 @@ fn resolve_system(host: &str, port: u16) -> Result<Vec<IpAddr>, String> {
     Ok(addrs.map(|a| a.ip()).collect())
 }
 
-fn resolve_via_bootstrap(host: &str, bootstrap: IpAddr) -> Result<Vec<IpAddr>, String> {
+fn resolve_via_bootstrap(
+    host: &str,
+    bootstrap: IpAddr,
+    query: QueryFn,
+) -> Result<Vec<IpAddr>, String> {
     let mut out = Vec::new();
     for qtype in [1u16, 28u16] {
         // A, AAAA
-        if let Ok(mut ips) = query_bootstrap(host, bootstrap, qtype) {
+        if let Ok(mut ips) = query(host, bootstrap, qtype) {
             out.append(&mut ips);
         }
     }
     if out.is_empty() {
         // retry once to get a real error if both failed
-        let _ = query_bootstrap(host, bootstrap, 1)
+        let _ = query(host, bootstrap, 1)
             .map_err(|e| format!("bootstrap resolve {host} via {bootstrap}: {e}"))?;
     }
     Ok(out)
+}
+
+fn bind_error(e: io::Error) -> String {
+    format!("bind: {e}")
+}
+
+fn socket_option_error(e: io::Error) -> String {
+    e.to_string()
+}
+
+fn send_error_for(server: SocketAddr) -> impl Fn(io::Error) -> String {
+    move |e| format!("send to {server}: {e}")
+}
+
+fn recv_error_for(server: SocketAddr) -> impl Fn(io::Error) -> String {
+    move |e| format!("recv from {server}: {e}")
 }
 
 fn query_bootstrap(host: &str, bootstrap: IpAddr, qtype: u16) -> Result<Vec<IpAddr>, String> {
@@ -80,19 +103,17 @@ fn query_bootstrap(host: &str, bootstrap: IpAddr, qtype: u16) -> Result<Vec<IpAd
     } else {
         "[::]:0"
     })
-    .map_err(|e| format!("bind: {e}"))?;
+    .map_err(bind_error)?;
     set_bypass_mark(sock.as_raw_fd());
     sock.set_read_timeout(Some(Duration::from_secs(3)))
-        .map_err(|e| e.to_string())?;
+        .map_err(socket_option_error)?;
     sock.set_write_timeout(Some(Duration::from_secs(3)))
-        .map_err(|e| e.to_string())?;
+        .map_err(socket_option_error)?;
     let query = build_query(host, qtype)?;
     sock.send_to(&query, server)
-        .map_err(|e| format!("send to {server}: {e}"))?;
+        .map_err(send_error_for(server))?;
     let mut buf = [0u8; 1500];
-    let (n, _) = sock
-        .recv_from(&mut buf)
-        .map_err(|e| format!("recv from {server}: {e}"))?;
+    let (n, _) = sock.recv_from(&mut buf).map_err(recv_error_for(server))?;
     parse_answers(&buf[..n], qtype)
 }
 
@@ -283,5 +304,59 @@ mod tests {
         assert!(FamilyFilter::Any.allows("1.2.3.4".parse().unwrap()));
         assert!(FamilyFilter::Ipv4Only.allows("1.2.3.4".parse().unwrap()));
         assert!(!FamilyFilter::Ipv4Only.allows("::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn resolve_system_reports_lookup_errors() {
+        // An interior NUL is rejected locally, so no resolver traffic is needed.
+        assert!(resolve_system("bad\0host", 53).is_err());
+    }
+
+    #[test]
+    fn bootstrap_resolution_uses_injected_query() {
+        fn success(host: &str, _b: IpAddr, qtype: u16) -> Result<Vec<IpAddr>, String> {
+            assert_eq!(host, "example.test");
+            if qtype == 1 {
+                Ok(vec!["1.2.3.4".parse().unwrap()])
+            } else {
+                Ok(vec![])
+            }
+        }
+        fn failure(_host: &str, _b: IpAddr, _qtype: u16) -> Result<Vec<IpAddr>, String> {
+            Err("boom".into())
+        }
+        let bootstrap: IpAddr = "127.0.0.1".parse().unwrap();
+        assert_eq!(
+            resolve_via_bootstrap("example.test", bootstrap, success).unwrap(),
+            vec!["1.2.3.4".parse::<IpAddr>().unwrap()]
+        );
+        let err = resolve_via_bootstrap("example.test", bootstrap, failure).unwrap_err();
+        assert!(err.contains("bootstrap resolve"), "{err}");
+    }
+
+    #[test]
+    fn bootstrap_query_rejects_bad_name_without_sending() {
+        // Fails in build_query after binding a local socket; no packet is sent.
+        assert!(query_bootstrap("", "127.0.0.1".parse().unwrap(), 1).is_err());
+    }
+
+    #[test]
+    fn bootstrap_error_helpers_keep_context() {
+        let server: SocketAddr = "127.0.0.1:53".parse().unwrap();
+        let e = || io::Error::other("synthetic");
+        assert!(bind_error(e()).starts_with("bind: "));
+        assert_eq!(socket_option_error(e()), "synthetic");
+        assert!(send_error_for(server)(e()).contains("send to 127.0.0.1:53"));
+        assert!(recv_error_for(server)(e()).contains("recv from 127.0.0.1:53"));
+    }
+
+    #[test]
+    fn rcode_and_bypass_mark_are_local_operations() {
+        let mut response = vec![0u8; 12];
+        response[3] = 0x82; // SERVFAIL
+        assert_eq!(parse_rcode(&response), Ok(2));
+        assert!(parse_rcode(&[0, 1]).is_err());
+        let file = std::fs::File::open("/dev/null").unwrap();
+        set_bypass_mark(file.as_raw_fd());
     }
 }

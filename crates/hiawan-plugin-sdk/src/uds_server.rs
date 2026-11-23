@@ -237,6 +237,30 @@ mod tests {
     }
 
     #[test]
+    fn conn_options_and_bad_utf8() {
+        let p = tmp("opts");
+        let srv = UdsNdjsonServer::bind(&p).unwrap();
+        let p2 = p.clone();
+        let h = thread::spawn(move || {
+            let _c = UnixStream::connect(p2).unwrap();
+            thread::sleep(Duration::from_millis(200));
+        });
+        let mut conn = srv.accept().unwrap();
+        conn.set_read_timeout(Some(Duration::from_millis(10)))
+            .unwrap();
+        conn.set_write_timeout(Some(Duration::from_millis(10)))
+            .unwrap();
+        conn.set_nonblocking(true).unwrap();
+        conn.set_nonblocking(false).unwrap();
+        conn.buf.extend_from_slice(b"\xff\n");
+        let e = conn.drain_lines().unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+        assert!(e.to_string().contains("bad utf8"));
+        h.join().unwrap();
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
     fn send_line_too_large() {
         let p = tmp("big");
         let srv = UdsNdjsonServer::bind(&p).unwrap();

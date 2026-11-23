@@ -15,6 +15,8 @@ pub const MAX_FRAME_BYTES: usize = 16 * 1024;
 /// Параметры RPC `fptn.start`, включая split-tunnel поля из спеки.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FptnStartParams {
+    /// `keepalive_idle` в секундах; `None` оставляет значения по умолчанию.
+    pub keepalive_idle: Option<u32>,
     pub access_token: String,
     pub vpn_dns: Vec<String>,
     pub fwmark: u32,
@@ -139,6 +141,13 @@ impl FptnRpcClient {
 
     pub fn fd(&self) -> Option<RawFd> {
         self.fd
+    }
+
+    /// Подмена fd для тестов runtime без реального сокета плагина.
+    #[cfg(test)]
+    pub(crate) fn set_fd_for_test(&mut self, fd: RawFd, connected: bool) {
+        self.fd = Some(fd);
+        self.connected = connected;
     }
 
     pub fn wants_write(&self) -> bool {
@@ -273,6 +282,7 @@ impl FptnRpcClient {
             "id": id,
             "method": "fptn.start",
             "params": {
+                "keepalive_idle": params.keepalive_idle,
                 "access_token": params.access_token,
                 "vpn_dns": params.vpn_dns,
                 "fwmark": params.fwmark,

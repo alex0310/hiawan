@@ -355,17 +355,23 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        let text = std::str::from_utf8(&self.bytes[start..self.pos])
-            .map_err(|_| "bad number".to_string())?;
-        if is_float {
-            text.parse::<f64>()
-                .map(Json::Float)
-                .map_err(|_| format!("bad number '{}'", text))
-        } else {
-            text.parse::<i64>()
-                .map(Json::Int)
-                .map_err(|_| format!("bad integer '{}'", text))
-        }
+        parse_number_bytes(&self.bytes[start..self.pos], is_float)
+    }
+}
+
+/// Convert an already-scanned numeric token. Kept separate from [`Parser::number`]
+/// so the UTF-8 failure branch can be exercised directly without a malformed
+/// scanner state (the scanner only accepts ASCII digits and punctuation).
+fn parse_number_bytes(bytes: &[u8], is_float: bool) -> Result<Json, String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "bad number".to_string())?;
+    if is_float {
+        text.parse::<f64>()
+            .map(Json::Float)
+            .map_err(|_| format!("bad number '{}'", text))
+    } else {
+        text.parse::<i64>()
+            .map(Json::Int)
+            .map_err(|_| format!("bad integer '{}'", text))
     }
 }
 
@@ -410,5 +416,50 @@ mod tests {
         assert_eq!(v.get("a").and_then(Json::as_str), Some("x\"y\n"));
         assert_eq!(v.get("b").and_then(Json::as_bool), Some(true));
         assert_eq!(v.get("c"), Some(&Json::Null));
+    }
+
+    #[test]
+    fn split_comma_trims_and_drops_empty() {
+        assert_eq!(split_comma(" a, ,b ,"), vec!["a", "b"]);
+        assert!(split_comma("").is_empty());
+    }
+
+    #[test]
+    fn string_error_paths() {
+        assert!(json_parse("\"unterminated").is_err());
+        let mut bad = Parser {
+            bytes: b"\"\xff\"",
+            pos: 0,
+        };
+        assert!(bad.string().is_err());
+    }
+
+    #[test]
+    fn unicode_escape_paths() {
+        assert_eq!(json_parse(r#""\u0041""#).unwrap(), Json::Str("A".into()));
+        assert!(json_parse(r#""\u12""#).is_err());
+        assert!(json_parse(r#""\uZZZZ""#).is_err());
+        let mut bad = Parser {
+            bytes: b"\"\\u\xff\xff\xff\xff\"",
+            pos: 0,
+        };
+        assert!(bad.string().is_err());
+    }
+
+    #[test]
+    fn number_error_paths() {
+        assert_eq!(json_parse("-12.5e+2").unwrap(), Json::Float(-1250.0));
+        assert!(json_parse("1e+").is_err());
+        assert!(json_parse("999999999999999999999999999999").is_err());
+        let mut bad = Parser {
+            bytes: b"\xff123",
+            pos: 0,
+        };
+        assert!(bad.number().is_err());
+        assert!(parse_number_bytes(b"\xff", false)
+            .unwrap_err()
+            .contains("bad number"));
+        assert!(parse_number_bytes(b"x", true).is_err());
+        assert!(parse_number_bytes(b"x", false).is_err());
     }
 }

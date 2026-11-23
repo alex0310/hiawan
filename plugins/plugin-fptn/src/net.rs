@@ -120,6 +120,10 @@ fn set_mark(sock: &UdpSocket, fwmark: u32) -> io::Result<()> {
     if effective == 0 {
         return Ok(());
     }
+    #[cfg(test)]
+    if std::env::var_os("FPTN_TEST_SKIP_MARK").is_some() {
+        return Ok(());
+    }
     let rc = unsafe {
         libc::setsockopt(
             sock.as_raw_fd(),
@@ -156,12 +160,27 @@ fn resolv_conf_servers() -> Vec<std::net::IpAddr> {
     out
 }
 
+/// DNS servers used by the marked resolver. In test builds a local UDP server
+/// can be injected via `FPTN_TEST_DNS`; production always uses resolv.conf.
+fn dns_servers() -> Vec<SocketAddr> {
+    #[cfg(test)]
+    if let Ok(addr) = std::env::var("FPTN_TEST_DNS") {
+        if let Ok(addr) = addr.parse() {
+            return vec![addr];
+        }
+    }
+    resolv_conf_servers()
+        .into_iter()
+        .map(|ip| SocketAddr::new(ip, 53))
+        .collect()
+}
+
 fn resolve_dns_marked(
     host: &str,
     fwmark: u32,
     timeout: Duration,
 ) -> io::Result<Vec<std::net::IpAddr>> {
-    let servers = resolv_conf_servers();
+    let servers = dns_servers();
     let mut out = Vec::new();
     for qtype in [1u16, 28u16] {
         // A, AAAA
@@ -180,7 +199,7 @@ fn resolve_dns_marked(
 
 fn query_one(
     host: &str,
-    server: std::net::IpAddr,
+    server: SocketAddr,
     qtype: u16,
     fwmark: u32,
     timeout: Duration,
@@ -213,8 +232,7 @@ fn query_one(
     q.push(0);
     q.extend_from_slice(&qtype.to_be_bytes());
     q.extend_from_slice(&1u16.to_be_bytes()); // IN
-    let dest = SocketAddr::new(server, 53);
-    sock.send_to(&q, dest)?;
+    sock.send_to(&q, server)?;
     let mut buf = [0u8; 1500];
     let (n, _) = sock.recv_from(&mut buf)?;
     parse_dns_answers(&buf[..n], id, qtype)
@@ -312,5 +330,118 @@ mod tests {
     fn skip_name_ptr() {
         let buf = [0xC0, 0x0C];
         assert_eq!(skip_name(&buf, 0).unwrap(), 2);
+    }
+
+    // The DNS/mark hooks are process-wide environment variables, so tests that
+    // set them must not run concurrently.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn ip_address_helpers() {
+        let v4 = IpAddress::from_string("1.2.3.4").unwrap();
+        assert!(!v4.is_empty());
+        assert_eq!(v4.to_string(), "1.2.3.4");
+        assert!(v4.is_ipv4());
+        assert!(!v4.is_ipv6());
+        assert_eq!(v4.v4(), Some(Ipv4Addr::new(1, 2, 3, 4)));
+        assert_eq!(v4.v6(), None);
+        let v6 = IpAddress::from_string("::1").unwrap();
+        assert_eq!(v6.to_string(), "::1");
+        assert!(v6.is_ipv6());
+        assert!(!v6.is_ipv4());
+        assert_eq!(v6.v6(), Some(Ipv6Addr::LOCALHOST));
+        assert_eq!(v6.v4(), None);
+        assert!(IpAddress::from_string("not-an-ip").is_none());
+    }
+
+    #[test]
+    fn domain_resolution() {
+        assert_eq!(resolve_domain(""), None);
+        assert_eq!(resolve_domain("   "), None);
+        assert_eq!(resolve_domain("1.2.3.4").as_deref(), Some("1.2.3.4"));
+        assert!(resolve_domain("localhost").is_some());
+        assert!(resolve_domain("this host is not valid").is_none());
+    }
+
+    #[test]
+    fn marked_resolution_with_literal_and_unmarked_host() {
+        let a = resolve_addrs_marked("[::1]", 80, 1, Duration::from_millis(1)).unwrap();
+        assert_eq!(
+            a,
+            vec![SocketAddr::new(
+                std::net::IpAddr::V6(Ipv6Addr::LOCALHOST),
+                80
+            )]
+        );
+        let a = resolve_addrs_marked(" localhost ", 443, 0, Duration::from_secs(1)).unwrap();
+        assert!(a.iter().any(|s| s.ip().is_ipv4()));
+    }
+
+    #[test]
+    fn mark_and_conf_helpers() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        set_mark(&sock, 0).unwrap();
+        std::env::set_var("FPTN_TEST_SKIP_MARK", "1");
+        set_mark(&sock, 1).unwrap();
+        std::env::remove_var("FPTN_TEST_SKIP_MARK");
+        assert!(!resolv_conf_servers().is_empty());
+        assert!(
+            resolve_dns_marked("bad..label", 0, Duration::from_millis(1))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(query_one(
+            "bad..label",
+            SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 53),
+            1,
+            0,
+            Duration::from_millis(1)
+        )
+        .is_err());
+    }
+
+    fn local_dns_server() -> (SocketAddr, std::thread::JoinHandle<()>) {
+        let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = sock.local_addr().unwrap();
+        sock.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let handle = std::thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            while let Ok((n, peer)) = sock.recv_from(&mut buf) {
+                let mut resp = buf[..n].to_vec();
+                if resp.len() < 12 {
+                    continue;
+                }
+                resp[2] |= 0x84; // QR | RD
+                resp[7] = 2; // two answers, so the marked resolver sorts them
+                resp.extend_from_slice(&[0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 127, 0, 0, 9]);
+                resp.extend_from_slice(&[0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 127, 0, 0, 10]);
+                let _ = sock.send_to(&resp, peer);
+            }
+        });
+        (addr, handle)
+    }
+
+    #[test]
+    fn marked_resolution_uses_dns_and_sorts_answers() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let (addr, server) = local_dns_server();
+        std::env::set_var("FPTN_TEST_DNS", addr.to_string());
+        std::env::set_var("FPTN_TEST_SKIP_MARK", "1");
+        let addrs =
+            resolve_addrs_marked("example.test", 443, 1, Duration::from_millis(500)).unwrap();
+        std::env::remove_var("FPTN_TEST_DNS");
+        std::env::remove_var("FPTN_TEST_SKIP_MARK");
+        assert_eq!(
+            addrs,
+            vec![
+                SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::new(127, 0, 0, 9)), 443),
+                SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::new(127, 0, 0, 10)), 443),
+            ]
+        );
+        assert!(query_one("x.y", addr, 28, 0, Duration::from_millis(500))
+            .unwrap()
+            .is_empty());
+        server.join().unwrap();
     }
 }

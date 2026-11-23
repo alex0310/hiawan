@@ -324,6 +324,33 @@ mod tests {
     }
 
     #[test]
+    fn parse_structured_upstream_defaults() {
+        let cfg = parse_config(r#"{"servers":[{"protocol":"dot","address":"1.1.1.1"}]}"#).unwrap();
+        match &cfg.upstreams[0] {
+            Upstream::Dot { addr, sni } => {
+                assert_eq!(addr, &"1.1.1.1:853".parse().unwrap());
+                assert_eq!(sni, "1.1.1.1");
+            }
+            _ => panic!("dot"),
+        }
+        let cfg = parse_config(r#"{"servers":[{"protocol":"doh","address":"1.1.1.1"}]}"#).unwrap();
+        match &cfg.upstreams[0] {
+            Upstream::Doh {
+                addr,
+                host,
+                path,
+                sni,
+            } => {
+                assert_eq!(addr, &"1.1.1.1:443".parse().unwrap());
+                assert_eq!(host, "1.1.1.1");
+                assert_eq!(path, "/dns-query");
+                assert_eq!(sni, "1.1.1.1");
+            }
+            _ => panic!("doh"),
+        }
+    }
+
+    #[test]
     fn parse_structured_upstream_object() {
         let cfg = parse_config(r#"{"servers":[{"protocol":"dot","address":"1.1.1.1","port":853,"sni":"cloudflare-dns.com"}]}"#).unwrap();
         match &cfg.upstreams[0] {

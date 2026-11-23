@@ -231,4 +231,32 @@ mod tests {
 
         assert!(cfg.selected_servers(&["nope".to_string()]).is_empty());
     }
+
+    #[test]
+    fn rejects_non_utf8_and_missing_servers() {
+        let bad_utf8 = format!("fptn://{}", util::base64_encode(&[0xff, 0xfe, 0xfd]));
+        assert!(ClientConfig::parse_token(&bad_utf8)
+            .unwrap_err()
+            .contains("UTF-8"));
+        let no_field = make_token(r#"{"version":1,"username":"u"}"#);
+        assert!(ClientConfig::parse_token(&no_field)
+            .unwrap_err()
+            .contains("no servers"));
+        let empty = make_token(r#"{"version":1,"servers":[]}"#);
+        assert!(ClientConfig::parse_token(&empty)
+            .unwrap_err()
+            .contains("server list is empty"));
+    }
+
+    #[test]
+    fn parses_brotli_compressed_token() {
+        // Brotli-compressed JSON of the config used below (level 11).
+        let b64 = "G3MAiATKbalfHsPh0jdLFkMXxDSmk9vxoNZqDyyQ/HK3MXQ8t8tTo2h2RWoUhs8NiXgYNSL/toJX72a0i4irpwUihusDY9dCZM4+DQ==";
+        for prefix in ["fptnb:", "fptnb//"] {
+            let cfg = ClientConfig::parse_token(&format!("{prefix}{b64}")).unwrap();
+            assert_eq!(cfg.username, "u");
+            assert_eq!(cfg.servers[0].host, "10.0.0.1");
+        }
+        assert!(decompress_brotli(b"not a brotli stream").is_err());
+    }
 }

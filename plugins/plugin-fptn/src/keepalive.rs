@@ -61,6 +61,21 @@ impl Keepalive {
         Self::with_intervals(now, PING_IDLE, DEAD_AFTER)
     }
 
+    /// Build from the spec's `keepalive_idle` (seconds). `None` keeps the
+    /// upstream-derived defaults, `Some(0)` disables keep-alive entirely and
+    /// any other value scales the dead-detection window via [`dead_after_for`].
+    pub fn from_idle_secs(now: Instant, idle_secs: Option<u32>) -> Self {
+        match idle_secs {
+            None => Self::new(now),
+            Some(0) => Self::with_intervals(now, Duration::ZERO, Duration::ZERO),
+            Some(secs) => {
+                let idle = Duration::from_secs(u64::from(secs));
+                let dead = dead_after_for(idle);
+                Self::with_intervals(now, idle, dead)
+            }
+        }
+    }
+
     /// `ping_idle` of [`Duration::ZERO`] disables pings and dead detection
     /// (used by `--keepalive-idle 0` when a network misbehaves).
     pub fn with_intervals(now: Instant, ping_idle: Duration, dead_after: Duration) -> Self {
@@ -159,7 +174,6 @@ impl Keepalive {
 mod tests {
     use super::*;
 
-    #[allow(dead_code)]
     fn at(secs: u64) -> Instant {
         Instant::now() + Duration::from_secs(secs)
     }
@@ -263,6 +277,43 @@ mod tests {
             dead_after_for(Duration::from_secs(30)),
             Duration::from_secs(180)
         );
+    }
+
+    #[test]
+    fn from_idle_secs_applies_default_disable_and_custom_windows() {
+        let t0 = Instant::now();
+        let default = Keepalive::from_idle_secs(t0, None);
+        assert_eq!(default.ping_idle(), PING_IDLE);
+        assert_eq!(default.dead_after(), DEAD_AFTER);
+
+        let mut off = Keepalive::from_idle_secs(t0, Some(0));
+        assert!(!off.enabled());
+        assert_eq!(off.poll(t0 + Duration::from_secs(600)), Action::None);
+        assert!(!off.dead(t0 + Duration::from_secs(600)));
+
+        let mut custom = Keepalive::from_idle_secs(t0, Some(5));
+        assert!(custom.enabled());
+        assert_eq!(custom.ping_idle(), Duration::from_secs(5));
+        assert_eq!(custom.dead_after(), dead_after_for(Duration::from_secs(5)));
+        assert_eq!(custom.poll(t0 + Duration::from_secs(4)), Action::None);
+        assert_eq!(
+            custom.poll(t0 + Duration::from_secs(5)),
+            Action::Ping {
+                idle: Duration::from_secs(5),
+                seq: 1
+            }
+        );
+    }
+
+    #[test]
+    fn quiet_for_tracks_outbound_silence() {
+        let t0 = Instant::now();
+        let mut ka = Keepalive::new(t0);
+        assert_eq!(ka.quiet_for(t0), Duration::ZERO);
+        assert!(ka.quiet_for(at(10)) >= Duration::from_secs(10));
+        ka.sent(t0 + Duration::from_secs(10));
+        assert!(ka.quiet_for(at(13)) >= Duration::from_secs(3));
+        assert_eq!(ka.quiet_for(t0), Duration::ZERO);
     }
 
     #[test]

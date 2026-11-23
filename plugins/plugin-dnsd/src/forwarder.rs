@@ -276,6 +276,38 @@ mod tests {
     }
 
     #[test]
+    fn run_error_display() {
+        let io_err = RunError::Io(io::Error::other("boom"));
+        assert_eq!(io_err.to_string(), "io: boom");
+        let cfg_err = RunError::Config("bad".into());
+        assert_eq!(cfg_err.to_string(), "config: bad");
+    }
+
+    #[test]
+    fn dot_and_doh_cached_paths_with_local_listener() {
+        crate::upstream_tls::seed_test_roots();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            for _ in 0..2 {
+                if let Ok((sock, _)) = listener.accept() {
+                    drop(sock);
+                }
+            }
+        });
+        let cfg = DnsdConfig {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            upstreams: Vec::new(),
+            fakeip: None,
+        };
+        let fwd = Forwarder::new(cfg, "/tmp/no-such-dns.sock".into());
+        let query = [0u8; 12];
+        let _ = fwd.forward_dot_cached(addr, "localhost", &query);
+        let _ = fwd.forward_doh_cached(addr, "example.com", "/dns-query", "localhost", &query);
+        server.join().unwrap();
+    }
+
+    #[test]
     fn forwarder_forwards_and_reports() {
         let _g = SIG_LOCK.lock().unwrap();
         hiawan_plugin_sdk::signal::install_default_handlers();

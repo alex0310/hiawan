@@ -11,6 +11,9 @@ use std::vec::Vec;
 pub const DNS_SOCKET_PATH: &str = "/run/hiawan/dns.sock";
 pub const DNS_SOCKET_MODE: u32 = 0o660;
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
+/// Предел одновременно ожидающих данных соединений (защита от fd-истощения).
+pub const MAX_PENDING_CONNS: usize = 32;
+const READ_CHUNK: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DnsError {
@@ -81,9 +84,17 @@ pub fn encode_frame(record: &DnsRecord) -> String {
     )
 }
 
+/// Соединение, принятое, но ещё не давшее полную NDJSON-строку.
+struct PendingConn {
+    fd: i32,
+    buf: Vec<u8>,
+}
+
 pub struct DnsListener {
     fd: i32,
     path: String,
+    epfd: i32,
+    pending: Vec<PendingConn>,
 }
 
 impl DnsListener {
@@ -135,6 +146,8 @@ impl DnsListener {
         Ok(DnsListener {
             fd,
             path: path.to_string(),
+            epfd: -1,
+            pending: Vec::new(),
         })
     }
 
@@ -147,21 +160,45 @@ impl DnsListener {
     }
 
     /// Регистрация слушающего fd в общем `epoll`-цикле `steerd`.
-    pub fn register_epoll(&self, epfd: i32) -> Result<(), DnsError> {
+    /// Принятые ранее соединения тоже переводятся под этот `epoll`.
+    pub fn register_epoll(&mut self, epfd: i32) -> Result<(), DnsError> {
+        self.epfd = epfd;
+        self.epoll_add(self.fd)?;
+        for i in 0..self.pending.len() {
+            let fd = self.pending[i].fd;
+            let _ = self.epoll_add(fd);
+        }
+        Ok(())
+    }
+
+    fn epoll_add(&self, fd: i32) -> Result<(), DnsError> {
+        if self.epfd < 0 {
+            return Ok(());
+        }
         let mut ev: libc::epoll_event = unsafe { std::mem::zeroed() };
         ev.events = libc::EPOLLIN as u32;
-        ev.u64 = self.fd as u64;
-        let rc = unsafe { libc::epoll_ctl(epfd, libc::EPOLL_CTL_ADD, self.fd, &mut ev) };
-        if rc != 0 {
+        ev.u64 = fd as u64;
+        if unsafe { libc::epoll_ctl(self.epfd, libc::EPOLL_CTL_ADD, fd, &mut ev) } != 0 {
             return Err(DnsError::Io("epoll_ctl(ADD)"));
         }
         Ok(())
     }
 
-    /// Один проход без блокировки: принять все ожидающие соединения, прочитать
-    /// NDJSON-строки, вернуть записи. EAGAIN → пустой вектор (не ошибка).
-    pub fn poll_once(&self) -> Result<Vec<DnsRecord>, DnsError> {
-        let mut out = Vec::new();
+    fn epoll_del(&self, fd: i32) {
+        if self.epfd < 0 {
+            return;
+        }
+        let mut ev: libc::epoll_event = unsafe { std::mem::zeroed() };
+        unsafe { libc::epoll_ctl(self.epfd, libc::EPOLL_CTL_DEL, fd, &mut ev) };
+    }
+
+    /// `true` для слушающего fd и всех принятых соединений: демон направляет
+    /// события по этим fd обратно в `poll_once`.
+    pub fn owns_fd(&self, fd: i32) -> bool {
+        fd == self.fd || self.pending.iter().any(|c| c.fd == fd)
+    }
+
+    fn accept_pending(&mut self) {
         loop {
             let cfd = unsafe {
                 libc::accept4(
@@ -172,27 +209,101 @@ impl DnsListener {
                 )
             };
             if cfd < 0 {
-                break;
+                if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                break; // EAGAIN: больше ожидающих соединений нет.
             }
-            let mut buf = [0u8; MAX_FRAME_BYTES];
-            let n = unsafe {
-                libc::recv(
-                    cfd,
-                    buf.as_mut_ptr() as *mut libc::c_void,
-                    buf.len(),
-                    libc::MSG_DONTWAIT,
-                )
-            };
-            if n > 0 {
-                let text = String::from_utf8_lossy(&buf[..n as usize]);
-                for line in text.lines() {
-                    if !line.trim().is_empty() {
-                        out.push(decode_frame(line)?);
+            if self.pending.len() >= MAX_PENDING_CONNS || self.epoll_add(cfd).is_err() {
+                unsafe { libc::close(cfd) };
+                continue;
+            }
+            self.pending.push(PendingConn {
+                fd: cfd,
+                buf: Vec::new(),
+            });
+        }
+    }
+
+    /// Разобрать полные строки из буфера; битые строки пропускаются, чтобы один
+    /// плохой клиент не сорвал обработку остальных записей.
+    fn drain_lines(buf: &mut Vec<u8>, eof: bool, out: &mut Vec<DnsRecord>) {
+        while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+            let mut line: Vec<u8> = buf.drain(..=pos).collect();
+            line.pop(); // '\n'
+            if !line.is_empty() {
+                let text = String::from_utf8_lossy(&line);
+                if !text.trim().is_empty() {
+                    if let Ok(rec) = decode_frame(&text) {
+                        out.push(rec);
                     }
                 }
             }
-            unsafe { libc::close(cfd) };
         }
+        if eof && !buf.is_empty() {
+            let tail = std::mem::take(buf);
+            let text = String::from_utf8_lossy(&tail);
+            if !text.trim().is_empty() {
+                if let Ok(rec) = decode_frame(&text) {
+                    out.push(rec);
+                }
+            }
+        }
+    }
+
+    fn read_pending(&mut self, out: &mut Vec<DnsRecord>) {
+        let mut i = 0;
+        while i < self.pending.len() {
+            let fd = self.pending[i].fd;
+            let mut chunk = [0u8; READ_CHUNK];
+            let mut close = false;
+            loop {
+                let n = unsafe {
+                    libc::recv(
+                        fd,
+                        chunk.as_mut_ptr() as *mut libc::c_void,
+                        chunk.len(),
+                        libc::MSG_DONTWAIT,
+                    )
+                };
+                if n > 0 {
+                    self.pending[i].buf.extend_from_slice(&chunk[..n as usize]);
+                    if self.pending[i].buf.len() > MAX_FRAME_BYTES {
+                        close = true;
+                        break;
+                    }
+                } else if n == 0 {
+                    close = true;
+                    break;
+                } else {
+                    match std::io::Error::last_os_error().raw_os_error() {
+                        Some(libc::EINTR) => continue,
+                        Some(libc::EAGAIN) => break,
+                        _ => {
+                            close = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            Self::drain_lines(&mut self.pending[i].buf, close, out);
+            if close {
+                let conn = self.pending.remove(i);
+                self.epoll_del(conn.fd);
+                unsafe { libc::close(conn.fd) };
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// Принять новые соединения и прочитать все готовые NDJSON-строки.
+    /// Соединение без данных остаётся в `epoll` и читается на следующем вызове —
+    /// гонки между `accept4` и `recv` больше нет.
+    pub fn poll_once(&mut self) -> Result<Vec<DnsRecord>, DnsError> {
+        self.accept_pending();
+        let mut out = Vec::new();
+        self.read_pending(&mut out);
         Ok(out)
     }
 }
@@ -205,124 +316,12 @@ impl Drop for DnsListener {
                 libc::unlink(p.as_ptr());
             }
         }
+        while let Some(conn) = self.pending.pop() {
+            self.epoll_del(conn.fd);
+            unsafe { libc::close(conn.fd) };
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
-    use std::os::unix::net::UnixStream;
-
-    fn temp_socket(name: &str) -> String {
-        let dir = std::env::temp_dir().join("hiawan-dns-tests");
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join(name);
-        let _ = std::fs::remove_file(&p);
-        p.to_string_lossy().into_owned()
-    }
-
-    const LINE: &str =
-        "{\"domain\":\"example.com\",\"ips\":[\"1.2.3.4\",\"::1\"],\"ttl\":300,\"rcode\":0}";
-
-    #[test]
-    fn display_for_all_errors() {
-        let all = [
-            DnsError::Io("x"),
-            DnsError::BadPath,
-            DnsError::BadJson,
-            DnsError::BadIp("x".into()),
-            DnsError::WouldBlock,
-            DnsError::FrameTooLarge,
-        ];
-        for e in &all {
-            assert!(!e.to_string().is_empty());
-        }
-    }
-
-    #[test]
-    fn decode_frame_valid() {
-        let r = decode_frame(LINE).unwrap();
-        assert_eq!(r.domain, "example.com");
-        assert_eq!(r.ips.len(), 2);
-        assert_eq!(r.ips[0], IpAddr::V4([1, 2, 3, 4]));
-        assert_eq!(r.ttl, 300);
-        assert_eq!(r.rcode, 0);
-    }
-
-    #[test]
-    fn decode_frame_rejects_bad_json_ip_and_oversize() {
-        assert_eq!(decode_frame("not json"), Err(DnsError::BadJson));
-        assert!(matches!(
-            decode_frame("{\"domain\":\"x\",\"ips\":[\"bad\"],\"ttl\":1,\"rcode\":0}"),
-            Err(DnsError::BadIp(_))
-        ));
-        let big = "x".repeat(MAX_FRAME_BYTES + 1);
-        assert_eq!(decode_frame(&big), Err(DnsError::FrameTooLarge));
-    }
-
-    #[test]
-    fn encode_decode_roundtrip_v4() {
-        let rec = DnsRecord {
-            domain: "a.example".to_string(),
-            ips: vec![IpAddr::V4([10, 0, 0, 1])],
-            ttl: 120,
-            rcode: 0,
-        };
-        assert_eq!(decode_frame(&encode_frame(&rec)).unwrap(), rec);
-    }
-
-    #[test]
-    fn bind_accept_and_poll_once() {
-        let path = temp_socket("dns.sock");
-        let listener = DnsListener::bind(&path).unwrap();
-        assert_eq!(listener.path(), path);
-        assert!(listener.fd() >= 0);
-        let meta = std::fs::metadata(&path).unwrap();
-        assert_eq!(meta.permissions().mode() & 0o777, 0o660);
-
-        // Нет соединений — пустой результат, без блокировки.
-        assert!(listener.poll_once().unwrap().is_empty());
-
-        let mut client = UnixStream::connect(&path).unwrap();
-        client.write_all(LINE.as_bytes()).unwrap();
-        client.write_all(b"\n").unwrap();
-        client.flush().unwrap();
-        // Даём ядру доставить данные в неблокирующий слушающий сокет.
-        for _ in 0..100 {
-            if let Ok(v) = listener.poll_once() {
-                if !v.is_empty() {
-                    assert_eq!(v[0].domain, "example.com");
-                    return;
-                }
-            }
-            std::thread::yield_now();
-        }
-        panic!("poll_once не принял NDJSON");
-    }
-
-    #[test]
-    fn bind_rejects_empty_and_long_path() {
-        assert!(matches!(DnsListener::bind(""), Err(DnsError::BadPath)));
-        let long = format!("/tmp/{}", "x".repeat(200));
-        assert!(matches!(DnsListener::bind(&long), Err(DnsError::BadPath)));
-    }
-
-    #[test]
-    fn epoll_registration_works() {
-        let path = temp_socket("epoll.sock");
-        let listener = DnsListener::bind(&path).unwrap();
-        let epfd = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
-        assert!(epfd >= 0);
-        assert!(listener.register_epoll(epfd).is_ok());
-        unsafe { libc::close(epfd) };
-    }
-
-    #[test]
-    fn constants_are_stable() {
-        assert_eq!(DNS_SOCKET_PATH, "/run/hiawan/dns.sock");
-        assert_eq!(DNS_SOCKET_MODE, 0o660);
-        assert_eq!(MAX_FRAME_BYTES, 65536);
-    }
-}
+mod tests;

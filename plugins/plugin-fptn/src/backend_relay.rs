@@ -1,8 +1,69 @@
+use std::os::fd::RawFd;
 
-fn relay_loop(
-    mut tun: crate::tun::Tun,
-    mut ws: crate::transport::ws::WsClient,
+/// The subset of TUN operations used by the relay, so the packet path can be
+/// tested with in-memory doubles instead of a privileged `/dev/net/tun`.
+trait RelayTun {
+    fn raw_fd(&self) -> RawFd;
+    fn read_packet(&mut self, buf: &mut [u8]) -> std::io::Result<usize>;
+    fn write_packet(&mut self, buf: &[u8]) -> std::io::Result<usize>;
+}
+
+impl RelayTun for crate::tun::Tun {
+    fn raw_fd(&self) -> RawFd {
+        crate::tun::Tun::raw_fd(self)
+    }
+    fn read_packet(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        std::io::Read::read(self, buf)
+    }
+    fn write_packet(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        std::io::Write::write(self, buf)
+    }
+}
+
+/// The subset of `WsClient` operations used by the relay.
+trait RelayWs {
+    fn raw_fd(&self) -> RawFd;
+    fn wants_write(&self) -> bool;
+    fn read_tls_from_socket(&mut self) -> std::io::Result<usize>;
+    fn pull_plaintext(&mut self) -> std::io::Result<()>;
+    fn flush_tls(&mut self) -> std::io::Result<()>;
+    fn next_frame(&mut self) -> std::io::Result<Option<crate::transport::ws::Frame>>;
+    fn send_binary(&mut self, data: &[u8]) -> std::io::Result<()>;
+    fn send_ping(&mut self, data: &[u8]) -> std::io::Result<()>;
+}
+
+impl RelayWs for crate::transport::ws::WsClient {
+    fn raw_fd(&self) -> RawFd {
+        crate::transport::ws::WsClient::raw_fd(self)
+    }
+    fn wants_write(&self) -> bool {
+        crate::transport::ws::WsClient::wants_write(self)
+    }
+    fn read_tls_from_socket(&mut self) -> std::io::Result<usize> {
+        crate::transport::ws::WsClient::read_tls_from_socket(self)
+    }
+    fn pull_plaintext(&mut self) -> std::io::Result<()> {
+        crate::transport::ws::WsClient::pull_plaintext(self)
+    }
+    fn flush_tls(&mut self) -> std::io::Result<()> {
+        crate::transport::ws::WsClient::flush_tls(self)
+    }
+    fn next_frame(&mut self) -> std::io::Result<Option<crate::transport::ws::Frame>> {
+        crate::transport::ws::WsClient::next_frame(self)
+    }
+    fn send_binary(&mut self, data: &[u8]) -> std::io::Result<()> {
+        crate::transport::ws::WsClient::send_binary(self, data)
+    }
+    fn send_ping(&mut self, data: &[u8]) -> std::io::Result<()> {
+        crate::transport::ws::WsClient::send_ping(self, data)
+    }
+}
+
+fn relay_loop<T: RelayTun, W: RelayWs>(
+    mut tun: T,
+    mut ws: W,
     assigned: Assigned,
+    keepalive_idle: Option<u32>,
     stop: &Arc<AtomicBool>,
     snap: &Arc<Mutex<TunnelSnapshot>>,
 ) {
@@ -10,7 +71,7 @@ fn relay_loop(
     let mut batch: Vec<Vec<u8>> = Vec::with_capacity(64);
     let mut spare: Vec<Vec<u8>> = Vec::with_capacity(64);
     let mut rbuf = [0u8; 2048];
-    let mut ka = crate::keepalive::Keepalive::new(Instant::now());
+    let mut ka = crate::keepalive::Keepalive::from_idle_secs(Instant::now(), keepalive_idle);
     while !stop.load(Ordering::Relaxed) {
         let ws_fd = ws.raw_fd();
         let mut pfds = [
@@ -106,8 +167,8 @@ fn set_state_simple(snap: &Arc<Mutex<TunnelSnapshot>>, state: &str) {
     }
 }
 
-fn handle_ws_frame(
-    tun: &mut crate::tun::Tun,
+fn handle_ws_frame<T: RelayTun>(
+    tun: &mut T,
     frame: crate::transport::ws::Frame,
     assigned: &Assigned,
 ) -> bool {
@@ -120,12 +181,12 @@ fn handle_ws_frame(
                 crate::protocol::yaff::Incoming::Batch(pkts) => {
                     for mut p in pkts {
                         rewrite_incoming(&mut p, assigned);
-                        let _ = std::io::Write::write(tun, &p);
+                        let _ = tun.write_packet(&p);
                     }
                 }
                 crate::protocol::yaff::Incoming::IpPacket(mut p) => {
                     rewrite_incoming(&mut p, assigned);
-                    let _ = std::io::Write::write(tun, &p);
+                    let _ = tun.write_packet(&p);
                 }
                 crate::protocol::yaff::Incoming::Error { .. } => return true,
                 crate::protocol::yaff::Incoming::IpAssignment { .. } => {}
@@ -139,15 +200,15 @@ fn handle_ws_frame(
     }
 }
 
-fn drain_tun(
-    tun: &mut crate::tun::Tun,
+fn drain_tun<T: RelayTun>(
+    tun: &mut T,
     batch: &mut Vec<Vec<u8>>,
     spare: &mut Vec<Vec<u8>>,
     rbuf: &mut [u8; 2048],
     assigned: &Assigned,
 ) {
     for _ in 0..64 {
-        match std::io::Read::read(tun, rbuf) {
+        match tun.read_packet(rbuf) {
             Ok(n) if n > 0 => {
                 let mut buf = spare.pop().unwrap_or_else(|| Vec::with_capacity(2048));
                 buf.clear();
@@ -160,8 +221,8 @@ fn drain_tun(
     }
 }
 
-fn flush_batch(
-    ws: &mut crate::transport::ws::WsClient,
+fn flush_batch<W: RelayWs>(
+    ws: &mut W,
     batch: &mut Vec<Vec<u8>>,
     spare: &mut Vec<Vec<u8>>,
 ) -> std::io::Result<()> {

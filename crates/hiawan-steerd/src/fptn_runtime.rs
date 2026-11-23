@@ -170,6 +170,7 @@ impl FptnRuntime {
         let Some(cfg) = self.cfg.clone() else { return };
         let fwmark = cfg.fwmark();
         let params = FptnStartParams {
+            keepalive_idle: cfg.keepalive_idle,
             access_token: cfg.access_token,
             vpn_dns: cfg.vpn_dns,
             fwmark,

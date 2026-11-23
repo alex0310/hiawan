@@ -396,4 +396,73 @@ mod tests {
         set_src_ipv6(&mut p, Ipv6Addr::LOCALHOST);
         assert_eq!(p, original);
     }
+
+    fn v4_transport_valid(p: &[u8], len: usize, proto: u8) -> bool {
+        let mut sum = 0u32;
+        for chunk in [&p[12..16], &p[16..20]] {
+            let mut i = 0;
+            while i + 1 < chunk.len() {
+                sum += ((chunk[i] as u32) << 8) | chunk[i + 1] as u32;
+                i += 2;
+            }
+        }
+        sum += proto as u32 + len as u32;
+        rfc1071(&p[20..20 + len], sum) == 0
+    }
+
+    fn base_v4(total: usize, proto: u8) -> Vec<u8> {
+        let mut p = vec![0u8; total];
+        p[0] = 0x45;
+        p[2..4].copy_from_slice(&(total as u16).to_be_bytes());
+        p[8] = 64;
+        p[9] = proto;
+        p[12..16].copy_from_slice(&[10, 0, 0, 1]);
+        p[16..20].copy_from_slice(&[8, 8, 8, 8]);
+        p[20] = 8; // echo request / TCP port high byte
+        p
+    }
+
+    fn base_v6(payload: usize, proto: u8) -> Vec<u8> {
+        let mut p = vec![0u8; MIN_IPV6 + payload];
+        p[0] = 0x60;
+        p[4..6].copy_from_slice(&(payload as u16).to_be_bytes());
+        p[6] = proto;
+        p[8..24].copy_from_slice(&Ipv6Addr::LOCALHOST.octets());
+        p[24..40].copy_from_slice(&Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1).octets());
+        p[40] = 8;
+        p
+    }
+
+    #[test]
+    fn tcp_and_icmp_checksums_ipv4() {
+        let mut tcp = base_v4(40, IPPROTO_TCP);
+        recalculate_checksums(&mut tcp);
+        assert!(v4_transport_valid(&tcp, 20, IPPROTO_TCP));
+        assert!(ipv4_header_valid(&tcp));
+        let before = tcp[36..38].to_vec();
+        set_src_ipv4(&mut tcp, Ipv4Addr::new(172, 20, 0, 7));
+        assert_ne!(before, tcp[36..38].to_vec());
+        assert!(v4_transport_valid(&tcp, 20, IPPROTO_TCP));
+
+        let mut icmp = base_v4(24, IPPROTO_ICMP);
+        recalculate_checksums(&mut icmp);
+        assert_eq!(rfc1071(&icmp[20..24], 0), 0);
+        set_dst_ipv4(&mut icmp, Ipv4Addr::new(1, 1, 1, 1));
+        assert_eq!(rfc1071(&icmp[20..24], 0), 0);
+    }
+
+    #[test]
+    fn tcp_and_icmpv6_checksums_ipv6() {
+        let mut tcp = base_v6(20, IPPROTO_TCP);
+        recalculate_checksums(&mut tcp);
+        assert!(ipv6_transport_valid(&tcp, IPPROTO_TCP));
+        set_src_ipv6(&mut tcp, Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 9));
+        assert!(ipv6_transport_valid(&tcp, IPPROTO_TCP));
+
+        let mut icmp = base_v6(4, IPPROTO_ICMPV6);
+        recalculate_checksums(&mut icmp);
+        assert!(ipv6_transport_valid(&icmp, IPPROTO_ICMPV6));
+        set_dst_ipv6(&mut icmp, Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1));
+        assert!(ipv6_transport_valid(&icmp, IPPROTO_ICMPV6));
+    }
 }

@@ -29,6 +29,23 @@ pub fn kill_process_group(pid: i32, sig: i32) -> io::Result<()> {
     }
 }
 
+/// Преобразование C-строки с фиксированным сообщением об ошибке.
+fn cstring_arg(bytes: &[u8], what: &'static str) -> io::Result<CString> {
+    match CString::new(bytes) {
+        Ok(v) => Ok(v),
+        Err(_) => Err(io::Error::new(io::ErrorKind::InvalidInput, what)),
+    }
+}
+
+/// C-строка для пары переменных окружения; пары с NUL отбрасываются.
+fn env_cstring(pair: &(String, String)) -> Option<CString> {
+    CString::new(format!("{}={}", pair.0, pair.1)).ok()
+}
+
+fn c_char_ptr(s: &CString) -> *const libc::c_char {
+    s.as_ptr()
+}
+
 /// Запуск плагина: fork + setsid + setrlimit(RLIMIT_AS) + chdir + execve.
 /// Возвращает PID ребёнка.
 pub fn spawn_plugin(name: &str, cfg: &SupervisorConfig) -> io::Result<i32> {
@@ -37,16 +54,11 @@ pub fn spawn_plugin(name: &str, cfg: &SupervisorConfig) -> io::Result<i32> {
     fs::create_dir_all(&workdir)?;
     let _ = fs::set_permissions(&workdir, fs::Permissions::from_mode(0o750));
 
-    let c_exec = CString::new(exec.to_string_lossy().as_bytes())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "bad exec path"))?;
-    let c_work = CString::new(workdir.to_string_lossy().as_bytes())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "bad workdir"))?;
+    let c_exec = cstring_arg(exec.to_string_lossy().as_bytes(), "bad exec path")?;
+    let c_work = cstring_arg(workdir.to_string_lossy().as_bytes(), "bad workdir")?;
     let env_pairs = plugin_env(name, &cfg.ctl_socket, &cfg.dns_socket);
-    let c_env: Vec<CString> = env_pairs
-        .iter()
-        .filter_map(|(k, v)| CString::new(format!("{k}={v}")).ok())
-        .collect();
-    let mut env_ptrs: Vec<*const libc::c_char> = c_env.iter().map(|s| s.as_ptr()).collect();
+    let c_env: Vec<CString> = env_pairs.iter().filter_map(env_cstring).collect();
+    let mut env_ptrs: Vec<*const libc::c_char> = c_env.iter().map(c_char_ptr).collect();
     env_ptrs.push(std::ptr::null());
     let arg0 = c_exec.clone();
     let mut argv: Vec<*const libc::c_char> = vec![arg0.as_ptr(), std::ptr::null()];

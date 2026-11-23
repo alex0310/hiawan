@@ -106,7 +106,7 @@ impl FptnBackend for RealFptnBackend {
         let h = thread::Builder::new()
             .name("fptn-worker".into())
             .spawn(move || worker_main(params, stop, snap, tx))
-            .map_err(|e| e.to_string())?;
+            .map_err(spawn_error)?;
         self.worker = Some(h);
         match rx.recv_timeout(Duration::from_secs(30)) {
             Ok(r) => r,
@@ -179,7 +179,7 @@ fn worker_main(
     match setup_tunnel(&params, &snap) {
         Ok((result, tun, ws, assigned)) => {
             let _ = tx.send(Ok(result));
-            relay_loop(tun, ws, assigned, &stop, &snap);
+            relay_loop(tun, ws, assigned, params.keepalive_idle, &stop, &snap);
             if let Ok(mut g) = snap.lock() {
                 g.state = "down".into();
             }
@@ -313,8 +313,10 @@ fn setup_tunnel(
     ),
     String,
 > {
-    let cfg = crate::config::ClientConfig::parse_token(&params.access_token)
-        .map_err(|e| format!("token: {e}"))?;
+    let cfg = ctx(
+        "token",
+        crate::config::ClientConfig::parse_token(&params.access_token),
+    )?;
     let (candidates, sni) = select_login_target(&cfg, &params.preferred_server, &params.sni)?;
     let reality = true;
     let (server, token) = login_race(
@@ -326,16 +328,18 @@ fn setup_tunnel(
         Duration::from_secs(8),
         params.fwmark,
     )?;
-    let (dns4, dns6) = crate::api::dns_with_mark(
-        &server.host,
-        server.port,
-        &sni,
-        &token,
-        reality,
-        Duration::from_secs(10),
-        params.fwmark,
-    )
-    .map_err(|e| format!("dns: {e}"))?;
+    let (dns4, dns6) = ctx(
+        "dns",
+        crate::api::dns_with_mark(
+            &server.host,
+            server.port,
+            &sni,
+            &token,
+            reality,
+            Duration::from_secs(10),
+            params.fwmark,
+        ),
+    )?;
     let mut ctrl = crate::ctrl::Controller::new_with_mark(
         &server.host,
         server.port,
@@ -344,24 +348,22 @@ fn setup_tunnel(
         reality,
         params.fwmark,
     );
-    let ws = ctrl
-        .connect_ws(None, None, Duration::from_secs(10))
-        .map_err(|e| format!("ws: {e}"))?;
+    let ws = ctx("ws", ctrl.connect_ws(None, None, Duration::from_secs(10)))?;
     let a = ctrl.assigned().ok_or("no IP assignment")?;
     let tun_name = "tun-fptn0".to_string();
-    let tun = crate::tun::Tun::open(&tun_name).map_err(|e| format!("tun: {e}"))?;
-    tun.set_mtu(1400).map_err(|e| format!("mtu: {e}"))?;
+    let tun = ctx("tun", crate::tun::Tun::open(&tun_name))?;
+    ctx("mtu", tun.set_mtu(1400))?;
     let ipv4 = parse_cidr(&a.ipv4, 24);
     let ipv6 = parse_cidr_v6(&a.ipv6, 64);
     if let Some((ip, pfx)) = ipv4 {
-        tun.set_ipv4(ip, pfx).map_err(|e| format!("ipv4: {e}"))?;
+        ctx("ipv4", tun.set_ipv4(ip, pfx))?;
     }
     if let Some((ip, pfx)) = ipv6 {
         let _ = tun.set_ipv6(ip, pfx);
     }
-    tun.set_up().map_err(|e| format!("tun up: {e}"))?;
-    let ipv4_str = ipv4.map(|(ip, p)| format!("{ip}/{p}"));
-    let ipv6_str = ipv6.map(|(ip, p)| format!("{ip}/{p}"));
+    ctx("tun up", tun.set_up())?;
+    let ipv4_str = cidr_str(ipv4);
+    let ipv6_str = cidr_str(ipv6);
     let peer = format!("{}:{}", server.host, server.port);
     let mut dns_out = params.vpn_dns.clone();
     if dns_out.is_empty() {
@@ -392,6 +394,24 @@ fn setup_tunnel(
         dns: dns_out,
     };
     Ok((result, tun, ws, assigned))
+}
+
+/// Add the same `prefix: error` context used by the tunnel setup steps, with a
+/// single implementation that can be tested without a TUN device.
+fn ctx<T, E: std::fmt::Display>(prefix: &str, result: Result<T, E>) -> Result<T, String> {
+    match result {
+        Ok(v) => Ok(v),
+        Err(e) => Err(format!("{prefix}: {e}")),
+    }
+}
+
+/// Format a parsed CIDR the same way for IPv4 and IPv6.
+fn cidr_str<T: std::fmt::Display>(value: Option<(T, u8)>) -> Option<String> {
+    value.map(|(ip, pfx)| format!("{ip}/{pfx}"))
+}
+
+fn spawn_error(e: std::io::Error) -> String {
+    e.to_string()
 }
 
 fn parse_cidr(s: &str, default_pfx: u8) -> Option<(std::net::Ipv4Addr, u8)> {

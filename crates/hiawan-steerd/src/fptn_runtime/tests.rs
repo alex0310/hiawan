@@ -1,11 +1,26 @@
 use super::*;
-use crate::fptn_rpc::FptnEvent;
+use crate::fptn_rpc::{FptnEvent, FptnRpcError, FptnStateNotif, FptnStatus};
 use crate::plugins::FptnPluginConfig;
+use crate::rtnetlink::test_pair;
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
+use std::os::unix::io::IntoRawFd;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
+
+thread_local! {
+    static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+fn log(m: &str) {
+    LOG.with(|v| v.borrow_mut().push(m.to_string()));
+}
+
+fn take_log() -> Vec<String> {
+    LOG.with(|v| std::mem::take(&mut *v.borrow_mut()))
+}
 
 fn tmp_sock(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("hiawan-fptn-rt-{}-{}", name, std::process::id()));
@@ -28,6 +43,7 @@ fn recv_line(stream: &mut std::os::unix::net::UnixStream) -> String {
 fn cfg() -> FptnPluginConfig {
     FptnPluginConfig {
         output_name: "f".into(),
+        keepalive_idle: Some(5),
         access_token: "tok".into(),
         vpn_dns: vec!["10.0.0.1".into()],
         route_id: 1,
@@ -46,12 +62,12 @@ fn runtime_connects_sends_start_and_handles_state() {
     let listener = UnixListener::bind(&p).unwrap();
     let mut rt = FptnRuntime::new(p.clone());
     rt.configure(Some(cfg()));
-    let mut logs = Vec::new();
-    rt.on_plugin_started(0, &mut |m| logs.push(m.to_string()));
+    let _ = take_log();
+    rt.on_plugin_started(0, &mut log);
     assert_eq!(rt.phase, FptnPhase::WaitingSocket);
 
     // tick should connect
-    rt.tick(0, &mut |m| logs.push(m.to_string()));
+    rt.tick(0, &mut log);
     assert!(rt.client.fd().is_some());
     let (mut server, _) = listener.accept().unwrap();
     server.set_nonblocking(false).unwrap();
@@ -61,7 +77,7 @@ fn runtime_connects_sends_start_and_handles_state() {
         let _ = rt.client.finish_connect();
     }
     if rt.client.connected && rt.pending_start_id.is_none() {
-        rt.send_start(&mut |m| logs.push(m.to_string()));
+        rt.send_start(&mut log);
     }
     rt.client.flush_write().unwrap();
 
@@ -69,6 +85,7 @@ fn runtime_connects_sends_start_and_handles_state() {
     let v: serde_json::Value = serde_json::from_str(req.trim()).unwrap();
     assert_eq!(v["method"], "fptn.start");
     assert_eq!(v["params"]["fwmark"], 65536u32);
+    assert_eq!(v["params"]["keepalive_idle"], 5);
     assert_eq!(v["params"]["enable_split_tunnel"], true);
     assert_eq!(v["params"]["split_tunnel_mode"], "domains");
     assert_eq!(v["params"]["split_tunnel_domains_file"], "vpn.txt");
@@ -127,6 +144,189 @@ fn configure_none_keeps_last_config_for_cleanup() {
     assert!(rt.cfg.is_none());
     // Needed to remove rules/tables when the plugin is removed from the spec.
     assert_eq!(rt.last_cfg.as_ref().map(|c| c.route_id), Some(1));
+    let _ = std::fs::remove_file(&p);
+}
+
+fn start_result() -> FptnStartResult {
+    FptnStartResult {
+        tun: "tun-fptn0".into(),
+        ipv4: Some("10.255.0.2/24".into()),
+        ipv6: None,
+        peer: Some("1.2.3.4:443".into()),
+        dns: vec!["10.255.255.1".into()],
+    }
+}
+
+#[test]
+fn runtime_accessors_and_stopping_without_privileges() {
+    let p = tmp_sock("accessors");
+    let mut rt = FptnRuntime::new(p.clone());
+    rt.set_epfd(-1);
+    assert_eq!(rt.epfd, Some(-1));
+    assert_eq!(rt.desired_fd(), None);
+
+    rt.configure(Some(cfg()));
+    rt.phase = FptnPhase::Running;
+    rt.tun = Some("tun-fptn0".into());
+    let mut net = test_pair();
+    rt.on_plugin_stopping(&mut net, &mut log);
+    assert_eq!(rt.phase, FptnPhase::Idle);
+    assert!(rt.tun.is_none());
+    let _ = take_log();
+    let _ = std::fs::remove_file(&p);
+}
+
+#[test]
+fn handle_fd_event_runs_connect_and_read_paths_on_socketpair() {
+    let p = tmp_sock("fdevent");
+    let mut rt = FptnRuntime::new(p.clone());
+    rt.configure(Some(cfg()));
+    let (local, peer) = UnixStream::pair().unwrap();
+    rt.client.set_fd_for_test(local.into_raw_fd(), false);
+    let mut net = test_pair();
+
+    // Connecting -> finish_connect -> send_start; read_events sees EAGAIN.
+    rt.client.connecting = true;
+    rt.handle_fd_event(&mut net, 1000, &mut log);
+    assert!(rt.client.connected);
+    assert!(rt.pending_start_id.is_some());
+
+    // Снова событие: очередь записи пуста, read_events возвращает пустой список.
+    rt.handle_fd_event(&mut net, 1100, &mut log);
+    drop(peer);
+    let _ = take_log();
+    let _ = std::fs::remove_file(&p);
+}
+
+#[test]
+fn handle_event_dispatches_all_variants() {
+    let p = tmp_sock("events");
+    let mut rt = FptnRuntime::new(p.clone());
+    rt.configure(Some(cfg()));
+    rt.pending_start_id = Some(1);
+    let mut net = test_pair();
+
+    rt.handle_event(
+        FptnEvent::StartOk {
+            id: 1,
+            result: start_result(),
+        },
+        &mut net,
+        1000,
+        &mut log,
+    );
+    assert_eq!(rt.phase, FptnPhase::Running);
+    assert_eq!(rt.tun.as_deref(), Some("tun-fptn0"));
+
+    rt.handle_event(
+        FptnEvent::StopOk {
+            id: 1,
+            stopped: true,
+        },
+        &mut net,
+        1000,
+        &mut log,
+    );
+    assert_eq!(rt.pending_stop_id, None);
+    rt.handle_event(
+        FptnEvent::StatusOk {
+            id: 2,
+            status: FptnStatus {
+                state: "connected".into(),
+                tun: None,
+                ipv4: None,
+                ipv6: None,
+                peer: None,
+                rx_bytes: 1,
+                tx_bytes: 2,
+                uptime_sec: 3,
+            },
+        },
+        &mut net,
+        1000,
+        &mut log,
+    );
+    rt.handle_event(
+        FptnEvent::State(FptnStateNotif {
+            state: "connected".into(),
+            tun: Some("tun-fptn0".into()),
+            ipv4: None,
+            ipv6: None,
+            reason: None,
+        }),
+        &mut net,
+        1000,
+        &mut log,
+    );
+    rt.handle_event(
+        FptnEvent::Stats(FptnStatsNotif {
+            rx_bytes: 10,
+            tx_bytes: 20,
+        }),
+        &mut net,
+        1000,
+        &mut log,
+    );
+    rt.handle_event(
+        FptnEvent::Error {
+            id: None,
+            error: FptnRpcError::BadJson,
+        },
+        &mut net,
+        2000,
+        &mut log,
+    );
+    assert_eq!(rt.phase, FptnPhase::Failed);
+    assert!(!take_log().is_empty());
+    let _ = std::fs::remove_file(&p);
+}
+
+#[test]
+fn start_ok_missing_ip_fails_and_routes_can_be_reapplied() {
+    let p = tmp_sock("startok");
+    let mut rt = FptnRuntime::new(p.clone());
+    rt.configure(Some(cfg()));
+    let mut net = test_pair();
+    let bad = FptnStartResult {
+        tun: String::new(),
+        ipv4: None,
+        ipv6: None,
+        peer: None,
+        dns: Vec::new(),
+    };
+    rt.on_start_ok(bad, &mut net, &mut log);
+    assert_eq!(rt.phase, FptnPhase::Failed);
+
+    let good = start_result();
+    rt.apply_routes(&mut net, &good.tun, &mut log);
+    rt.on_start_ok(good, &mut net, &mut log);
+    assert_eq!(rt.phase, FptnPhase::Running);
+    let _ = take_log();
+    let _ = std::fs::remove_file(&p);
+}
+
+#[test]
+fn rpc_lost_crash_and_shutdown_restore_idle_phases() {
+    let p = tmp_sock("lifecycle");
+    let mut rt = FptnRuntime::new(p.clone());
+    rt.configure(Some(cfg()));
+    rt.phase = FptnPhase::Running;
+    rt.tun = Some("tun-fptn0".into());
+    let mut net = test_pair();
+
+    rt.on_rpc_lost(&mut net, 1000, &mut log);
+    assert_eq!(rt.phase, FptnPhase::WaitingSocket);
+    assert_eq!(rt.next_connect_ms, 2000);
+
+    rt.phase = FptnPhase::Running;
+    rt.tun = Some("tun-fptn0".into());
+    rt.on_plugin_crash(&mut net, 3000, &mut log);
+    assert_eq!(rt.phase, FptnPhase::WaitingSocket);
+    assert_eq!(rt.next_connect_ms, 4000);
+
+    rt.shutdown(&mut net, &mut log);
+    assert_eq!(rt.phase, FptnPhase::Idle);
+    assert!(!take_log().is_empty());
     let _ = std::fs::remove_file(&p);
 }
 

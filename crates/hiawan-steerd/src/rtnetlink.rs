@@ -442,5 +442,45 @@ pub fn cleanup_fptn_routing(
     }
 }
 
+/// Тестовая пара: клиент с socketpair и фоновый поток, отвечающий нулевым
+/// `NLMSG_ERROR` ACK на каждый запрос. Не требует root и реальных маршрутов.
+#[cfg(test)]
+pub(crate) fn test_pair() -> Rtnetlink {
+    use std::io::{Read, Write};
+    use std::os::unix::io::IntoRawFd;
+    use std::os::unix::net::UnixStream;
+
+    let (local, mut peer) = UnixStream::pair().expect("socketpair");
+    let fd = local.into_raw_fd();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while peer.read(&mut buf).unwrap_or(0) > 0 {
+            let len = mem::size_of::<NlMsgHdr>() + mem::size_of::<NlMsgErr>();
+            let hdr = nlmsg_header(len, NLMSG_ERROR, 0, 0);
+            let err = NlMsgErr {
+                error: 0,
+                msg: NlMsgHdr::default(),
+            };
+            let mut ack = Vec::with_capacity(len);
+            ack.extend_from_slice(unsafe {
+                std::slice::from_raw_parts(
+                    &hdr as *const NlMsgHdr as *const u8,
+                    mem::size_of::<NlMsgHdr>(),
+                )
+            });
+            ack.extend_from_slice(unsafe {
+                std::slice::from_raw_parts(
+                    &err as *const NlMsgErr as *const u8,
+                    mem::size_of::<NlMsgErr>(),
+                )
+            });
+            if peer.write_all(&ack).is_err() {
+                break;
+            }
+        }
+    });
+    Rtnetlink { fd, seq: 1 }
+}
+
 #[cfg(test)]
 mod tests;

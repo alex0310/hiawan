@@ -106,6 +106,48 @@ fn if_nametoindex_bad_name() {
     assert!(matches!(err, RtError::Io(_) | RtError::BadName));
 }
 
+fn fptn_cfg() -> crate::plugins::FptnPluginConfig {
+    crate::plugins::FptnPluginConfig {
+        output_name: "f".into(),
+        keepalive_idle: None,
+        access_token: String::new(),
+        vpn_dns: Vec::new(),
+        route_id: 1,
+        sni: String::new(),
+        preferred_server: String::new(),
+        enable_split_tunnel: false,
+        split_tunnel_mode: String::new(),
+        split_tunnel_domains_file: String::new(),
+        exclude_tunnel_networks: Vec::new(),
+    }
+}
+
+#[test]
+fn client_fd_seq_and_rule_route_ack_paths() {
+    let mut rt = test_pair();
+    assert!(rt.fd() >= 0);
+    assert_eq!(rt.next_seq(), 1);
+    assert_eq!(rt.next_seq(), 2);
+    let rule = IpRuleSpec::new(1, 101, 5101);
+    rt.apply_rule(&rule, RouteFamily::V4).unwrap();
+    rt.del_rule(&rule, RouteFamily::V4).unwrap();
+    let route = RouteSpec::default_v4(101, "lo");
+    rt.apply_route(&route).unwrap();
+    rt.del_route(&route).unwrap();
+    let route6 = RouteSpec::default_v6(102, "lo");
+    rt.apply_route(&route6).unwrap();
+    rt.del_route(&route6).unwrap();
+}
+
+#[test]
+fn fptn_routing_apply_and_cleanup_on_test_pair() {
+    let cfg = fptn_cfg();
+    let mut rt = test_pair();
+    apply_fptn_routing(&mut rt, &cfg, "lo", true).unwrap();
+    cleanup_fptn_routing(&mut rt, &cfg, Some("lo"), true);
+    cleanup_fptn_routing(&mut rt, &cfg, None, false);
+}
+
 #[test]
 fn rterror_display() {
     assert!(!RtError::BadName.to_string().is_empty());

@@ -13,6 +13,10 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::time::Duration;
 
+/// Pure seams used by unit tests: no DNS or TCP traffic is performed there.
+type ResolveFn = fn(&str, u16, Option<IpAddr>, FamilyFilter) -> Result<Vec<IpAddr>, String>;
+type ProbeFn = fn(&UpstreamSpec, IpAddr, Duration) -> Result<probe::ProbeOk, probe::ProbeErr>;
+
 #[derive(Debug, Clone, Default)]
 pub struct AddOptions {
     pub bootstrap: Option<String>,
@@ -53,6 +57,22 @@ fn parse_bootstrap(bootstrap: Option<&str>) -> Result<Option<IpAddr>, String> {
 }
 
 pub fn add_to_spec(spec_path: &Path, uri: &str, opts: &AddOptions) -> Result<Value, String> {
+    add_to_spec_with(
+        spec_path,
+        uri,
+        opts,
+        resolve::resolve_host,
+        probe::probe_candidate,
+    )
+}
+
+fn add_to_spec_with(
+    spec_path: &Path,
+    uri: &str,
+    opts: &AddOptions,
+    resolve: ResolveFn,
+    probe: ProbeFn,
+) -> Result<Value, String> {
     let filter = family_filter(opts.ipv4_only, opts.ipv6_only)?;
     let bootstrap = parse_bootstrap(opts.bootstrap.as_deref())?;
     let popts = ParseOptions {
@@ -60,8 +80,8 @@ pub fn add_to_spec(spec_path: &Path, uri: &str, opts: &AddOptions) -> Result<Val
         detour: opts.detour.clone(),
     };
     let spec_t = parse::parse_uri(uri, &popts)?;
-    let candidates = resolve_candidates(&spec_t, bootstrap, filter)?;
-    let (working, errors) = probe_candidates(&spec_t, &candidates);
+    let candidates = resolve_candidates(&spec_t, bootstrap, filter, resolve)?;
+    let (working, errors) = probe_candidates(&spec_t, &candidates, probe);
     if working.is_empty() {
         return Err(render_probe_failure(&spec_t, &errors));
     }
@@ -88,33 +108,36 @@ pub fn add_to_spec(spec_path: &Path, uri: &str, opts: &AddOptions) -> Result<Val
     }))
 }
 
+fn parse_candidate_ip(address: &str) -> Result<IpAddr, String> {
+    address.parse().map_err(|_| "некорректный IP".to_string())
+}
+
 fn resolve_candidates(
     spec: &UpstreamSpec,
     bootstrap: Option<IpAddr>,
     filter: FamilyFilter,
+    resolve: ResolveFn,
 ) -> Result<Vec<IpAddr>, String> {
     if spec.is_ip() {
-        let ip: IpAddr = spec
-            .address
-            .parse()
-            .map_err(|_| "некорректный IP".to_string())?;
+        let ip = parse_candidate_ip(&spec.address)?;
         if !filter.allows(ip) {
             return Err(format!("адрес {ip} отфильтрован"));
         }
         return Ok(vec![ip]);
     }
-    resolve::resolve_host(&spec.address, spec.port, bootstrap, filter)
+    resolve(&spec.address, spec.port, bootstrap, filter)
 }
 
 fn probe_candidates(
     spec: &UpstreamSpec,
     candidates: &[IpAddr],
+    probe: ProbeFn,
 ) -> (Vec<probe::ProbeOk>, Vec<probe::ProbeErr>) {
     let timeout = Duration::from_secs(3);
     let mut ok = Vec::new();
     let mut err = Vec::new();
     for ip in candidates {
-        match probe::probe_candidate(spec, *ip, timeout) {
+        match probe(spec, *ip, timeout) {
             Ok(v) => ok.push(v),
             Err(e) => err.push(e),
         }
@@ -153,6 +176,20 @@ fn render_probe_failure(spec: &UpstreamSpec, errors: &[probe::ProbeErr]) -> Stri
 }
 
 pub fn refresh_spec(spec_path: &Path, opts: &RefreshOptions) -> Result<Value, String> {
+    refresh_spec_with(
+        spec_path,
+        opts,
+        resolve::resolve_host,
+        probe::probe_candidate,
+    )
+}
+
+fn refresh_spec_with(
+    spec_path: &Path,
+    opts: &RefreshOptions,
+    resolve: ResolveFn,
+    probe: ProbeFn,
+) -> Result<Value, String> {
     let filter = family_filter(opts.ipv4_only, opts.ipv6_only)?;
     let bootstrap = parse_bootstrap(opts.bootstrap.as_deref())?;
     let mut root = spec::load_spec(spec_path)?;
@@ -175,14 +212,14 @@ pub fn refresh_spec(spec_path: &Path, opts: &RefreshOptions) -> Result<Value, St
         let detour = find_detour(&root, &url);
         let mut spec_t = spec_t;
         spec_t.detour = detour;
-        let candidates = match resolve_candidates(&spec_t, bootstrap, filter) {
+        let candidates = match resolve_candidates(&spec_t, bootstrap, filter, resolve) {
             Ok(c) => c,
             Err(e) => {
                 results.push(json!({"origin_url": url, "ok": false, "error": e}));
                 continue;
             }
         };
-        let (working, errors) = probe_candidates(&spec_t, &candidates);
+        let (working, errors) = probe_candidates(&spec_t, &candidates, probe);
         if working.is_empty() {
             results.push(json!({"origin_url": url, "ok": false, "error": render_probe_failure(&spec_t, &errors)}));
             continue;
@@ -209,6 +246,9 @@ fn find_detour(root: &Value, origin_url: &str) -> Option<String> {
     }
     None
 }
+
+#[cfg(test)]
+mod injected_tests;
 
 #[cfg(test)]
 mod tests {
@@ -241,9 +281,11 @@ mod tests {
     fn resolve_candidates_ip_and_filter() {
         let spec =
             parse::parse_uri("https://1.1.1.1/dns-query#cf", &ParseOptions::default()).unwrap();
-        let ips = resolve_candidates(&spec, None, FamilyFilter::Any).unwrap();
+        let ips =
+            resolve_candidates(&spec, None, FamilyFilter::Any, resolve::resolve_host).unwrap();
         assert_eq!(ips, vec!["1.1.1.1".parse::<IpAddr>().unwrap()]);
-        let err = resolve_candidates(&spec, None, FamilyFilter::Ipv6Only).unwrap_err();
+        let err = resolve_candidates(&spec, None, FamilyFilter::Ipv6Only, resolve::resolve_host)
+            .unwrap_err();
         assert!(err.contains("отфильтрован"));
     }
 

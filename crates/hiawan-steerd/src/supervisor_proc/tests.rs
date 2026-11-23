@@ -80,6 +80,22 @@ fn spawn_plugin_fails_or_spawns_child() {
 }
 
 #[test]
+fn cstring_and_env_helpers_cover_conversion_paths() {
+    let ok = cstring_arg(b"good", "bad exec path").unwrap();
+    assert_eq!(ok.to_bytes(), b"good");
+    let err = cstring_arg(b"bad\0name", "bad exec path").unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    assert_eq!(err.to_string(), "bad exec path");
+
+    let pair = ("K".to_string(), "v".to_string());
+    let c = env_cstring(&pair).unwrap();
+    assert_eq!(c.to_bytes(), b"K=v");
+    assert!(!c_char_ptr(&c).is_null());
+    let pair_nul = ("K".to_string(), "v\0x".to_string());
+    assert!(env_cstring(&pair_nul).is_none());
+}
+
+#[test]
 fn supervisor_config_accessible() {
     let c = cfg();
     assert_eq!(c.ctl_socket, "/run/hiawan/ctl.sock");

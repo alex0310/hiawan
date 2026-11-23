@@ -5,9 +5,22 @@
 
 use super::*;
 use crate::plugins::{backoff_ms, PluginState, STOP_TIMEOUT_MS};
+use std::cell::RefCell;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+thread_local! {
+    static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+fn log(m: &str) {
+    LOG.with(|v| v.borrow_mut().push(m.to_string()));
+}
+
+fn take_log() -> Vec<String> {
+    LOG.with(|v| std::mem::take(&mut *v.borrow_mut()))
+}
 
 fn tmpdir(tag: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -118,13 +131,14 @@ fn apply_spec_path_missing_is_idle() {
     let mut s = PluginSupervisor::new();
     let dir = tmpdir("missing");
     let c = cfg(dir.join("nope.json").to_str().unwrap(), true);
-    let mut logs = Vec::new();
-    let out = s.apply_spec_path(&c, 1000, &mut |m| logs.push(m.to_string()));
+    let _ = take_log();
+    let out = s.apply_spec_path(&c, 1000, &mut log);
     assert!(out.ok);
     assert_eq!(out.generation, None);
     assert!(!out.degraded);
     assert_eq!(out.message, "spec missing: idle");
     assert!(s.plugins.is_empty());
+    let logs = take_log();
     assert!(logs.iter().any(|l| l.contains("холостой")));
     let _ = fs::remove_dir_all(dir);
 }
@@ -137,10 +151,11 @@ fn apply_spec_path_invalid_keeps_state() {
     let path = dir.join("spec.json");
     fs::write(&path, "not json").unwrap();
     let c = cfg(path.to_str().unwrap(), true);
-    let mut logs = Vec::new();
-    let out = s.apply_spec_path(&c, 1000, &mut |m| logs.push(m.to_string()));
+    let _ = take_log();
+    let out = s.apply_spec_path(&c, 1000, &mut log);
     assert!(!out.ok);
     assert_eq!(out.generation, Some(5)); // прежнее состояние сохранено
+    let logs = take_log();
     assert!(logs.iter().any(|l| l.contains("ошибка спеки")));
     let _ = fs::remove_dir_all(dir);
 }
@@ -152,8 +167,8 @@ fn apply_spec_path_valid_no_plugins() {
     let path = dir.join("spec.json");
     fs::write(&path, minimal_spec()).unwrap();
     let c = cfg(path.to_str().unwrap(), true);
-    let mut logs = Vec::new();
-    let out = s.apply_spec_path(&c, 1000, &mut |m| logs.push(m.to_string()));
+    let _ = take_log();
+    let out = s.apply_spec_path(&c, 1000, &mut log);
     assert!(out.ok);
     assert!(out.generation.is_some());
     assert!(!out.degraded);
@@ -171,8 +186,8 @@ fn apply_prepared_stops_removed_plugin() {
     p.want_running = true;
     s.plugins.insert("old".into(), p);
     let c = cfg("/nope", true);
-    let mut logs = Vec::new();
-    let out = s.apply_prepared(&c, None, 1000, &mut |m| logs.push(m.to_string()));
+    let _ = take_log();
+    let out = s.apply_prepared(&c, None, 1000, &mut log);
     assert!(out.ok);
     assert_eq!(out.generation, None);
     // Плагин, ушедший из плана и остановленный, должен быть удалён.
@@ -186,8 +201,8 @@ fn apply_rejects_over_limit() {
     let path = dir.join("spec.json");
     fs::write(&path, three_plugin_spec()).unwrap();
     let c = cfg(path.to_str().unwrap(), false); // unsigned запрещён -> не дойдём до spawn
-    let mut logs = Vec::new();
-    let out = s.apply_spec_path(&c, 1000, &mut |m| logs.push(m.to_string()));
+    let _ = take_log();
+    let out = s.apply_spec_path(&c, 1000, &mut log);
     assert!(out.ok);
     assert!(out.degraded);
     assert_eq!(out.message, "applied (degraded)");
@@ -213,6 +228,7 @@ fn apply_rejects_over_limit() {
         .map(|(n, _)| n.as_str().to_string())
         .collect();
     assert_eq!(not_rejected.len(), 2);
+    let logs = take_log();
     assert!(logs.iter().any(|l| l.contains("лимит")));
     let _ = fs::remove_dir_all(dir);
 }
@@ -223,14 +239,15 @@ fn try_start_unsigned_forbidden_goes_backoff() {
     s.plugins
         .insert("nosig".into(), RuntimePlugin::new("nosig".into(), 1));
     let c = cfg("/nope", false);
-    let mut logs = Vec::new();
-    s.try_start("nosig", &c, None, 1000, &mut |m| logs.push(m.to_string()));
+    let _ = take_log();
+    s.try_start("nosig", &c, None, 1000, &mut log);
     let p = &s.plugins["nosig"];
     assert!(matches!(
         p.entry.state,
         PluginState::Backoff { failures: 1 }
     ));
     assert_eq!(p.deadline_ms, Some(1000 + backoff_ms(0)));
+    let logs = take_log();
     assert!(logs.iter().any(|l| l.contains("unsigned запрещён")));
     assert!(s.status_degraded());
 }
@@ -239,8 +256,9 @@ fn try_start_unsigned_forbidden_goes_backoff() {
 fn try_start_unknown_plugin_is_noop() {
     let mut s = PluginSupervisor::new();
     let c = cfg("/nope", true);
-    let mut logs = Vec::new();
-    s.try_start("missing", &c, None, 1000, &mut |m| logs.push(m.to_string()));
+    let _ = take_log();
+    s.try_start("missing", &c, None, 1000, &mut log);
+    let logs = take_log();
     assert!(logs.is_empty());
 }
 
@@ -251,9 +269,10 @@ fn try_start_not_wanted_is_noop() {
     rp.want_running = false;
     s.plugins.insert("x".into(), rp);
     let c = cfg("/nope", false);
-    let mut logs = Vec::new();
-    s.try_start("x", &c, None, 1000, &mut |m| logs.push(m.to_string()));
+    let _ = take_log();
+    s.try_start("x", &c, None, 1000, &mut log);
     assert_eq!(s.plugins["x"].entry.state, PluginState::Stopped);
+    let logs = take_log();
     assert!(logs.is_empty());
 }
 
@@ -263,13 +282,13 @@ fn request_stop_without_pid_cleans() {
     let mut p = RuntimePlugin::new("x".into(), 1);
     p.pid = None;
     s.plugins.insert("x".into(), p);
-    let mut logs = Vec::new();
-    s.request_stop("x", 1000, false, &mut |m| logs.push(m.to_string()));
+    let _ = take_log();
+    s.request_stop("x", 1000, false, &mut log);
     assert_eq!(s.plugins["x"].entry.state, PluginState::Stopped);
     assert_eq!(s.plugins["x"].deadline_ms, None);
     assert!(!s.plugins["x"].want_running);
     // Несуществующий плагин — no-op.
-    s.request_stop("nope", 1000, false, &mut |_| {});
+    s.request_stop("nope", 1000, false, &mut log);
 }
 
 #[test]
@@ -279,8 +298,8 @@ fn request_stop_with_pid_sets_stopping() {
     p.pid = Some(999_999); // несуществующий pid, kill вернёт ошибку, но состояние выставится
     p.entry.state = PluginState::Running { pid: 999_999 };
     s.plugins.insert("x".into(), p);
-    let mut logs = Vec::new();
-    s.request_stop("x", 1000, true, &mut |m| logs.push(m.to_string()));
+    let _ = take_log();
+    s.request_stop("x", 1000, true, &mut log);
     let p = &s.plugins["x"];
     assert!(matches!(
         p.entry.state,
@@ -288,6 +307,7 @@ fn request_stop_with_pid_sets_stopping() {
     ));
     assert!(p.want_running);
     assert_eq!(p.deadline_ms, Some(1000 + STOP_TIMEOUT_MS));
+    let logs = take_log();
     assert!(logs.iter().any(|l| l.contains("SIGTERM")));
 }
 

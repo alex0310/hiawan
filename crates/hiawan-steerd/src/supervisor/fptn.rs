@@ -13,10 +13,10 @@ impl PluginSupervisor {
             }
         }
         if let Some(rt) = self.rt.as_mut() {
-            self.fptn.handle_fd_event(rt, now_ms, &mut |m| log(m));
+            self.fptn.handle_fd_event(rt, now_ms, log);
         } else {
             self.fptn.client.close();
-            self.fptn.sync_epoll(&mut |m| log(m));
+            self.fptn.sync_epoll(log);
         }
     }
 
@@ -26,13 +26,13 @@ impl PluginSupervisor {
     }
 
     pub(crate) fn tick_fptn(&mut self, now_ms: u64, log: &mut dyn FnMut(&str)) {
-        self.fptn.tick(now_ms, &mut |m| log(m));
+        self.fptn.tick(now_ms, log);
         if let Some(fd) = self.fptn.client.fd() {
             if self.fptn.registered_fd != Some(fd)
                 || self.fptn.client.wants_write()
                 || self.fptn.client.connecting
             {
-                self.fptn.sync_epoll(&mut |m| log(m));
+                self.fptn.sync_epoll(log);
             }
         }
     }
@@ -44,7 +44,7 @@ impl PluginSupervisor {
             }
         }
         if let Some(rt) = self.rt.as_mut() {
-            self.fptn.cleanup_routes(rt, &mut |m| log(m));
+            self.fptn.cleanup_routes(rt, log);
         }
     }
 
@@ -55,10 +55,10 @@ impl PluginSupervisor {
             }
         }
         if let Some(rt) = self.rt.as_mut() {
-            self.fptn.on_plugin_stopping(rt, &mut |m| log(m));
+            self.fptn.on_plugin_stopping(rt, log);
         } else {
             self.fptn.client.close();
-            self.fptn.sync_epoll(&mut |m| log(m));
+            self.fptn.sync_epoll(log);
         }
     }
 
@@ -69,10 +69,10 @@ impl PluginSupervisor {
             }
         }
         if let Some(rt) = self.rt.as_mut() {
-            self.fptn.on_plugin_crash(rt, now_ms, &mut |m| log(m));
+            self.fptn.on_plugin_crash(rt, now_ms, log);
         } else {
             self.fptn.client.close();
-            self.fptn.sync_epoll(&mut |m| log(m));
+            self.fptn.sync_epoll(log);
         }
     }
 }

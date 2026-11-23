@@ -357,6 +357,22 @@ fn parse_upstream_add() {
 }
 
 #[test]
+fn bad_numbers_for_u32_and_usize_options() {
+    assert_eq!(
+        parse(&argv(&["emit-ip-rules", "--v4-table", "x"])),
+        Err(CliError::BadNumber("x".into()))
+    );
+    assert_eq!(
+        parse(&argv(&["emit-ip-rules", "--v6-table", "x"])),
+        Err(CliError::BadNumber("x".into()))
+    );
+    assert_eq!(
+        parse(&argv(&["logs", "--limit", "x"])),
+        Err(CliError::BadNumber("x".into()))
+    );
+}
+
+#[test]
 fn parse_upstream_refresh() {
     assert_eq!(
         parse(&argv(&["upstream", "refresh"])).unwrap(),
