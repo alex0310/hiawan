@@ -7,6 +7,7 @@ pub mod cli;
 pub mod emit;
 pub mod pkgmgr;
 pub mod release;
+pub mod upstream;
 pub mod warp;
 
 pub use emit::{emit_dnsmasq_nftset, emit_ip_rules, emit_nft};

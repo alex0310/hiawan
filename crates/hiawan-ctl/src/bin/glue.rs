@@ -35,6 +35,29 @@ pub fn execute(cmd: Command) -> i32 {
         }
         Command::Logs { min_level, limit } => ctl_logs(min_level, limit),
         Command::Apply => ctl_apply(),
+        Command::UpstreamAdd {
+            uri,
+            spec,
+            detour,
+            bootstrap,
+            sni,
+            ipv4_only,
+            ipv6_only,
+        } => upstream_add(
+            &uri,
+            &spec,
+            detour.as_deref(),
+            bootstrap.as_deref(),
+            sni.as_deref(),
+            ipv4_only,
+            ipv6_only,
+        ),
+        Command::UpstreamRefresh {
+            spec,
+            bootstrap,
+            ipv4_only,
+            ipv6_only,
+        } => upstream_refresh(&spec, bootstrap.as_deref(), ipv4_only, ipv6_only),
         Command::Warp {
             action,
             profile,
@@ -337,5 +360,95 @@ fn emu_cmd(action: EmuAction, profile: Option<&str>, json: bool, passthrough: &[
                 }
             }
         }
+    }
+}
+
+fn upstream_add(
+    uri: &str,
+    spec: &str,
+    detour: Option<&str>,
+    bootstrap: Option<&str>,
+    sni: Option<&str>,
+    ipv4_only: bool,
+    ipv6_only: bool,
+) -> i32 {
+    let opts = hiawan_ctl::upstream::AddOptions {
+        bootstrap: bootstrap.map(|s| s.to_string()),
+        sni: sni.map(|s| s.to_string()),
+        ipv4_only,
+        ipv6_only,
+        detour: detour.map(|s| s.to_string()),
+    };
+    match hiawan_ctl::upstream::add_to_spec(Path::new(spec), uri, &opts) {
+        Ok(val) => {
+            let changed = val
+                .get("changed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            println!("{}", serde_json::to_string_pretty(&val).unwrap_or_default());
+            if changed {
+                if let Err(e) = sync_dns_uci(Path::new(spec)) {
+                    eprintln!("hiawan-ctl: предупреждение: UCI не обновлён: {e}");
+                }
+                eprintln!("hiawan-ctl: spec обновлён, применяю через steerd apply...");
+                let rc = ctl_apply();
+                if rc != 0 {
+                    return rc;
+                }
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("hiawan-ctl: {e}");
+            1
+        }
+    }
+}
+
+fn upstream_refresh(spec: &str, bootstrap: Option<&str>, ipv4_only: bool, ipv6_only: bool) -> i32 {
+    let opts = hiawan_ctl::upstream::RefreshOptions {
+        bootstrap: bootstrap.map(|s| s.to_string()),
+        ipv4_only,
+        ipv6_only,
+    };
+    match hiawan_ctl::upstream::refresh_spec(Path::new(spec), &opts) {
+        Ok(val) => {
+            let changed = val
+                .get("changed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            println!("{}", serde_json::to_string_pretty(&val).unwrap_or_default());
+            if changed {
+                if let Err(e) = sync_dns_uci(Path::new(spec)) {
+                    eprintln!("hiawan-ctl: предупреждение: UCI не обновлён: {e}");
+                }
+                eprintln!("hiawan-ctl: spec обновлён, применяю через steerd apply...");
+                let rc = ctl_apply();
+                if rc != 0 {
+                    return rc;
+                }
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("hiawan-ctl: {e}");
+            1
+        }
+    }
+}
+
+fn sync_dns_uci(spec_path: &Path) -> Result<(), String> {
+    let root = hiawan_ctl::upstream::spec::load_spec(spec_path)?;
+    let servers = hiawan_ctl::upstream::uci::dns_servers_from_spec(&root);
+    let script = hiawan_ctl::upstream::uci::render_uci_sync_script(&servers);
+    let status = Process::new("sh")
+        .arg("-c")
+        .arg(&script)
+        .status()
+        .map_err(|e| format!("не удалось запустить sh/uci: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("uci sync завершился с ошибкой: {status}"))
     }
 }

@@ -8,6 +8,7 @@ use std::vec::Vec;
 
 pub const DEFAULT_CTL_SOCKET: &str = "/run/hiawan/ctl.sock";
 pub const DEFAULT_WARP_PROFILE: &str = "/etc/hiawan/warp.json";
+pub const DEFAULT_SPEC_PATH: &str = "/etc/hiawan/spec.json";
 pub const DEFAULT_EMU_PROFILES_DIR: &str = "emu/profiles";
 pub const UART_LOG: &str = "emu/artifacts/uart.log";
 
@@ -66,6 +67,23 @@ pub enum Command {
     },
     /// Перечитать и применить спеку плагинов через control-сокет steerd.
     Apply,
+    /// Добавить DNS upstream в spec.json (URI раскладывается в структурированные поля).
+    UpstreamAdd {
+        uri: String,
+        spec: String,
+        detour: Option<String>,
+        bootstrap: Option<String>,
+        sni: Option<String>,
+        ipv4_only: bool,
+        ipv6_only: bool,
+    },
+    /// Повторно резолвить и проверить upstream с origin_url.
+    UpstreamRefresh {
+        spec: String,
+        bootstrap: Option<String>,
+        ipv4_only: bool,
+        ipv6_only: bool,
+    },
     Warp {
         action: WarpAction,
         profile: String,
@@ -226,6 +244,54 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
             a.finish("apply")?;
             Command::Apply
         }
+        "upstream" => {
+            let sub = a
+                .take_first()
+                .ok_or(CliError::MissingArg("upstream <action>"))?;
+            match sub.as_str() {
+                "add" => {
+                    let uri = a
+                        .take_first()
+                        .ok_or(CliError::MissingArg("upstream add <uri>"))?;
+                    let spec = a
+                        .value("--spec")?
+                        .unwrap_or_else(|| DEFAULT_SPEC_PATH.to_string());
+                    let detour = a.value("--detour")?;
+                    let bootstrap = a.value("--bootstrap")?;
+                    let sni = a.value("--sni")?;
+                    let ipv4_only = a.flag("--ipv4-only");
+                    let ipv6_only = a.flag("--ipv6-only");
+                    a.finish("upstream add")?;
+                    Command::UpstreamAdd {
+                        uri,
+                        spec,
+                        detour,
+                        bootstrap,
+                        sni,
+                        ipv4_only,
+                        ipv6_only,
+                    }
+                }
+                "refresh" => {
+                    let spec = a
+                        .value("--spec")?
+                        .unwrap_or_else(|| DEFAULT_SPEC_PATH.to_string());
+                    let bootstrap = a.value("--bootstrap")?;
+                    let ipv4_only = a.flag("--ipv4-only");
+                    let ipv6_only = a.flag("--ipv6-only");
+                    a.finish("upstream refresh")?;
+                    Command::UpstreamRefresh {
+                        spec,
+                        bootstrap,
+                        ipv4_only,
+                        ipv6_only,
+                    }
+                }
+                other => {
+                    return Err(CliError::UnknownCommand(format!("upstream {other}")));
+                }
+            }
+        }
         "warp" => {
             let action = a
                 .take_first()
@@ -278,7 +344,7 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
 }
 
 pub fn usage() -> &'static str {
-    "hiawan-ctl <emit-nft|emit-ip-rules|logs|apply|warp|emu|help|version> [options]\n  emit-nft [--route ID] [--check]    сгенерировать nftables (--check: nft -c -f -)\n  emit-ip-rules [--v4-table N] [--v6-table N]\n  logs [--min-level 0..3] [--limit N]\n  apply                               перечитать и применить спеку плагинов\n  warp <register|up|down|status|scan> [--profile P] [--license K] [--obfuscation] [--apply]\n  emu <list|check|run|trace> [--profile ID] [--json] [-- <QEMU args>]\n  --json                              JSON в stdout (CI)\n  -s -S для QEMU передаются после `--` в `emu run`"
+    "hiawan-ctl <emit-nft|emit-ip-rules|logs|apply|upstream|warp|emu|help|version> [options]\n  emit-nft [--route ID] [--check]    сгенерировать nftables (--check: nft -c -f -)\n  emit-ip-rules [--v4-table N] [--v6-table N]\n  logs [--min-level 0..3] [--limit N]\n  apply                               перечитать и применить спеку плагинов\n  upstream add <uri> [--spec P] [--detour ID] [--bootstrap IP] [--sni H] [--ipv4-only|--ipv6-only]\n  upstream refresh [--spec P] [--bootstrap IP] [--ipv4-only|--ipv6-only]\n  warp <register|up|down|status|scan> [--profile P] [--license K] [--obfuscation] [--apply]\n  emu <list|check|run|trace> [--profile ID] [--json] [-- <QEMU args>]\n  --json                              JSON в stdout (CI)\n  -s -S для QEMU передаются после `--` в `emu run`"
 }
 
 /// Одинарные кавычки для `sh -c`: тело JSON и URL не должны интерпретироваться.

@@ -296,3 +296,93 @@ fn profile_names_and_error_texts() {
         assert!(!boxed.to_string().is_empty());
     }
 }
+
+#[test]
+fn parse_upstream_add() {
+    assert_eq!(
+        parse(&argv(&[
+            "upstream",
+            "add",
+            "tls://1.1.1.1:853#cloudflare-dns.com"
+        ]))
+        .unwrap(),
+        Command::UpstreamAdd {
+            uri: "tls://1.1.1.1:853#cloudflare-dns.com".into(),
+            spec: DEFAULT_SPEC_PATH.into(),
+            detour: None,
+            bootstrap: None,
+            sni: None,
+            ipv4_only: false,
+            ipv6_only: false,
+        }
+    );
+    assert_eq!(
+        parse(&argv(&[
+            "upstream",
+            "add",
+            "https://1.1.1.1/dns-query#dns.example",
+            "--spec",
+            "/tmp/spec.json",
+            "--detour",
+            "wg0",
+            "--bootstrap",
+            "1.1.1.1",
+            "--sni",
+            "dns.example",
+            "--ipv4-only",
+        ]))
+        .unwrap(),
+        Command::UpstreamAdd {
+            uri: "https://1.1.1.1/dns-query#dns.example".into(),
+            spec: "/tmp/spec.json".into(),
+            detour: Some("wg0".into()),
+            bootstrap: Some("1.1.1.1".into()),
+            sni: Some("dns.example".into()),
+            ipv4_only: true,
+            ipv6_only: false,
+        }
+    );
+    assert!(matches!(
+        parse(&argv(&["upstream"])),
+        Err(CliError::MissingArg("upstream <action>"))
+    ));
+    assert!(matches!(
+        parse(&argv(&["upstream", "add"])),
+        Err(CliError::MissingArg("upstream add <uri>"))
+    ));
+    assert!(matches!(
+        parse(&argv(&["upstream", "rm", "x"])),
+        Err(CliError::UnknownCommand(_))
+    ));
+}
+
+#[test]
+fn parse_upstream_refresh() {
+    assert_eq!(
+        parse(&argv(&["upstream", "refresh"])).unwrap(),
+        Command::UpstreamRefresh {
+            spec: DEFAULT_SPEC_PATH.into(),
+            bootstrap: None,
+            ipv4_only: false,
+            ipv6_only: false,
+        }
+    );
+    assert_eq!(
+        parse(&argv(&[
+            "upstream",
+            "refresh",
+            "--spec",
+            "/tmp/s.json",
+            "--bootstrap",
+            "1.1.1.1",
+            "--ipv6-only"
+        ]))
+        .unwrap(),
+        Command::UpstreamRefresh {
+            spec: "/tmp/s.json".into(),
+            bootstrap: Some("1.1.1.1".into()),
+            ipv4_only: false,
+            ipv6_only: true,
+        }
+    );
+}
