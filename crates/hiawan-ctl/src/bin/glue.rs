@@ -1,13 +1,15 @@
 //! Системная обвязка `hiawan-ctl`: UDS-запрос к демону, внешний `curl`,
 //! запуск `tools/emu-check.sh`. Вынесена из test-сборки через `cfg(not(test))`.
 
-use hiawan_ctl::cli::{self, Command, EmuAction, WarpAction};
-use hiawan_ctl::{emit, warp};
+use hiawan_ctl::cli::{self, Command, EmuAction};
+use hiawan_ctl::emit;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command as Process, Stdio};
+
+mod warp_sys;
 
 const EMU_CHECK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/emu-check.sh");
 const AWG_MODULE: &str = "/lib/modules/amneziawg.ko";
@@ -64,7 +66,21 @@ pub fn execute(cmd: Command) -> i32 {
             license,
             obfuscation,
             apply,
-        } => warp_cmd(action, &profile, license.as_deref(), obfuscation, apply),
+            once,
+            interval_sec,
+            endpoint_ip,
+        } => warp_sys::warp_cmd(
+            action,
+            &profile,
+            warp_sys::WarpOptions {
+                license: license.as_deref(),
+                obfuscation,
+                apply,
+                once,
+                interval_sec,
+                endpoint_ip: endpoint_ip.as_deref(),
+            },
+        ),
         Command::Emu {
             action,
             profile,
@@ -178,120 +194,6 @@ fn run_shell(cmd: &str) -> i32 {
         Err(e) => {
             eprintln!("hiawan-ctl: {e}");
             1
-        }
-    }
-}
-
-fn warp_cmd(
-    action: WarpAction,
-    profile_path: &str,
-    license: Option<&str>,
-    obfuscation: bool,
-    apply: bool,
-) -> i32 {
-    match action {
-        WarpAction::Status => match warp::load_profile(profile_path) {
-            Ok(p) => {
-                println!("{}", serde_json::to_string_pretty(&p).unwrap_or_default());
-                0
-            }
-            Err(e) => {
-                eprintln!("hiawan-ctl: {e}");
-                1
-            }
-        },
-        WarpAction::Scan => {
-            let pool = warp::EndpointPool::default_pool();
-            let mut hosts: Vec<String> = Vec::new();
-            for h in warp::DEFAULT_WARP_HOSTS {
-                hosts.push((*h).to_string());
-            }
-            println!(
-                "{}",
-                serde_json::json!({ "hosts": hosts, "endpoints": pool.len() })
-            );
-            0
-        }
-        WarpAction::Up | WarpAction::Down => {
-            let p = match warp::load_profile(profile_path) {
-                Ok(p) => p,
-                Err(e) => {
-                    eprintln!("hiawan-ctl: {e}");
-                    return 1;
-                }
-            };
-            let driver = warp::WarpDriver::select(obfuscation, Path::new(AWG_MODULE).exists());
-            let commands = if action == WarpAction::Up {
-                let wan_dev = std::env::var("HIAWAN_WAN_DEV").unwrap_or_else(|_| "eth0".into());
-                let wan_gw =
-                    std::env::var("HIAWAN_WAN_GW").unwrap_or_else(|_| "192.168.1.1".into());
-                let mut v = warp::render_interface_commands(&p, driver);
-                v.extend(warp::render_anti_loop_rules(&p, &wan_dev, &wan_gw));
-                v
-            } else {
-                cli::render_warp_down_commands()
-            };
-            for cmd in commands {
-                if apply {
-                    let rc = run_shell(&cmd);
-                    if rc != 0 {
-                        return rc;
-                    }
-                } else {
-                    println!("{cmd}");
-                }
-            }
-            0
-        }
-        WarpAction::Register => {
-            let (private_b64, public_b64) = match warp::generate_keypair() {
-                Ok(k) => k,
-                Err(e) => {
-                    eprintln!("hiawan-ctl: {e}");
-                    return 1;
-                }
-            };
-            let req = warp::build_register_request(&public_b64, "y");
-            let curl = cli::render_curl_command(req.method, &req.url, &req.headers, &req.body);
-            if apply {
-                match Process::new("sh").arg("-c").arg(&curl).output() {
-                    Ok(out) => {
-                        let text = String::from_utf8_lossy(&out.stdout);
-                        match warp::parse_register_response(&text) {
-                            Ok(mut p) => {
-                                p.private_key = private_b64;
-                                // WAR+: отдельный PUT /account с тем же токеном (§24).
-                                if let Some(lic) = license {
-                                    let r = warp::build_license_request(&p, lic, &p.access_token);
-                                    let c = cli::render_curl_command(
-                                        r.method, &r.url, &r.headers, &r.body,
-                                    );
-                                    let _ = Process::new("sh").arg("-c").arg(c).status();
-                                }
-                                match warp::save_profile(profile_path, &p) {
-                                    Ok(()) => println!("OK: {profile_path} (0600)"),
-                                    Err(e) => {
-                                        eprintln!("hiawan-ctl: {e}");
-                                        return 1;
-                                    }
-                                }
-                                0
-                            }
-                            Err(e) => {
-                                eprintln!("hiawan-ctl: {e}");
-                                1
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!("hiawan-ctl: {e}");
-                        1
-                    }
-                }
-            } else {
-                println!("{curl}");
-                0
-            }
         }
     }
 }

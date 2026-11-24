@@ -20,7 +20,10 @@ NFT="${HIAWAN_NFT:-}"
 
 FILE="etc/nftables.d/hiawan.nft"
 FEED_FILE="feeds/hiawan/hiawan/files/hiawan.nft"
-OUT=$(mktemp "${TMPDIR:-/tmp/opencode}/hiawan-nft.XXXXXX")
+# BusyBox mktemp не создаёт каталог: берём существующий TMPDIR или /tmp.
+TMPD="${TMPDIR:-/tmp/opencode}"
+[ -d "$TMPD" ] || TMPD=/tmp
+OUT=$(mktemp "$TMPD/hiawan-nft.XXXXXX")
 trap 'rm -f "$OUT" "$OUT.broken"' EXIT
 
 # Feed-пакет ставит свою копию ruleset в /usr/share/hiawan/nftables.d/.

@@ -19,6 +19,8 @@ pub enum WarpAction {
     Down,
     Status,
     Scan,
+    /// Один тик watchdog: проверка handshake/пробы, при необходимости roam/fail-open.
+    Watchdog,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +92,9 @@ pub enum Command {
         license: Option<String>,
         obfuscation: bool,
         apply: bool,
+        once: bool,
+        interval_sec: u64,
+        endpoint_ip: Option<String>,
     },
     Emu {
         action: EmuAction,
@@ -302,6 +307,7 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
                 "down" => WarpAction::Down,
                 "status" => WarpAction::Status,
                 "scan" => WarpAction::Scan,
+                "watchdog" => WarpAction::Watchdog,
                 other => return Err(CliError::UnknownCommand(format!("warp {other}"))),
             };
             let profile = a
@@ -310,6 +316,13 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
             let license = a.value("--license")?;
             let obfuscation = a.flag("--obfuscation");
             let apply = a.flag("--apply");
+            let once = a.flag("--once");
+            let interval_sec = a
+                .value("--interval")?
+                .map(|s| num::<u64>(&s))
+                .transpose()?
+                .unwrap_or(30);
+            let endpoint_ip = a.value("--endpoint-ip")?;
             a.finish("warp")?;
             Command::Warp {
                 action,
@@ -317,6 +330,9 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
                 license,
                 obfuscation,
                 apply,
+                once,
+                interval_sec,
+                endpoint_ip,
             }
         }
         "emu" => {
@@ -344,47 +360,13 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
 }
 
 pub fn usage() -> &'static str {
-    "hiawan-ctl <emit-nft|emit-ip-rules|logs|apply|upstream|warp|emu|help|version> [options]\n  emit-nft [--route ID] [--check]    сгенерировать nftables (--check: nft -c -f -)\n  emit-ip-rules [--v4-table N] [--v6-table N]\n  logs [--min-level 0..3] [--limit N]\n  apply                               перечитать и применить спеку плагинов\n  upstream add <uri> [--spec P] [--detour ID] [--bootstrap IP] [--sni H] [--ipv4-only|--ipv6-only]\n  upstream refresh [--spec P] [--bootstrap IP] [--ipv4-only|--ipv6-only]\n  warp <register|up|down|status|scan> [--profile P] [--license K] [--obfuscation] [--apply]\n  emu <list|check|run|trace> [--profile ID] [--json] [-- <QEMU args>]\n  --json                              JSON в stdout (CI)\n  -s -S для QEMU передаются после `--` в `emu run`"
+    "hiawan-ctl <emit-nft|emit-ip-rules|logs|apply|upstream|warp|emu|help|version> [options]\n  emit-nft [--route ID] [--check]    сгенерировать nftables (--check: nft -c -f -)\n  emit-ip-rules [--v4-table N] [--v6-table N]\n  logs [--min-level 0..3] [--limit N]\n  apply                               перечитать и применить спеку плагинов\n  upstream add <uri> [--spec P] [--detour ID] [--bootstrap IP] [--sni H] [--ipv4-only|--ipv6-only]\n  upstream refresh [--spec P] [--bootstrap IP] [--ipv4-only|--ipv6-only]\n  warp <register|up|down|status|scan|watchdog> [--profile P] [--license K] [--obfuscation] [--apply] [--once] [--interval SEC] [--endpoint-ip IP]\n  emu <list|check|run|trace> [--profile ID] [--json] [-- <QEMU args>]\n  --json                              JSON в stdout (CI)\n  -s -S для QEMU передаются после `--` в `emu run`"
 }
 
-/// Одинарные кавычки для `sh -c`: тело JSON и URL не должны интерпретироваться.
-pub fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
-/// command line для внешнего `curl` (HTTP/TLS делегируется агенту, §24).
-pub fn render_curl_command(
-    method: &str,
-    url: &str,
-    headers: &[(String, String)],
-    body: &str,
-) -> String {
-    let mut parts = vec![
-        "curl".to_string(),
-        "-sS".to_string(),
-        "-X".to_string(),
-        method.to_string(),
-        "-d".to_string(),
-        shell_quote(body),
-    ];
-    for (key, value) in headers {
-        parts.push("-H".to_string());
-        parts.push(shell_quote(&format!("{key}: {value}")));
-    }
-    parts.push(shell_quote(url));
-    parts.join(" ")
-}
-
-/// Команды снятия туннеля WARP (зеркало `render_interface_commands`).
+/// Команды снятия туннеля WARP: делегируем в `warp::render_warp_down_commands`,
+/// чтобы не дублировать логику очистки nft/ip rule/ключа.
 pub fn render_warp_down_commands() -> Vec<String> {
-    vec![
-        format!("ip link del dev {}", crate::warp::WARP_IFACE),
-        format!(
-            "ip rule del fwmark 0x{:08x}/0x00ff0000 table {}",
-            (crate::warp::WARP_ROUTE_ID as u32) << 16,
-            crate::warp::WARP_TABLE_ID
-        ),
-    ]
+    crate::warp::render_warp_down_commands(None)
 }
 
 /// Имя профиля из имени файла `emu/profiles/<id>.json`.
@@ -431,6 +413,9 @@ pub fn emu_exit_code(report_line: &str) -> Result<i32, CliError> {
         .ok_or(CliError::EmuBadReport)?;
     Ok(if ok { 0 } else { 1 })
 }
+
+mod curl;
+pub use curl::*;
 
 #[cfg(test)]
 mod tests;
