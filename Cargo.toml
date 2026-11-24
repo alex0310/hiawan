@@ -4,6 +4,7 @@ members = [
   "crates/hiawan-core",
   "crates/hiawan-steerd",
   "crates/hiawan-ctl",
+  "crates/hiawan-masque",
   "crates/hiawan-plugin-sdk",
   "plugins/plugin-dnsd",
   "plugins/plugin-fptn",

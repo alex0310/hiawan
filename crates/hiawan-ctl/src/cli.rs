@@ -8,6 +8,8 @@ use std::vec::Vec;
 
 pub const DEFAULT_CTL_SOCKET: &str = "/run/hiawan/ctl.sock";
 pub const DEFAULT_WARP_PROFILE: &str = "/etc/hiawan/warp.json";
+/// Секретный профиль MASQUE (результат enroll): ключ P-256, SPKI сервера, токен.
+pub const DEFAULT_MASQUE_PROFILE: &str = "/etc/hiawan/warp-masque.json";
 pub const DEFAULT_SPEC_PATH: &str = "/etc/hiawan/spec.json";
 pub const DEFAULT_EMU_PROFILES_DIR: &str = "emu/profiles";
 pub const UART_LOG: &str = "emu/artifacts/uart.log";
@@ -21,6 +23,34 @@ pub enum WarpAction {
     Scan,
     /// Один тик watchdog: проверка handshake/пробы, при необходимости roam/fail-open.
     Watchdog,
+}
+
+/// Подкоманды MASQUE-транспорта WARP (CONNECT-IP поверх HTTP/3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MasqueAction {
+    /// Включить MASQUE на уже зарегистрированном устройстве (PATCH /v0a4471).
+    Register,
+    /// Поднять TUN, маршруты и fw4-зону, запустить демон.
+    Up,
+    /// Опустить туннель и убрать маршруты/зону.
+    Down,
+    /// Проверить точку: handshake/CONNECT/эхо без TUN.
+    Probe,
+    /// Статус профиля без секретов.
+    Status,
+}
+
+impl MasqueAction {
+    pub fn parse(s: &str) -> Option<MasqueAction> {
+        match s {
+            "register" => Some(MasqueAction::Register),
+            "up" => Some(MasqueAction::Up),
+            "down" => Some(MasqueAction::Down),
+            "probe" => Some(MasqueAction::Probe),
+            "status" => Some(MasqueAction::Status),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +125,18 @@ pub enum Command {
         once: bool,
         interval_sec: u64,
         endpoint_ip: Option<String>,
+    },
+    /// MASQUE-транспорт WARP: `warp masque <register|up|down|probe|status>`.
+    WarpMasque {
+        action: MasqueAction,
+        /// WARP-профиль (вход для register).
+        profile: String,
+        /// Секретный профиль MASQUE (0600).
+        config: String,
+        apply: bool,
+        endpoint_ip: Option<String>,
+        port: Option<u16>,
+        timeout_sec: u64,
     },
     Emu {
         action: EmuAction,
@@ -301,6 +343,37 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
             let action = a
                 .take_first()
                 .ok_or(CliError::MissingArg("warp <action>"))?;
+            if action == "masque" {
+                let sub = a
+                    .take_first()
+                    .ok_or(CliError::MissingArg("warp masque <action>"))?;
+                let maction = MasqueAction::parse(&sub)
+                    .ok_or_else(|| CliError::UnknownCommand(format!("warp masque {sub}")))?;
+                let profile = a
+                    .value("--profile")?
+                    .unwrap_or_else(|| DEFAULT_WARP_PROFILE.to_string());
+                let config = a
+                    .value("--config")?
+                    .unwrap_or_else(|| DEFAULT_MASQUE_PROFILE.to_string());
+                let apply = a.flag("--apply");
+                let endpoint_ip = a.value("--endpoint-ip")?;
+                let port = a.value("--port")?.map(|s| num::<u16>(&s)).transpose()?;
+                let timeout_sec = a
+                    .value("--timeout")?
+                    .map(|s| num::<u64>(&s))
+                    .transpose()?
+                    .unwrap_or(10);
+                a.finish("warp masque")?;
+                return Ok(Command::WarpMasque {
+                    action: maction,
+                    profile,
+                    config,
+                    apply,
+                    endpoint_ip,
+                    port,
+                    timeout_sec,
+                });
+            }
             let action = match action.as_str() {
                 "register" => WarpAction::Register,
                 "up" => WarpAction::Up,
@@ -360,7 +433,7 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
 }
 
 pub fn usage() -> &'static str {
-    "hiawan-ctl <emit-nft|emit-ip-rules|logs|apply|upstream|warp|emu|help|version> [options]\n  emit-nft [--route ID] [--check]    сгенерировать nftables (--check: nft -c -f -)\n  emit-ip-rules [--v4-table N] [--v6-table N]\n  logs [--min-level 0..3] [--limit N]\n  apply                               перечитать и применить спеку плагинов\n  upstream add <uri> [--spec P] [--detour ID] [--bootstrap IP] [--sni H] [--ipv4-only|--ipv6-only]\n  upstream refresh [--spec P] [--bootstrap IP] [--ipv4-only|--ipv6-only]\n  warp <register|up|down|status|scan|watchdog> [--profile P] [--license K] [--obfuscation] [--apply] [--once] [--interval SEC] [--endpoint-ip IP]\n  emu <list|check|run|trace> [--profile ID] [--json] [-- <QEMU args>]\n  --json                              JSON в stdout (CI)\n  -s -S для QEMU передаются после `--` в `emu run`"
+    "hiawan-ctl <emit-nft|emit-ip-rules|logs|apply|upstream|warp|emu|help|version> [options]\n  emit-nft [--route ID] [--check]    сгенерировать nftables (--check: nft -c -f -)\n  emit-ip-rules [--v4-table N] [--v6-table N]\n  logs [--min-level 0..3] [--limit N]\n  apply                               перечитать и применить спеку плагинов\n  upstream add <uri> [--spec P] [--detour ID] [--bootstrap IP] [--sni H] [--ipv4-only|--ipv6-only]\n  upstream refresh [--spec P] [--bootstrap IP] [--ipv4-only|--ipv6-only]\n  warp <register|up|down|status|scan|watchdog> [--profile P] [--license K] [--obfuscation] [--apply] [--once] [--interval SEC] [--endpoint-ip IP]\n  warp masque <register|up|down|probe|status> [--profile W.json] [--config MQ.json] [--apply] [--endpoint-ip IP] [--port N] [--timeout SEC]\n  emu <list|check|run|trace> [--profile ID] [--json] [-- <QEMU args>]\n  --json                              JSON в stdout (CI)\n  -s -S для QEMU передаются после `--` в `emu run`"
 }
 
 /// Команды снятия туннеля WARP: делегируем в `warp::render_warp_down_commands`,
@@ -419,3 +492,7 @@ pub use curl::*;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "cli/tests_masque.rs"]
+mod tests_masque;

@@ -19,6 +19,7 @@ HIAWAN_SRC?=/home/vasek/hiawan
 RUST_TARGET:=aarch64-unknown-linux-musl
 PREBUILT_STEERD:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/hiawan-steerd
 PREBUILT_CTL:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/hiawan-ctl
+PREBUILT_MASQUE:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/hiawan-masque
 PREBUILT_PLUGIN_DNSD:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/plugin-dnsd
 PREBUILT_PLUGIN_FPTN:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/plugin-fptn
 PREBUILT_KMOD:=$(HIAWAN_SRC)/kmod/hiawan.ko
@@ -46,12 +47,26 @@ define Package/hiawan-ctl
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Hiawan control CLI
-  DEPENDS:=+ip-full +nftables +ca-bundle
+  DEPENDS:=+hiawan-masque +ip-full +nftables +ca-bundle
 endef
 
 define Package/hiawan-ctl/description
   CLI: emit-nft / emit-ip-rules / logs / warp register|up|down|status|scan,
+  warp masque register|up|down|probe|status,
   автоопределение apk(25.12) / opkg(24.10).
+endef
+
+define Package/hiawan-masque
+  SECTION:=net
+  CATEGORY:=Network
+  TITLE:=Hiawan MASQUE tunnel (CONNECT-IP over HTTP/3)
+  DEPENDS:=+kmod-tun +ip-full +nftables
+endef
+
+define Package/hiawan-masque/description
+  Демон MASQUE для Cloudflare WARP: QUIC v1 / TLS 1.3 со SPKI-пином,
+  TUN-устройство, датаграммы CONNECT-IP (RFC 9484). Запускается из
+  `hiawan-ctl warp masque up --apply`.
 endef
 
 define Package/hiawan-plugin-dnsd
@@ -85,7 +100,7 @@ define Build/Prepare
 endef
 
 # Userspace собирается заранее (static musl, stripped) в репозитории hiawan:
-#   cargo build --release --target aarch64-unknown-linux-musl -p hiawan-steerd -p hiawan-ctl --bins
+#   cargo build --release --target aarch64-unknown-linux-musl -p hiawan-steerd -p hiawan-ctl -p hiawan-masque --bins
 # kmod-hiawan собирается как KernelPackage под заголовки целевого ядра 6.12.
 define Build/Compile
 	:
@@ -111,6 +126,13 @@ define Package/hiawan-ctl/install
 	$(INSTALL_BIN) $(PREBUILT_CTL) $(1)/usr/bin/hiawan-ctl
 	$(INSTALL_DIR) $(1)/usr/sbin
 	$(INSTALL_BIN) ./files/install.sh $(1)/usr/sbin/hiawan-install
+endef
+
+define Package/hiawan-masque/install
+	$(INSTALL_DIR) $(1)/usr/sbin
+	$(INSTALL_BIN) $(PREBUILT_MASQUE) $(1)/usr/sbin/hiawan-masque
+	$(INSTALL_DIR) $(1)/etc/init.d
+	$(INSTALL_BIN) ./files/hiawan.masque.init $(1)/etc/init.d/hiawan-masque
 endef
 
 define Package/hiawan-plugin-dnsd/install
@@ -162,6 +184,7 @@ endef
 
 $(eval $(call BuildPackage,hiawan-steerd))
 $(eval $(call BuildPackage,hiawan-ctl))
+$(eval $(call BuildPackage,hiawan-masque))
 $(eval $(call BuildPackage,hiawan-plugin-dnsd))
 $(eval $(call BuildPackage,hiawan-plugin-fptn))
 $(eval $(call KernelPackage,hiawan))

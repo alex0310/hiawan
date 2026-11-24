@@ -4,7 +4,6 @@
 use super::{Endpoint, WarpProfile, WARP_API_BASE, WARP_API_HOST, WARP_REG_PATH};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use std::os::unix::fs::PermissionsExt;
 use std::string::{String, ToString};
 use std::vec::Vec;
 
@@ -147,7 +146,7 @@ pub fn register_prefix_from_url(url: &str) -> Option<String> {
     Some(rest[..idx + 4].to_string())
 }
 
-fn field<'a>(v: &'a serde_json::Value, path: &[&str]) -> Option<&'a serde_json::Value> {
+pub fn field<'a>(v: &'a serde_json::Value, path: &[&str]) -> Option<&'a serde_json::Value> {
     let mut cur = v;
     for p in path {
         cur = cur.get(*p)?;
@@ -300,13 +299,35 @@ pub fn generate_keypair() -> Result<(String, String), WarpError> {
 
 pub fn save_profile(path: &str, profile: &WarpProfile) -> Result<(), WarpError> {
     let json = serde_json::to_string_pretty(profile).map_err(|_| WarpError::BadJson)?;
-    std::fs::write(path, json).map_err(|_| WarpError::Io("write warp.json"))?;
+    write_secret_file(path, &json)
+}
+
+/// Запись секретного файла (токен/ключ) с правами 0600.
+pub fn write_secret_file(path: &str, json: &str) -> Result<(), WarpError> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    // Создаём сразу с 0600: `fs::write` + последующий chmod оставляет окно,
+    // когда токен/ключ читаем всем пользователям.
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|_| WarpError::Io("write warp.json"))?;
+    f.write_all(json.as_bytes())
+        .map_err(|_| WarpError::Io("write warp.json"))?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
         .map_err(|_| WarpError::Io("chmod 0600"))?;
     Ok(())
 }
 
+/// Чтение файла профиля (общее для WARP и MASQUE).
+pub fn read_profile_file(path: &str) -> Result<String, WarpError> {
+    std::fs::read_to_string(path).map_err(|_| WarpError::Io("read warp.json"))
+}
+
 pub fn load_profile(path: &str) -> Result<WarpProfile, WarpError> {
-    let text = std::fs::read_to_string(path).map_err(|_| WarpError::Io("read warp.json"))?;
+    let text = read_profile_file(path)?;
     serde_json::from_str(&text).map_err(|_| WarpError::BadJson)
 }

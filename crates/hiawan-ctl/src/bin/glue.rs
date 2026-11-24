@@ -9,6 +9,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command as Process, Stdio};
 
+mod warp_masque_sys;
 mod warp_sys;
 
 const EMU_CHECK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/emu-check.sh");
@@ -79,6 +80,25 @@ pub fn execute(cmd: Command) -> i32 {
                 once,
                 interval_sec,
                 endpoint_ip: endpoint_ip.as_deref(),
+            },
+        ),
+        Command::WarpMasque {
+            action,
+            profile,
+            config,
+            apply,
+            endpoint_ip,
+            port,
+            timeout_sec,
+        } => warp_masque_sys::masque_cmd(
+            action,
+            warp_masque_sys::MasqueOptions {
+                profile: &profile,
+                config: &config,
+                apply,
+                endpoint_ip: endpoint_ip.as_deref(),
+                port,
+                timeout_sec,
             },
         ),
         Command::Emu {

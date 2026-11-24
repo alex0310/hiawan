@@ -9,6 +9,8 @@ use std::vec::Vec;
 
 pub mod api;
 pub mod awg;
+pub mod masque;
+pub mod masque_route;
 pub use api::*;
 pub use awg::AwgParams;
 
@@ -253,30 +255,35 @@ pub fn render_anti_loop_rules(
 /// без зоны ответы из туннеля тихо отбрасываются — рукопожатие есть, данных нет.
 /// Named-секции UCI делают повторный `up` идемпотентным; `down` их снимает.
 pub fn render_firewall_commands(enabled: bool) -> Vec<String> {
+    render_tunnel_firewall_commands(WARP_IFACE, "hiawan_warp", enabled)
+}
+
+/// Универсальная fw4-зона для ручного туннеля: `dev` — интерфейс,
+/// `zone` — имя зоны/префикс секций forwarding (lan ↔ tunnel).
+pub fn render_tunnel_firewall_commands(dev: &str, zone: &str, enabled: bool) -> Vec<String> {
     let mut out = Vec::new();
     if enabled {
-        out.push("uci set firewall.hiawan_warp=zone".to_string());
-        out.push("uci set firewall.hiawan_warp.name='hiawan_warp'".to_string());
-        out.push(std::format!(
-            "uci set firewall.hiawan_warp.device='{}'",
-            WARP_IFACE
-        ));
+        out.push(std::format!("uci set firewall.{zone}=zone"));
+        out.push(std::format!("uci set firewall.{zone}.name='{zone}'"));
+        out.push(std::format!("uci set firewall.{zone}.device='{dev}'"));
         for pol in ["input", "output", "forward"] {
-            out.push(std::format!("uci set firewall.hiawan_warp.{pol}='ACCEPT'"));
+            out.push(std::format!("uci set firewall.{zone}.{pol}='ACCEPT'"));
         }
-        out.push("uci set firewall.hiawan_warp.masq='0'".to_string());
-        out.push("uci set firewall.hiawan_warp.mtu_fix='1'".to_string());
-        out.push("uci set firewall.hiawan_warp_fwd_lan=forwarding".to_string());
-        out.push("uci set firewall.hiawan_warp_fwd_lan.src='lan'".to_string());
-        out.push("uci set firewall.hiawan_warp_fwd_lan.dest='hiawan_warp'".to_string());
-        out.push("uci set firewall.hiawan_warp_fwd_out=forwarding".to_string());
-        out.push("uci set firewall.hiawan_warp_fwd_out.src='hiawan_warp'".to_string());
-        out.push("uci set firewall.hiawan_warp_fwd_out.dest='lan'".to_string());
+        out.push(std::format!("uci set firewall.{zone}.masq='0'"));
+        out.push(std::format!("uci set firewall.{zone}.mtu_fix='1'"));
+        out.push(std::format!("uci set firewall.{zone}_fwd_lan=forwarding"));
+        out.push(std::format!("uci set firewall.{zone}_fwd_lan.src='lan'"));
+        out.push(std::format!(
+            "uci set firewall.{zone}_fwd_lan.dest='{zone}'"
+        ));
+        out.push(std::format!("uci set firewall.{zone}_fwd_out=forwarding"));
+        out.push(std::format!("uci set firewall.{zone}_fwd_out.src='{zone}'"));
+        out.push(std::format!("uci set firewall.{zone}_fwd_out.dest='lan'"));
     } else {
         for sec in [
-            "firewall.hiawan_warp",
-            "firewall.hiawan_warp_fwd_lan",
-            "firewall.hiawan_warp_fwd_out",
+            format!("firewall.{zone}"),
+            format!("firewall.{zone}_fwd_lan"),
+            format!("firewall.{zone}_fwd_out"),
         ] {
             out.push(std::format!("uci -q delete {sec}"));
         }
