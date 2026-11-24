@@ -8,9 +8,14 @@ pub enum Action {
     /// Справка.
     Help,
     /// Проба точки без TUN: рукопожатие + CONNECT + ICMP-эхо.
-    Probe { config: String, timeout_sec: u64 },
+    Probe {
+        config: String,
+        timeout_sec: u64,
+        /// Переопределение SO_MARK (0 — без CAP_NET_ADMIN, только для тестов).
+        fwmark: Option<u32>,
+    },
     /// Туннель с TUN-устройством.
-    Run { config: String },
+    Run { config: String, fwmark: Option<u32> },
     /// Полный стек на loopback без Cloudflare (диагностика).
     SelfTest,
     /// Неизвестная опция/команда.
@@ -22,6 +27,7 @@ pub enum Action {
 pub fn parse_args(args: &[String]) -> Action {
     let mut config: Option<String> = None;
     let mut timeout: Option<u64> = None;
+    let mut fwmark: Option<u32> = None;
     let mut action: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
@@ -42,6 +48,13 @@ pub fn parse_args(args: &[String]) -> Action {
                     None => return Action::Invalid("--timeout требует секунды".into()),
                 }
             }
+            "--fwmark" => {
+                i += 1;
+                match args.get(i).and_then(|v| v.parse().ok()) {
+                    Some(m) => fwmark = Some(m),
+                    None => return Action::Invalid("--fwmark требует число".into()),
+                }
+            }
             "self-test" if action.is_none() => return Action::SelfTest,
             "probe" | "run" if action.is_none() => action = Some(a.to_string()),
             other => return Action::Invalid(other.to_string()),
@@ -58,8 +71,9 @@ pub fn parse_args(args: &[String]) -> Action {
         "probe" => Action::Probe {
             config,
             timeout_sec: timeout.unwrap_or(10),
+            fwmark,
         },
-        _ => Action::Run { config },
+        _ => Action::Run { config, fwmark },
     }
 }
 
@@ -94,13 +108,29 @@ mod tests {
             a,
             Action::Probe {
                 config: "/etc/hiawan/warp-masque.json".into(),
-                timeout_sec: 5
+                timeout_sec: 5,
+                fwmark: None,
             }
         );
         assert_eq!(
             parse_args(&[s("run"), s("--config"), s("/m.json")]),
             Action::Run {
-                config: "/m.json".into()
+                config: "/m.json".into(),
+                fwmark: None,
+            }
+        );
+        assert_eq!(
+            parse_args(&[
+                s("probe"),
+                s("--config"),
+                s("/m.json"),
+                s("--fwmark"),
+                s("0")
+            ]),
+            Action::Probe {
+                config: "/m.json".into(),
+                timeout_sec: 10,
+                fwmark: Some(0),
             }
         );
         // timeout по умолчанию у probe.
@@ -130,6 +160,10 @@ mod tests {
         assert_eq!(
             parse_args(&[s("run"), s("--timeout")]),
             Action::Invalid("--timeout требует секунды".into())
+        );
+        assert_eq!(
+            parse_args(&[s("run"), s("--config"), s("/m"), s("--fwmark"), s("x")]),
+            Action::Invalid("--fwmark требует число".into())
         );
         assert_eq!(parse_args(&[s("wat")]), Action::Invalid("wat".into()));
         assert_eq!(parse_args(&[s("self-test")]), Action::SelfTest);

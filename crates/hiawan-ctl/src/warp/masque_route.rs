@@ -105,6 +105,7 @@ pub fn render_route_commands(
     wan_gw: &str,
 ) -> Vec<String> {
     let mut out = Vec::new();
+    let dev = cfg.map(|c| c.dev.as_str()).unwrap_or(MASQUE_IFACE);
     for family in ["", "-6 "] {
         out.push(std::format!(
             "ip {family}rule del fwmark {:#010x}/{:#010x} lookup {} pref {} 2>/dev/null || true; ip {family}rule add fwmark {:#010x}/{:#010x} lookup {} pref {}",
@@ -113,7 +114,7 @@ pub fn render_route_commands(
         ));
         out.push(std::format!(
             "ip {family}route replace default dev {} table {}",
-            MASQUE_IFACE,
+            dev,
             WARP_TABLE_ID
         ));
     }
@@ -276,6 +277,15 @@ mod tests {
         };
         let up6 = render_route_commands(Some(&build_daemon_config(&v6, 443)), "wan", "gw");
         assert!(!up6.iter().any(|c| c.contains("ip route replace 2")));
+        // Маршрут использует cfg.dev, а не хардкод имени по умолчанию.
+        let custom = hiawan_masque::config::MasqueConfig {
+            dev: "mq-custom0".into(),
+            ..build_daemon_config(&profile(), 443)
+        };
+        let up_custom = render_route_commands(Some(&custom), "wan", "gw");
+        assert!(up_custom
+            .iter()
+            .any(|c| c.contains("default dev mq-custom0 table 101")));
 
         let down = render_down_commands(&cfg);
         assert!(down

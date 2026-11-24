@@ -303,7 +303,8 @@ fn probe(opts: &MasqueOptions<'_>) -> i32 {
         }
         return 0;
     }
-    if opts.port.is_some() {
+    let temp_cfg = opts.port.is_some();
+    if temp_cfg {
         cfg_path = "/run/hiawan/masque-probe.json".to_string();
         let _ = run_shell("mkdir -p /run/hiawan && chmod 0700 /run/hiawan");
         if let Err(e) = masque_route::save_daemon_config(&cfg_path, &cfg) {
@@ -316,14 +317,19 @@ fn probe(opts: &MasqueOptions<'_>) -> i32 {
         sh_quote(&cfg_path),
         opts.timeout_sec
     );
-    match Process::new("sh").arg("-c").arg(&cmd).output() {
+    let rc = match Process::new("sh").arg("-c").arg(&cmd).output() {
         Ok(out) => {
             print!("{}", String::from_utf8_lossy(&out.stdout));
             eprint!("{}", String::from_utf8_lossy(&out.stderr));
             out.status.code().unwrap_or(1)
         }
         Err(e) => fail(&format!("запуск пробы: {e}")),
+    };
+    // Временный конфиг содержит ключ — не оставляем его после пробы.
+    if temp_cfg {
+        let _ = std::fs::remove_file(&cfg_path);
     }
+    rc
 }
 
 fn status(opts: &MasqueOptions<'_>) -> i32 {

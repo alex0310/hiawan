@@ -136,9 +136,11 @@ fn run() -> i32 {
         Action::Probe {
             config,
             timeout_sec,
+            fwmark,
         } => match cli::load_config(&config) {
             Ok(cfg) => match runtime() {
                 Ok(rt) => rt.block_on(async move {
+                    let cfg = with_fwmark(cfg, fwmark);
                     match tunnel::probe(&cfg, timeout_sec).await {
                         Ok(rtt) => {
                             println!("{{\"probe_ok\":true,\"rtt_ms\":{rtt}}}");
@@ -160,9 +162,10 @@ fn run() -> i32 {
                 2
             }
         },
-        Action::Run { config } => match cli::load_config(&config) {
+        Action::Run { config, fwmark } => match cli::load_config(&config) {
             Ok(cfg) => match runtime() {
                 Ok(rt) => rt.block_on(async move {
+                    let cfg = with_fwmark(cfg, fwmark);
                     let stop = Arc::new(AtomicBool::new(false));
                     let watcher = stop.clone();
                     tokio::spawn(async move {
@@ -192,6 +195,17 @@ fn run() -> i32 {
 }
 
 #[cfg(not(test))]
+fn with_fwmark(
+    mut cfg: hiawan_masque::config::MasqueConfig,
+    fwmark: Option<u32>,
+) -> hiawan_masque::config::MasqueConfig {
+    if let Some(mark) = fwmark {
+        cfg.fwmark = mark;
+    }
+    cfg
+}
+
+#[cfg(not(test))]
 fn runtime() -> Result<tokio::runtime::Runtime, String> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -202,7 +216,7 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
 #[cfg(not(test))]
 fn print_usage() {
     println!(
-        "hiawan-masque <probe|run|self-test> --config <masque.json> [--timeout SEC]\n  probe:     QUIC + CONNECT-IP + ICMP-эхо без TUN\n  run:       туннель с TUN-устройством\n  self-test: полный стек на loopback без Cloudflare"
+        "hiawan-masque <probe|run|self-test> --config <masque.json> [--timeout SEC]\n  probe:     QUIC + CONNECT-IP + ICMP-эхо без TUN\n  run:       туннель с TUN-устройством\n  --fwmark N переопределяет SO_MARK (0 — без CAP_NET_ADMIN)\n  self-test: полный стек на loopback без Cloudflare"
     );
 }
 
