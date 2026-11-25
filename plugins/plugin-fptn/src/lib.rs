@@ -32,6 +32,7 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
     signal::install_default_handlers();
     let env = PluginEnv::from_env()?;
     let mut server = rpc::RpcServer::bind(&env.plugin_sock)?;
+    hiawan_plugin_sdk::ready::mark_ready(&env.plugin_sock)?;
     eprintln!("plugin-fptn: listening on {}", env.plugin_sock);
     server.run()
 }

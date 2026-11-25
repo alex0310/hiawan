@@ -30,6 +30,10 @@ pub struct Spec {
     pub plugins: Option<Plugins>,
     #[serde(default)]
     pub external: Option<External>,
+    /// Управляемый демоном MASQUE-транспорт. Секреты здесь не хранятся:
+    /// `config` — путь к приватному профилю с правами 0600.
+    #[serde(default)]
+    pub masque: Option<Masque>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -291,6 +295,17 @@ pub struct Plugins {
 pub struct External {
     #[serde(default)]
     pub desync_marks: Vec<String>,
+}
+
+/// Раздел `masque`: демон поднимает/опускает transports только по этой секции.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Masque {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Путь к профилю с токеном/ключом. `None` — значение по умолчанию CLI.
+    #[serde(default)]
+    pub config: Option<String>,
 }
 
 #[cfg(test)]

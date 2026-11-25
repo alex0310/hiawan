@@ -28,6 +28,22 @@ fn parses_minimal_spec() {
     assert!(s.metrics.is_none());
     assert!(s.plugins.is_none());
     assert!(s.external.is_none());
+    assert!(s.masque.is_none());
+}
+
+#[test]
+fn parses_masque_section() {
+    let json = minimal_spec_json().replace(
+        "\"rules\"",
+        "\"masque\":{\"enabled\":true,\"config\":\"/etc/hiawan/mq.json\"},\"rules\"",
+    );
+    let s: Spec = serde_json::from_str(&json).unwrap();
+    let m = s.masque.unwrap();
+    assert!(m.enabled);
+    assert_eq!(m.config.as_deref(), Some("/etc/hiawan/mq.json"));
+    let empty: Masque = serde_json::from_str("{}").unwrap();
+    assert!(!empty.enabled);
+    assert!(empty.config.is_none());
 }
 
 #[test]

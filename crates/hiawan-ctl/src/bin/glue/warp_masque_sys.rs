@@ -213,6 +213,28 @@ fn wan_gw() -> String {
         .unwrap_or_default()
 }
 
+/// PID работающего демона (общий для `status` и判断是否 нужен рестарт).
+fn daemon_pid() -> Option<u32> {
+    Process::new("sh")
+        .arg("-c")
+        .arg("pidof hiawan-masque 2>/dev/null | awk '{print $1}'")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.trim().parse::<u32>().ok())
+}
+
+/// `/proc/<pid>` живёт ровно с момента старта процесса: если конфиг новее,
+/// демон работает с устаревшими секретами/портом и его надо перезапустить.
+fn config_newer_than_process(config_path: &str, pid: u32) -> bool {
+    Process::new("sh")
+        .arg("-c")
+        .arg(format!("[ {} -nt /proc/{} ]", sh_quote(config_path), pid))
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
 pub(super) fn wait_for_device(dev: &str) -> bool {
     for _ in 0..40 {
         if Process::new("sh")
@@ -238,9 +260,14 @@ pub(super) fn up(opts: &MasqueOptions<'_>) -> i32 {
         Err(e) => return fail(&e),
     };
     let cfg_path = masque_route::daemon_config_path(opts.config);
+    let desired_json = match masque_route::daemon_config_json(&cfg) {
+        Ok(s) => s,
+        Err(e) => return fail(&e.to_string()),
+    };
     let commands = masque_route::render_up_commands(&cfg, &wan_dev(), &wan_gw());
     if !opts.apply {
         println!("# {MASQUE_INIT} start; ждём {}", cfg.dev);
+        println!("# перед стартом: обеспечить /dev/net/tun из /proc/misc");
         if opts.port.is_some() {
             println!("# --apply пересохранит {cfg_path} с портом {}", cfg.port);
         }
@@ -248,6 +275,25 @@ pub(super) fn up(opts: &MasqueOptions<'_>) -> i32 {
             println!("{cmd}");
         }
         return 0;
+    }
+    // Ручной `up` после перезагрузки может работать без init-скрипта: узел
+    // /dev/net/tun тогда не создан, и демон падает с ENOENT до подъёма TUN.
+    let misc = std::fs::read_to_string("/proc/misc").unwrap_or_default();
+    for cmd in warp::masque_tun::render_ensure_tun_node(&misc) {
+        let _ = run_shell(&cmd);
+    }
+    // Демон читает конфиг только на старте. После `register` токен на сервере
+    // уже новый, а процесс может ещё держать старый — такой CONNECT умирает.
+    // Проверяем ДО записи конфига, иначе `save` сам сделает файл «новее».
+    let old_cfg = std::fs::read_to_string(&cfg_path).ok();
+    let pid = daemon_pid();
+    let stale = masque_route::needs_daemon_restart(
+        pid.is_some(),
+        old_cfg.as_deref() != Some(desired_json.as_str()),
+        pid.is_some_and(|p| config_newer_than_process(&cfg_path, p)),
+    );
+    if stale {
+        let _ = run_shell(&format!("{MASQUE_INIT} stop"));
     }
     // Порт из CLI должен уйти и в демона: пересохраняем конфиг (0600).
     if let Err(e) = masque_route::save_daemon_config(&cfg_path, &cfg) {
@@ -376,13 +422,7 @@ fn status(opts: &MasqueOptions<'_>) -> i32 {
         std::fs::read_to_string(masque_watchdog::state_path(opts.config)).unwrap_or_default();
     let state: serde_json::Value =
         serde_json::from_str(&state_text).unwrap_or(serde_json::Value::Null);
-    let pid = Process::new("sh")
-        .arg("-c")
-        .arg("pidof hiawan-masque 2>/dev/null | awk '{print $1}'")
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .and_then(|s| s.trim().parse::<u32>().ok());
+    let pid = daemon_pid();
     let routes = Process::new("sh")
         .arg("-c")
         .arg(format!(

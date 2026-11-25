@@ -18,6 +18,20 @@ start_service() {
     mkdir -p /run/hiawan
     chmod 0700 /run/hiawan
 
+    # kmod-tun регистрирует misc-устройство, но на 일부 сборках 25.12 узел
+    # /dev/net/tun не создаётся hotplug'ом. Без него демон падает с ENOENT.
+    if command -v modprobe >/dev/null 2>&1; then
+        modprobe tun 2>/dev/null || true
+    fi
+    local minor
+    minor=$(awk '$2 == "tun" { print $1; exit }' /proc/misc 2>/dev/null)
+    [ -n "$minor" ] || minor=200
+    mkdir -p /dev/net
+    if [ ! -c /dev/net/tun ]; then
+        mknod /dev/net/tun c 10 "$minor" 2>/dev/null || true
+    fi
+    [ -c /dev/net/tun ] && chmod 0666 /dev/net/tun
+
     procd_open_instance
     procd_set_param command "$PROG" run --config "$cfg"
     procd_set_param respawn 3600 5 5

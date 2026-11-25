@@ -37,6 +37,13 @@ start_service() {
     procd_close_instance
 
     # Восстановление ip rule / nftables после старта (в т.ч. после firewall restart).
+    # `queue num 0 bypass` требует загруженных nfnetlink_queue/nft_queue: без них
+    # nft падает eval-ошибкой, которую легко принять за синтаксис ruleset.
+    if command -v modprobe >/dev/null 2>&1; then
+        modprobe nfnetlink_queue 2>/dev/null || true
+        modprobe nft_queue 2>/dev/null || true
+        modprobe tun 2>/dev/null || true
+    fi
     if [ -x /usr/bin/hiawan-ctl ]; then
         /usr/bin/hiawan-ctl emit-nft | nft -f - 2>/dev/null || true
     fi
@@ -49,8 +56,18 @@ stop_service() {
 }
 
 reload_service() {
-    stop_service
-    start_service
+    # Перечитать спеку без перезапуска демона: плагины и tuntables сохраняют
+    # состояние, WARP/MASQUE применяется тем же SIGHUP-путём.
+    local pid
+    pid=$(pidof hiawan-steerd 2>/dev/null | awk '{print $1}')
+    if [ -n "$pid" ]; then
+        kill -HUP "$pid" 2>/dev/null || true
+    elif [ -x /usr/bin/hiawan-ctl ]; then
+        /usr/bin/hiawan-ctl apply >/dev/null 2>&1 || true
+    else
+        stop_service
+        start_service
+    fi
 }
 
 service_triggers() {

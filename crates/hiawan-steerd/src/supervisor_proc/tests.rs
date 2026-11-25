@@ -44,6 +44,21 @@ fn kill_process_group_nonexistent_fails() {
 }
 
 #[test]
+fn wait_ready_detects_marker_and_timeout() {
+    let name = format!("ready{}", std::process::id());
+    let dir = crate::plugins::plugin_work_dir(&name);
+    let path = crate::plugins::plugin_ready_path(&name);
+    let _ = std::fs::remove_file(&path);
+    assert!(!wait_ready(&name, 60));
+    if std::fs::create_dir_all(&dir).is_ok() {
+        std::fs::write(&path, "1").unwrap();
+        assert!(wait_ready(&name, 60));
+        let _ = std::fs::remove_file(&path);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn spawn_plugin_fails_or_spawns_child() {
     // spawn_plugin пытается создать /run/hiawan/plugins/<name>. В среде без прав
     // на /run вернёт Err (и не сделает fork) — это основной тестируемый путь.

@@ -21,6 +21,8 @@ pub const PLUGIN_RUN_BASE: &str = "/run/hiawan/plugins";
 pub const DEFAULT_SPEC_PATH: &str = "/etc/hiawan/spec.json";
 pub const RESPAWN_BACKOFF_MS: [u64; 5] = [1000, 2000, 4000, 8000, 30_000];
 pub const STOP_TIMEOUT_MS: u64 = 3000;
+/// Максимум ожидания маркера готовности после fork/exec плагина.
+pub const READY_TIMEOUT_MS: u64 = 2000;
 pub const RSS_LIMIT_KB: u64 = 5120;
 pub const RLIMIT_AS_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -234,6 +236,12 @@ fn config_json_text(cfg: &Value) -> String {
 /// Удалить сокет плагина после остановки (best-effort).
 pub fn cleanup_plugin_socket(name: &str) {
     let _ = fs::remove_file(plugin_socket_path(name));
+    let _ = fs::remove_file(plugin_ready_path(name));
+}
+
+/// Маркер готовности плагина (создаётся самим плагином через SDK).
+pub fn plugin_ready_path(name: &str) -> PathBuf {
+    PathBuf::from(format!("{}.ready", plugin_socket_path(name).display()))
 }
 
 /// Задержка перед перезапуском по числу последовательных неудач (0-based).

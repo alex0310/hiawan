@@ -38,6 +38,16 @@ pub fn render_apply_request() -> String {
     String::from("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"apply\"}")
 }
 
+/// `hiawan-ctl tunnel <up|down|status>` → control-plane демона.
+pub fn render_tunnel_request(action: crate::cli::TunnelAction) -> String {
+    let method = match action {
+        crate::cli::TunnelAction::Up => "warp.up",
+        crate::cli::TunnelAction::Down => "warp.down",
+        crate::cli::TunnelAction::Status => "status",
+    };
+    std::format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"{method}\"}}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,5 +102,21 @@ mod tests {
         assert_eq!(v["method"], "apply");
         assert_eq!(v["jsonrpc"], "2.0");
         assert_eq!(v["id"], 1);
+    }
+
+    #[test]
+    fn tunnel_requests_are_json_rpc() {
+        use crate::cli::TunnelAction;
+        for (action, method) in [
+            (TunnelAction::Up, "warp.up"),
+            (TunnelAction::Down, "warp.down"),
+            (TunnelAction::Status, "status"),
+        ] {
+            let r = render_tunnel_request(action);
+            let v: serde_json::Value = serde_json::from_str(&r).unwrap();
+            assert_eq!(v["method"], method);
+            assert_eq!(v["jsonrpc"], "2.0");
+            assert_eq!(v["id"], 1);
+        }
     }
 }

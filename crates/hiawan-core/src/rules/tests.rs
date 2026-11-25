@@ -5,6 +5,7 @@ use alloc::string::ToString;
 
 const TEMPLATE: &str = include_str!("../../../../etc/nftables.d/hiawan.nft");
 const C_HEADER: &str = include_str!("../../../../include/hiawan_mark.h");
+const UAPI_HEADER: &str = include_str!("../../../../include/hiawan_uapi.h");
 
 fn generated() -> String {
     render_nftables(&DEFAULT_NFT)
@@ -108,6 +109,111 @@ fn step1_drop_step2_classify_step3_translate_are_exact() {
 }
 
 #[test]
+fn tunnel_socket_mark_bypasses_classification_in_both_chains() {
+    let g = generated();
+    let tunnel = format!(
+        "meta mark & {} != 0 accept",
+        hex(mark::HIAWAN_TUNNEL_SOCKET_FWMARK)
+    );
+    let analyzed = format!("meta mark & {} != 0 accept", hex(mark::HIAWAN_BYPASS_BIT));
+    let queue = "ct mark & 0x10000000 == 0 queue num 0 bypass";
+    assert_eq!(
+        g.matches(&tunnel).count(),
+        2,
+        "SO_MARK 0x8000 в обоих хуках"
+    );
+    assert_eq!(g.matches(&analyzed).count(), 2, "bypass-бит в обоих хуках");
+    // accept обязан стоять ДО queue: иначе QUIC-сокет MASQUE получает
+    // route_id=1 и его пакеты уходят в table 101/TUN обратно в туннель.
+    for chain in ["prerouting", "output"] {
+        let start = g.find(&format!("chain {chain} {{")).unwrap();
+        let end = g[start..].find("    }").unwrap() + start;
+        let body = &g[start..end];
+        let accept = body.find(&tunnel).unwrap();
+        assert!(accept < body.find(queue).unwrap(), "chain {chain}");
+    }
+    assert_eq!(mark::HIAWAN_TUNNEL_SOCKET_FWMARK, 0x0000_8000);
+    assert_eq!(
+        mark::HIAWAN_TUNNEL_SOCKET_FWMARK & mark::HIAWAN_MARK_MASK,
+        0,
+        "SO_MARK не должен задевать биты Hiawan/zapret2"
+    );
+}
+
+#[test]
+fn output_chain_bypasses_router_traffic_before_pbr_translation() {
+    let g = generated();
+    let clear_and_bypass = format!(
+        "meta mark set (meta mark & {}) | {}",
+        hex(mark::HIAWAN_FWMARK_KEEP_MASK),
+        hex(mark::HIAWAN_BYPASS_BIT)
+    );
+    // Бит Bypass (28) уже входит в keep-маску, OR делает намерение явным.
+    assert_eq!(mark::HIAWAN_LOCAL_OUTPUT_FWMARK, 0xFF00_FFFF);
+    assert_eq!(
+        hex(mark::HIAWAN_LOCAL_OUTPUT_FWMARK),
+        hex(mark::HIAWAN_FWMARK_KEEP_MASK | mark::HIAWAN_BYPASS_BIT)
+    );
+    assert_eq!(
+        g.matches(&clear_and_bypass).count(),
+        2,
+        "prerouting + output"
+    );
+    let out = g.find("chain output {").unwrap();
+    let out_end = g[out..].find("    }").unwrap() + out;
+    let out_body = &g[out..out_end];
+    let ct_bypass = format!(
+        "ct mark set (ct mark & {}) | {}",
+        hex(mark::HIAWAN_FWMARK_KEEP_MASK),
+        hex(mark::HIAWAN_BYPASS_BIT)
+    );
+    let ct_guard = out_body.find(&ct_bypass).expect("ct mark bypass в output");
+    let meta_guard = out_body.find(&clear_and_bypass).unwrap();
+    let accept = out_body[meta_guard..]
+        .find("accept")
+        .expect("accept после сброса меток")
+        + meta_guard;
+    let translate = out_body
+        .find("meta mark set meta mark & 0xff00ffff")
+        .expect("шаг 3");
+    assert!(ct_guard < meta_guard, "ct mark до fwmark");
+    assert!(accept < out_body.len());
+    assert!(g.contains("Step 1d - Router-originated traffic"));
+    // Шаг 3 после accept в output — недостижим, но остаётся для prerouting.
+    assert!(translate > accept, "accept в output раньше шага 3");
+    let queue = out_body.find("queue num 0 bypass").unwrap();
+    assert!(translate < queue, "шаг 3 до NFQUEUE и в output");
+}
+
+#[test]
+fn local_delivery_is_excluded_before_classification() {
+    let g = generated();
+    let pre = g.find("chain prerouting {").unwrap();
+    let pre_end = g[pre..].find("    }").unwrap() + pre;
+    let pre_body = &g[pre..pre_end];
+    let guard = pre_body
+        .find("fib daddr type local")
+        .expect("входящий трафик к own IP");
+    let queue = pre_body.find("queue num 0 bypass").unwrap();
+    let translate = pre_body
+        .find("meta mark set meta mark & 0xff00ffff")
+        .unwrap();
+    assert!(guard < queue, "local delivery до NFQUEUE");
+    assert!(guard < translate, "local delivery до шага 3");
+    assert!(
+        translate < queue,
+        "шаг 3 до NFQUEUE (иначе fwmark не ставится)"
+    );
+    let default_route = pre_body
+        .find("Step 3a - default route BEFORE queue")
+        .expect("default-route правило");
+    assert!(default_route < queue, "default route до NFQUEUE");
+    assert!(pre_body.contains("accept"));
+    assert_eq!(pre_body.matches("fib daddr type local").count(), 1);
+    assert!(g.contains("Step 1e - Local delivery"));
+}
+
+#[test]
 fn masks_come_from_mark_module_not_hardcoded() {
     let g = generated();
     for value in [
@@ -137,6 +243,7 @@ fn custom_config_changes_table_priority_and_queue() {
             num: 9,
             bypass: false,
         },
+        default_route_id: mark::route_id(mark::fwmark_for_route(1)),
     };
     let g = render_nftables(&cfg);
     assert!(g.contains("table inet hiawan_test {"));
@@ -150,6 +257,7 @@ fn kmod_stub_produces_comment_instead_of_queue() {
         table: "hiawan",
         priority: "mangle",
         classify: ClassifyTarget::KernelModule { name: "k" },
+        default_route_id: 1,
     };
     let g = render_nftables(&cfg);
     assert!(g.contains("kmod hook: k"));
@@ -227,6 +335,14 @@ fn c_header_constants_match_rust_single_source_of_truth() {
         ("HIAWAN_TAG_MASK", mark::HIAWAN_TAG_MASK),
         ("HIAWAN_BYPASS_BIT", mark::HIAWAN_BYPASS_BIT),
         ("HIAWAN_DROP_BIT", mark::HIAWAN_DROP_BIT),
+        (
+            "HIAWAN_TUNNEL_SOCKET_FWMARK",
+            mark::HIAWAN_TUNNEL_SOCKET_FWMARK,
+        ),
+        (
+            "HIAWAN_LOCAL_OUTPUT_FWMARK",
+            mark::HIAWAN_LOCAL_OUTPUT_FWMARK,
+        ),
     ] {
         let define = format!("#define {} 0x{:08X}u", name, value);
         assert!(C_HEADER.contains(&define), "нет строки: {define}");
@@ -241,6 +357,10 @@ fn c_header_constants_match_rust_single_source_of_truth() {
     )));
     assert!(C_HEADER.contains("hiawan_apply_mark"));
     assert!(C_HEADER.contains(&"0xFF00FFFFu".to_string()));
+    assert!(UAPI_HEADER.contains(&format!(
+        "#define HIAWAN_TUNNEL_SOCKET_FWMARK {:#010x}u",
+        mark::HIAWAN_TUNNEL_SOCKET_FWMARK
+    )));
 }
 
 #[test]
@@ -283,7 +403,9 @@ fn ruleset_with_sets_keeps_original_steps_and_adds_fast_path() {
 fn fast_path_comes_before_classification_queue() {
     let g = render_nftables_with_sets(&DEFAULT_NFT, 2);
     let a = g.find("# Step 0 - DNS fast-path").unwrap();
-    let b = g.find("ct mark & 0x10000000 == 0").unwrap();
+    let b = g
+        .find("ct mark & 0x10000000 == 0 queue num 0 bypass")
+        .unwrap();
     assert!(a < b, "fast-path должен выставить Bypass до NFQUEUE");
     assert!(g.contains("| 0x00020000"));
 }

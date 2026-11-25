@@ -44,6 +44,14 @@ fn parses_defaults_and_status() {
         parse_request(r#"{"method":"apply"}"#).unwrap(),
         ControlRequest::Apply
     );
+    assert_eq!(
+        parse_request(r#"{"method":"warp.up"}"#).unwrap(),
+        ControlRequest::WarpUp
+    );
+    assert_eq!(
+        parse_request(r#"{"method":"warp.down"}"#).unwrap(),
+        ControlRequest::WarpDown
+    );
     let req = parse_request(r#"{"method":"get_logs","params":{"min_level":0}}"#).unwrap();
     assert_eq!(
         req,
@@ -93,13 +101,59 @@ fn logs_response_is_valid_json_and_filtered() {
 
 #[test]
 fn status_and_error_responses_are_json_rpc() {
-    let s = render_status_response(true, 7, "127.0.0.1:9842", 2);
+    let plugins = vec![PluginStatusView {
+        name: "dnsd".into(),
+        state: "running".into(),
+        pid: Some(42),
+        generation: 3,
+        failures: 0,
+        rss_kb: Some(680),
+        ready: true,
+    }];
+    let fptn = FptnStatusView {
+        phase: "connected".into(),
+        tun: Some("fptn0".into()),
+    };
+    let warp = WarpStatusView {
+        enabled: true,
+        transport: "masque".into(),
+        config: "/run/hiawan/mq.json".into(),
+        state: "up".into(),
+        error: String::new(),
+        updated_ms: 15,
+    };
+    let s = render_status_response(&StatusView {
+        genl_ready: true,
+        dns_cache_len: 7,
+        metrics_listen: "127.0.0.1:9842",
+        log_dropped: 2,
+        generation: Some(3),
+        degraded: false,
+        plugins: &plugins,
+        fptn: &fptn,
+        warp: &warp,
+    });
     let v: Value = serde_json::from_str(&s).unwrap();
     assert_eq!(v["result"]["genl_ready"], true);
     assert_eq!(v["result"]["dns_cache_entries"], 7);
     assert_eq!(v["result"]["metrics_listen"], "127.0.0.1:9842");
     assert_eq!(v["result"]["logs_dropped"], 2);
     assert_eq!(v["result"]["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(v["result"]["generation"], 3);
+    assert_eq!(v["result"]["degraded"], false);
+    assert_eq!(v["result"]["plugins"][0]["ready"], true);
+    assert_eq!(v["result"]["fptn"]["phase"], "connected");
+    assert_eq!(v["result"]["warp"]["state"], "up");
+    assert_eq!(v["result"]["warp"]["transport"], "masque");
+    assert!(v["result"]["warp"]["config"]
+        .as_str()
+        .unwrap()
+        .contains("/run/"));
+
+    let wr = render_warp_response(true, "up", "applied");
+    let v: Value = serde_json::from_str(&wr).unwrap();
+    assert_eq!(v["result"]["ok"], true);
+    assert_eq!(v["result"]["state"], "up");
 
     let a = render_apply_response(true, Some(42), false, "applied");
     let v: Value = serde_json::from_str(&a).unwrap();
@@ -117,6 +171,52 @@ fn status_and_error_responses_are_json_rpc() {
     let v: Value = serde_json::from_str(&e).unwrap();
     assert_eq!(v["error"]["code"], -32600);
     assert!(v["error"]["message"].as_str().unwrap().contains("JSON"));
+}
+
+#[test]
+fn runtime_metrics_expose_process_state_without_secrets() {
+    let plugins = vec![
+        PluginStatusView {
+            name: "dnsd\" /x".into(),
+            state: "running".into(),
+            pid: Some(42),
+            generation: 1,
+            failures: 2,
+            rss_kb: None,
+            ready: true,
+        },
+        PluginStatusView {
+            name: "fptn".into(),
+            state: "backoff".into(),
+            pid: None,
+            generation: 1,
+            failures: 3,
+            rss_kb: None,
+            ready: false,
+        },
+    ];
+    let fptn = FptnStatusView {
+        phase: "failed".into(),
+        tun: None,
+    };
+    let warp = WarpStatusView {
+        enabled: true,
+        transport: "masque".into(),
+        config: "/run/private/profile.json".into(),
+        state: "up".into(),
+        error: "token=SECRET".into(),
+        updated_ms: 1,
+    };
+    let text = render_runtime_metrics(&plugins, &fptn, &warp);
+    assert!(text.contains("hiawan_plugin_running{name=\"dnsd___x\"} 1"));
+    assert!(text.contains("hiawan_plugin_ready{name=\"fptn\"} 0"));
+    assert!(text.contains("hiawan_plugin_failures{name=\"fptn\"} 3"));
+    assert!(text.contains("hiawan_fptn_running 0"));
+    assert!(text.contains("hiawan_warp_enabled 1"));
+    assert!(text.contains("hiawan_warp_up 1"));
+    assert!(text.contains("# TYPE hiawan_plugin_running gauge"));
+    assert!(!text.contains("SECRET"));
+    assert!(!text.contains("/run/private"));
 }
 
 #[test]

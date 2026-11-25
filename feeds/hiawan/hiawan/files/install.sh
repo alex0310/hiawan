@@ -29,13 +29,17 @@ done
 case "$MGR" in
     apk)
         apk add --allow-untrusted "$PKG_DIR"/hiawan-steerd_*_"$ARCH".apk \
-            "$PKG_DIR"/hiawan-ctl_*_"$ARCH".apk
+            "$PKG_DIR"/hiawan-ctl_*_"$ARCH".apk \
+            "$PKG_DIR"/hiawan-plugin-dnsd_*_"$ARCH".apk \
+            "$PKG_DIR"/hiawan-plugin-fptn_*_"$ARCH".apk
         [ -f "$PKG_DIR"/kmod-hiawan_*_"$ARCH".apk ] && \
             apk add --allow-untrusted "$PKG_DIR"/kmod-hiawan_*_"$ARCH".apk || true
         ;;
     opkg)
         opkg install "$PKG_DIR"/hiawan-steerd_*_"$ARCH".ipk \
-            "$PKG_DIR"/hiawan-ctl_*_"$ARCH".ipk
+            "$PKG_DIR"/hiawan-ctl_*_"$ARCH".ipk \
+            "$PKG_DIR"/hiawan-plugin-dnsd_*_"$ARCH".ipk \
+            "$PKG_DIR"/hiawan-plugin-fptn_*_"$ARCH".ipk
         [ -f "$PKG_DIR"/kmod-hiawan_*_"$ARCH".ipk ] && \
             opkg install "$PKG_DIR"/kmod-hiawan_*_"$ARCH".ipk || true
         ;;

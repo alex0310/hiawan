@@ -176,10 +176,6 @@ impl FptnRuntime {
             fwmark,
             sni: cfg.sni,
             preferred_server: cfg.preferred_server,
-            enable_split_tunnel: cfg.enable_split_tunnel,
-            split_tunnel_mode: cfg.split_tunnel_mode,
-            split_tunnel_domains_file: cfg.split_tunnel_domains_file,
-            exclude_tunnel_networks: cfg.exclude_tunnel_networks,
         };
         match self.client.send_start(&params) {
             Ok(id) => {

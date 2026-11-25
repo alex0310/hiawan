@@ -26,6 +26,7 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = config::load_config(&cfg_path)?;
     let fwd = forwarder::Forwarder::new(cfg, env.dns_sock);
     let sock = fwd.bind()?;
+    hiawan_plugin_sdk::ready::mark_ready(&env.plugin_sock)?;
     eprintln!(
         "plugin-dnsd: listening on {}",
         sock.local_addr().unwrap_or(fwd.cfg.listen)

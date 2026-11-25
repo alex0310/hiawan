@@ -102,6 +102,12 @@ pub enum Command {
     },
     /// Перечитать и применить спеку плагинов через control-сокет steerd.
     Apply,
+    /// Статус/подъём/опускание туннеля через демона.
+    Tunnel {
+        action: TunnelAction,
+    },
+    /// Машиночитаемая схема spec.json (JSON Schema 2020-12).
+    SpecSchema,
     /// Добавить DNS upstream в spec.json (URI раскладывается в структурированные поля).
     UpstreamAdd {
         uri: String,
@@ -424,6 +430,19 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
                 endpoint_ip,
             }
         }
+        "tunnel" => {
+            let sub = a
+                .take_first()
+                .ok_or(CliError::MissingArg("tunnel <action>"))?;
+            let action = TunnelAction::parse(&sub)
+                .ok_or_else(|| CliError::UnknownCommand(format!("tunnel {sub}")))?;
+            a.finish("tunnel")?;
+            Command::Tunnel { action }
+        }
+        "spec-schema" => {
+            a.finish("spec-schema")?;
+            Command::SpecSchema
+        }
         "emu" => {
             let sub = a.take_first().ok_or(CliError::MissingArg("emu <action>"))?;
             let action = EmuAction::parse(&sub)
@@ -450,8 +469,10 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
 
 mod help;
 mod report;
+mod tunnel;
 pub use help::usage;
 pub use report::*;
+pub use tunnel::TunnelAction;
 
 mod curl;
 pub use curl::*;
@@ -462,3 +483,7 @@ mod tests;
 #[cfg(test)]
 #[path = "cli/tests_masque.rs"]
 mod tests_masque;
+
+#[cfg(test)]
+#[path = "cli/tests_tunnel.rs"]
+mod tests_tunnel;

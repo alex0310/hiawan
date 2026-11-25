@@ -3,6 +3,7 @@
 //! Одна ответственность: детерминированный текст конфигурации, собранный
 //! **только** из констант `mark.rs` — никаких «зашитых» чисел в строках.
 
+use crate::dns_cache::ROUTE_ID_WARP;
 use crate::mark;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -43,6 +44,10 @@ pub struct NftConfig {
     /// `mangle` = -150: до routing decision.
     pub priority: &'static str,
     pub classify: ClassifyTarget,
+    /// Маршрут для ещё неклассифицированных пакетов. Его нужно выставить
+    /// ДО `queue`: после verdict NFQUEUE продолжает со следующего хука,
+    /// поэтому правила после `queue` для текущего пакета не выполняются.
+    pub default_route_id: u8,
 }
 
 pub const DEFAULT_NFT: NftConfig = NftConfig {
@@ -52,6 +57,7 @@ pub const DEFAULT_NFT: NftConfig = NftConfig {
         num: 0,
         bypass: true,
     },
+    default_route_id: ROUTE_ID_WARP,
 };
 
 /// Декларативное правило PBR (ip rule / rtnetlink RTM_*RULE).
@@ -128,7 +134,13 @@ fn hex(value: u32) -> String {
     format!("{:#010x}", value)
 }
 
-fn chain_body(config: &NftConfig, hook: &str, chain_type: &str) -> Vec<String> {
+fn chain_body(
+    config: &NftConfig,
+    hook: &str,
+    chain_type: &str,
+    local_output: bool,
+    local_input: bool,
+) -> Vec<String> {
     let drop = hex(mark::HIAWAN_DROP_BIT);
     let bypass = hex(mark::HIAWAN_BYPASS_BIT);
     let keep = hex(mark::HIAWAN_FWMARK_KEEP_MASK);
@@ -144,13 +156,60 @@ fn chain_body(config: &NftConfig, hook: &str, chain_type: &str) -> Vec<String> {
         "        # Step 1 - Drop / Reject Flag (bit 31): drop before any work".to_string(),
         format!("        ct mark & {} != 0 drop", drop),
         String::new(),
+    ];
+    if local_input {
+        // Входящие пакеты к любому адресу роутера (LAN, WAN, loopback) не
+        // должны классифицироваться PBR. Иначе SYN на SSH/LuCI и — что привело
+        // к завису — QUIC-ответы MASQUE на WAN-IP уходят в table 101/TUN.
+        // `fib` проверяет тип dst по main table, поэтому динамический WAN-IP
+        // не нужно прописывать вручную; .mark намеренно не используется.
+        lines.extend(alloc::vec![
+            "        # Step 1e - Local delivery: router's own IPs (LAN/WAN/loopback)".to_string(),
+            "        # QUIC replies to the router's WAN address must not re-enter the TUN"
+                .to_string(),
+            format!(
+                "        fib daddr type local meta mark set (meta mark & {}) | {} accept",
+                keep, bypass
+            ),
+            String::new(),
+        ]);
+    }
+    if local_output {
+        // Главное защитное правило: локальные ответы (SSH/LuCI/DNS/dnsmasq)
+        // остаются в main table даже если ct mark содержит route_id=1.
+        // `accept` в type route останавливает шаг 3 до копирования route-битов.
+        lines.extend(alloc::vec![
+            "        # Step 1d - Router-originated traffic: never PBR into tunnels".to_string(),
+            "        # Management (SSH/LuCI/DNS) must survive any spec default".to_string(),
+            // ct mark разделяется обеими сторонами соединения: без этого
+            // QUIC-ответ MASQUE приходит в prerouting с route_id=1 и уходит
+            // обратно в TUN. Сохраняем чужие биты (в т.ч. desync_mark zapret2).
+            format!("        ct mark set (ct mark & {}) | {}", keep, bypass),
+            format!("        meta mark set (meta mark & {}) | {}", keep, bypass),
+            "        accept".to_string(),
+            String::new(),
+        ]);
+    }
+    lines.extend(alloc::vec![
         "        # Step 1b - Socket bypass (SO_MARK): local probes/control bypass interception"
             .to_string(),
         format!("        meta mark & {} != 0 accept", bypass),
         String::new(),
-        "        # Step 2 - Classification: only unanalyzed connections".to_string(),
-        format!("        ct mark & {} == 0 {}", bypass, classify),
+        // WARP/WG/MASQUE ставят SO_MARK 0x8000 на свой UDP-сокет. Без этого
+        // правила стеerd классифицирует его как обычный cache-miss и даёт
+        // route_id=1; пакет уходит в table 101 (TUN) и заворачивается в сам
+        // себя. Младшие 16 бит не изменяем: только читаем и делаем accept.
+        "        # Step 1c - Tunnel socket (SO_MARK 0x8000): never steer tunnel into itself"
+            .to_string(),
+        format!(
+            "        meta mark & {} != 0 accept",
+            hex(mark::HIAWAN_TUNNEL_SOCKET_FWMARK)
+        ),
         String::new(),
+        // ВАЖНО: Step 3 ДОЛЖЕН быть до Step 2. После `queue` ядро продолжает
+        // со следующего хука, а не со следующего правила: всё, что стоит после
+        // NFQUEUE, для первого пакета потока не выполняется. Поэтому копируем
+        // маршрутные биты в fwmark заранее.
         "        # Step 3 - copy ONLY routing bits from ctmark into fwmark".to_string(),
         // Linux 6.12 / nftables (OpenWrt 25.12) can reject expressions that mix
         // `meta mark` and `ct mark` sources in one RHS (EOPNOTSUPP). Clear route
@@ -158,7 +217,7 @@ fn chain_body(config: &NftConfig, hook: &str, chain_type: &str) -> Vec<String> {
         // (0x0F000000) bits, then OR in each route bit from ctmark separately
         // (ct mark in match, meta mark in action) — no cross-register RHS.
         format!("        meta mark set meta mark & {}", keep),
-    ];
+    ]);
     // Route ID occupies 8 bits at shift 16 (0x00FF0000). Copy bit-by-bit so we
     // never read ct mark and meta mark in the same RHS expression.
     let mut bit: u32 = 1 << mark::HIAWAN_ROUTE_SHIFT;
@@ -173,6 +232,27 @@ fn chain_body(config: &NftConfig, hook: &str, chain_type: &str) -> Vec<String> {
     }
     // Keep the full route mask referenced for generator-contract tests/docs.
     let _ = route;
+    if local_input && config.default_route_id != 0 {
+        // Первый пакет нового потока ещё не имеет вердикта, поэтому ct mark
+        // пуст. Без этого правила он ушёл бы в main table даже при policy
+        // default = WARP. После вердикта выставляется Bypass, и Rule 3a
+        // перестаёт действовать: явные direct-решения движка сохраняются.
+        lines.extend(alloc::vec![
+            String::new(),
+            "        # Step 3a - default route BEFORE queue (queued packets skip the rest)"
+                .to_string(),
+            format!(
+                "        ct mark & {} == 0 meta mark set meta mark | {}",
+                bypass,
+                hex(mark::fwmark_for_route(config.default_route_id))
+            ),
+        ]);
+    }
+    lines.extend(alloc::vec![
+        String::new(),
+        "        # Step 2 - Classification: only unanalyzed connections".to_string(),
+        format!("        ct mark & {} == 0 {}", bypass, classify),
+    ]);
     lines.push("    }".to_string());
     lines
 }
@@ -196,11 +276,10 @@ pub fn render_nftables(config: &NftConfig) -> String {
         String::new(),
         format!("table inet {} {{", config.table),
     ];
-    lines.extend(chain_body(config, "prerouting", "type filter"));
+    lines.extend(chain_body(config, "prerouting", "type filter", false, true));
     lines.push(String::new());
-    lines.extend(chain_body(config, "output", "type route"));
+    lines.extend(chain_body(config, "output", "type route", true, false));
     lines.push("}".to_string());
-    lines.push(String::new());
     lines.join("\n")
 }
 

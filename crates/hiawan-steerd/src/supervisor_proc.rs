@@ -1,12 +1,15 @@
 //! Низкоуровневые операции с процессами плагинов: spawn/kill/wait helpers.
 //! Отдельный модуль для соблюдения лимита размера файлов и изоляции unsafe.
 
-use crate::plugins::{plugin_env, plugin_exec_path, plugin_work_dir, RLIMIT_AS_BYTES};
+use crate::plugins::{
+    plugin_env, plugin_exec_path, plugin_ready_path, plugin_work_dir, RLIMIT_AS_BYTES,
+};
 use crate::supervisor::SupervisorConfig;
 use std::ffi::CString;
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, Instant};
 
 /// Формат кода завершения для логов.
 pub fn exit_code(status: i32) -> String {
@@ -44,6 +47,22 @@ fn env_cstring(pair: &(String, String)) -> Option<CString> {
 
 fn c_char_ptr(s: &CString) -> *const libc::c_char {
     s.as_ptr()
+}
+
+/// Дождаться маркера готовности плагина. Возвращает true, если плагин
+/// успел проинициализировать UDS/config за отведённое время.
+pub fn wait_ready(name: &str, timeout_ms: u64) -> bool {
+    let path = plugin_ready_path(name);
+    let started = Instant::now();
+    loop {
+        if path.exists() {
+            return true;
+        }
+        if started.elapsed().as_millis() >= timeout_ms as u128 {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Запуск плагина: fork + setsid + setrlimit(RLIMIT_AS) + chdir + execve.

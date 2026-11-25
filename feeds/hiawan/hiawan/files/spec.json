@@ -1,0 +1,7 @@
+{
+  "version": 2,
+  "lan": { "devices": ["br-lan"] },
+  "outputs": { "direct": { "kind": "direct" } },
+  "rules": [ { "name": "all", "out": "direct" } ],
+  "masque": { "enabled": false, "config": "/etc/hiawan/warp-masque.json" }
+}

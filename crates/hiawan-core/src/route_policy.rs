@@ -70,7 +70,7 @@ impl RoutePolicy {
         RoutePolicy {
             domains: BTreeMap::new(),
             default_route_id,
-            direct_networks: Vec::new(),
+            direct_networks: Self::builtin_direct_networks(),
         }
     }
 
@@ -83,9 +83,32 @@ impl RoutePolicy {
         self.default_route_id = route_id;
     }
 
-    /// Сети, которые всегда идут в основную таблицу, а не через туннель.
+    /// Дополнительные сети, которые всегда идут в основную таблицу. Встроенные
+    /// локальные сети добавляются один раз в `new()` и сохраняются при apply.
     pub fn set_direct_networks(&mut self, networks: Vec<Cidr>) {
-        self.direct_networks = networks;
+        self.direct_networks.extend(networks);
+    }
+
+    /// Локальные/приватные сети: их маршрутизация в туннель означает потерю
+    /// управления роутером и LAN→LAN-связи. Действуют независимо от спеки.
+    fn builtin_direct_networks() -> Vec<Cidr> {
+        let mut loopback6 = [0u8; 16];
+        loopback6[15] = 1;
+        let mut link_local6 = [0u8; 16];
+        link_local6[..2].copy_from_slice(&[0xfe, 0x80]);
+        let mut unique_local6 = [0u8; 16];
+        unique_local6[0] = 0xfc;
+        alloc::vec![
+            Cidr::new_v4([127, 0, 0, 0], 8),
+            Cidr::new_v4([10, 0, 0, 0], 8),
+            Cidr::new_v4([172, 16, 0, 0], 12),
+            Cidr::new_v4([192, 168, 0, 0], 16),
+            Cidr::new_v4([169, 254, 0, 0], 16),
+            Cidr::new_v4([100, 64, 0, 0], 10),
+            Cidr::new_v6(loopback6, 128),
+            Cidr::new_v6(link_local6, 10),
+            Cidr::new_v6(unique_local6, 7),
+        ]
     }
 
     /// `Some(DIRECT_ROUTE_ID)`, если адрес попадает в сеть-исключение.
@@ -237,9 +260,30 @@ mod tests {
         let mut p = RoutePolicy::new(1);
         p.set_direct_networks(Vec::from([Cidr::new_v4([192, 168, 0, 0], 16)]));
         assert_eq!(p.route_id_for_addr(&IpAddr::V4([192, 168, 10, 1])), Some(0));
-        assert_eq!(p.route_id_for_addr(&IpAddr::V4([10, 0, 0, 1])), None);
+        // Встроенные локальные сети действуют даже без FPTN split-tunnel.
+        assert_eq!(p.route_id_for_addr(&IpAddr::V4([10, 0, 0, 1])), Some(0));
         p.set_default_route(2);
         assert_eq!(p.default_route_id(), 2);
+    }
+
+    #[test]
+    fn builtin_local_networks_survive_empty_spec_and_apply() {
+        let mut p = RoutePolicy::new(1);
+        for ip in [
+            IpAddr::V4([127, 0, 0, 1]),
+            IpAddr::V4([192, 168, 1, 1]),
+            IpAddr::V4([172, 16, 0, 1]),
+            IpAddr::V4([169, 254, 1, 1]),
+            IpAddr::V4([100, 64, 0, 1]),
+        ] {
+            assert_eq!(p.route_id_for_addr(&ip), Some(0), "{ip:?}");
+        }
+        let mut lo6 = [0u8; 16];
+        lo6[15] = 1;
+        assert_eq!(p.route_id_for_addr(&IpAddr::V6(lo6)), Some(0));
+        assert_eq!(p.route_id_for_addr(&IpAddr::V4([8, 8, 8, 8])), None);
+        p.set_direct_networks(Vec::new());
+        assert_eq!(p.route_id_for_addr(&IpAddr::V4([192, 168, 1, 1])), Some(0));
     }
 
     #[test]

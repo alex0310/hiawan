@@ -27,6 +27,15 @@ pub const HIAWAN_TAG_MASK: u32 = 0x0F00_0000;
 pub const HIAWAN_BYPASS_BIT: u32 = 0x1000_0000;
 /// Соединение заблокировано, сбрасывать пакеты в ядре.
 pub const HIAWAN_DROP_BIT: u32 = 0x8000_0000;
+/// `SO_MARK` сокетов WARP/WG и MASQUE: 0x0000_8000. Лежит в младших 16 битах,
+/// которые Hiawan не владеет и не перезаписывает, но nft обязан явно
+/// пропускать такой пакет мимо классификации — иначе собственный UDP
+/// туннеля gets route_id=1 и уходит в table 101 обратно в TUN (петля).
+pub const HIAWAN_TUNNEL_SOCKET_FWMARK: u32 = 0x0000_8000;
+/// Значение `meta mark` для локально порождённых пакетов роутера: снимаем
+/// route-биты и выставляем Bypass ДО шага 3. Без этого ответы на SSH/LuCI
+/// получают route_id из ct mark и уходят в table 101/TUN — потеря управления.
+pub const HIAWAN_LOCAL_OUTPUT_FWMARK: u32 = HIAWAN_FWMARK_KEEP_MASK | HIAWAN_BYPASS_BIT;
 pub const HIAWAN_ROUTE_SHIFT: u32 = 16;
 pub const HIAWAN_TAG_SHIFT: u32 = 24;
 /// Инверсия `HIAWAN_ROUTE_MASK` = `0xFF00FFFF`: что сохраняется в `fwmark`

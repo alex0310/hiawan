@@ -49,6 +49,8 @@ enum hiawan_attr {
 #define HIAWAN_ROUTE_SHIFT    16
 #define HIAWAN_TAG_SHIFT      24
 #define HIAWAN_FWMARK_KEEP    0xFF00FFFFu
+/* SO_MARK сокета MASQUE/WG: младшие 16 бит, не трогаем Owned-биты Hiawan. */
+#define HIAWAN_TUNNEL_SOCKET_FWMARK 0x00008000u
 
 /* Счётчик пакетов потока (биты 24..27) используется ТОЛЬКО до вердикта;
  * после HIAWAN_CMD_SET_VERDICT эти биты отдаются под DPI Tag (тоже 24..27). */

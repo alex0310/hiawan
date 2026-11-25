@@ -16,9 +16,15 @@ pub const MAX_LOG_LIMIT: usize = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlRequest {
-    GetLogs { min_level: u8, limit: usize },
+    GetLogs {
+        min_level: u8,
+        limit: usize,
+    },
     Status,
     Apply,
+    /// Поднять/опустить WARP-туннель через демона (без секретов в RPC).
+    WarpUp,
+    WarpDown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +76,8 @@ pub fn parse_request(line: &str) -> Result<ControlRequest, ControlError> {
         }
         "status" => Ok(ControlRequest::Status),
         "apply" => Ok(ControlRequest::Apply),
+        "warp.up" => Ok(ControlRequest::WarpUp),
+        "warp.down" => Ok(ControlRequest::WarpDown),
         _ => Err(ControlError::BadMethod),
     }
 }
@@ -99,22 +107,146 @@ pub fn render_logs_response(ring: &LogRing, min_level: u8, limit: usize) -> Stri
     .to_string()
 }
 
-pub fn render_status_response(
-    genl_ready: bool,
-    dns_cache_len: usize,
-    metrics_listen: &str,
-    log_dropped: u64,
-) -> String {
+/// Наблюдаемое состояние одного резидентного плагина.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginStatusView {
+    pub name: String,
+    pub state: String,
+    pub pid: Option<i32>,
+    pub generation: u32,
+    pub failures: u32,
+    pub rss_kb: Option<u64>,
+    pub ready: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FptnStatusView {
+    pub phase: String,
+    pub tun: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WarpStatusView {
+    pub enabled: bool,
+    pub transport: String,
+    pub config: String,
+    pub state: String,
+    pub error: String,
+    pub updated_ms: u64,
+}
+
+fn render_plugin_views(plugins: &[PluginStatusView]) -> Vec<Value> {
+    plugins
+        .iter()
+        .map(|p| {
+            json!({
+                "name": p.name,
+                "state": p.state,
+                "pid": p.pid,
+                "generation": p.generation,
+                "failures": p.failures,
+                "rss_kb": p.rss_kb,
+                "ready": p.ready,
+            })
+        })
+        .collect()
+}
+
+/// Все данные для `status` в одном значении: не разрастаем сигнатуру
+/// `render_status_response` (clippy::too_many_arguments без подавления).
+#[derive(Debug, Clone)]
+pub struct StatusView<'a> {
+    pub genl_ready: bool,
+    pub dns_cache_len: usize,
+    pub metrics_listen: &'a str,
+    pub log_dropped: u64,
+    pub generation: Option<u32>,
+    pub degraded: bool,
+    pub plugins: &'a [PluginStatusView],
+    pub fptn: &'a FptnStatusView,
+    pub warp: &'a WarpStatusView,
+}
+
+pub fn render_status_response(v: &StatusView<'_>) -> String {
     json!({
         "jsonrpc": "2.0",
         "id": 1,
         "result": {
             "version": env!("CARGO_PKG_VERSION"),
-            "genl_ready": genl_ready,
-            "dns_cache_entries": dns_cache_len,
-            "metrics_listen": metrics_listen,
-            "logs_dropped": log_dropped,
+            "genl_ready": v.genl_ready,
+            "dns_cache_entries": v.dns_cache_len,
+            "metrics_listen": v.metrics_listen,
+            "logs_dropped": v.log_dropped,
+            "generation": v.generation,
+            "degraded": v.degraded,
+            "plugins": render_plugin_views(v.plugins),
+            "fptn": { "phase": v.fptn.phase, "tun": v.fptn.tun },
+            "warp": {
+                "enabled": v.warp.enabled,
+                "transport": v.warp.transport,
+                "config": v.warp.config,
+                "state": v.warp.state,
+                "error": v.warp.error,
+                "updated_ms": v.warp.updated_ms,
+            },
         }
+    })
+    .to_string()
+}
+
+/// Метрики состояния управляемых процессов. В метрики не попадают ключи,
+/// токены и пути профилей — только 이름 плагина из `plugins.allow`.
+pub fn render_runtime_metrics(
+    plugins: &[PluginStatusView],
+    fptn: &FptnStatusView,
+    warp: &WarpStatusView,
+) -> String {
+    fn label(s: &str) -> String {
+        s.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .take(64)
+            .collect()
+    }
+    let mut out = String::from(
+        "# TYPE hiawan_plugin_running gauge\n# TYPE hiawan_plugin_ready gauge\n# TYPE hiawan_plugin_failures gauge\n",
+    );
+    for p in plugins {
+        let name = label(&p.name);
+        let running = if p.state == "running" { 1 } else { 0 };
+        let ready = if p.ready { 1 } else { 0 };
+        out.push_str(&format!(
+            "hiawan_plugin_running{{name=\"{name}\"}} {running}\n"
+        ));
+        out.push_str(&format!("hiawan_plugin_ready{{name=\"{name}\"}} {ready}\n"));
+        out.push_str(&format!(
+            "hiawan_plugin_failures{{name=\"{name}\"}} {}\n",
+            p.failures
+        ));
+    }
+    let fptn_running = if fptn.phase == "running" { 1 } else { 0 };
+    out.push_str(&format!(
+        "# TYPE hiawan_fptn_running gauge\nhiawan_fptn_running {fptn_running}\n"
+    ));
+    let warp_enabled = if warp.enabled { 1 } else { 0 };
+    let warp_up = if warp.state == "up" { 1 } else { 0 };
+    out.push_str(&format!(
+        "# TYPE hiawan_warp_enabled gauge\nhiawan_warp_enabled {warp_enabled}\n# TYPE hiawan_warp_up gauge\nhiawan_warp_up {warp_up}\n"
+    ));
+    out
+}
+
+/// Ответ на `warp.up`/`warp.down`.
+pub fn render_warp_response(ok: bool, state: &str, message: &str) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": { "ok": ok, "state": state, "message": message }
     })
     .to_string()
 }

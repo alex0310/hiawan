@@ -104,6 +104,7 @@ fn logs_defaults_and_validation() {
 #[test]
 fn apply_command() {
     assert_eq!(parse(&argv(&["apply"])).unwrap(), Command::Apply);
+    assert_eq!(parse(&argv(&["spec-schema"])).unwrap(), Command::SpecSchema);
     assert!(matches!(
         parse(&argv(&["apply", "extra"])),
         Err(CliError::ExtraArgs(_))

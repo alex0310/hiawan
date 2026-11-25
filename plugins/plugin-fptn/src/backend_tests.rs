@@ -102,10 +102,6 @@ fn empty_params() -> StartParams {
         fwmark: 0,
         sni: String::new(),
         preferred_server: String::new(),
-        enable_split_tunnel: false,
-        split_tunnel_mode: String::new(),
-        split_tunnel_domains_file: String::new(),
-        exclude_tunnel_networks: Vec::new(),
     }
 }
 

@@ -21,6 +21,7 @@ pub mod rtnetlink;
 pub mod supervisor;
 pub mod supervisor_proc;
 pub mod verifier;
+pub mod warp_runtime;
 
 pub use error::VerifyError;
 pub use genl::GenlClient;

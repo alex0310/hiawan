@@ -47,9 +47,31 @@ pub fn build_daemon_config(p: &MasqueProfile, port: u16) -> MasqueConfig {
     }
 }
 
+/// Сериализация конфига демона: одна точка и для записи, и для сравнения.
+pub fn daemon_config_json(cfg: &MasqueConfig) -> Result<String, WarpError> {
+    serde_json::to_string_pretty(cfg).map_err(|_| WarpError::BadJson)
+}
+
 pub fn save_daemon_config(path: &str, cfg: &MasqueConfig) -> Result<(), WarpError> {
-    let json = serde_json::to_string_pretty(cfg).map_err(|_| WarpError::BadJson)?;
+    let json = daemon_config_json(cfg)?;
+    // Не перезаписываем совпадающий конфиг: это сохраняет mtime и позволяет
+    // отличить реально новую enrollment/порт от повторного `up --apply`.
+    if std::fs::read_to_string(path).ok().as_deref() == Some(json.as_str()) {
+        return Ok(());
+    }
     super::api::write_secret_file(path, &json)
+}
+
+/// Демон читает конфиг только при старте. Регистрация (`register`) меняет
+/// токен/ключ на сервере и перезаписывает файлы, поэтому работающий процесс
+/// с прежним конфигом получает `CONNECT: connection lost`. Перезапуск нужен,
+/// если демон жив, а конфиг либо изменился, либо был заменён после старта.
+pub fn needs_daemon_restart(
+    daemon_running: bool,
+    config_changed: bool,
+    config_newer_than_process: bool,
+) -> bool {
+    daemon_running && (config_changed || config_newer_than_process)
 }
 
 pub fn load_daemon_config(path: &str) -> Result<MasqueConfig, WarpError> {
@@ -88,7 +110,7 @@ pub fn render_up_commands(cfg: &MasqueConfig, wan_dev: &str, wan_gw: &str) -> Ve
         ));
     }
     out.extend(render_route_commands(Some(cfg), wan_dev, wan_gw));
-    out.push(render_nft_bypass_add(dev));
+    out.extend(render_nft_bypass_add(dev));
     out.extend(render_tunnel_firewall_commands(
         dev,
         MASQUE_FIREWALL_ZONE,
@@ -106,6 +128,25 @@ pub fn render_route_commands(
 ) -> Vec<String> {
     let mut out = Vec::new();
     let dev = cfg.map(|c| c.dev.as_str()).unwrap_or(MASQUE_IFACE);
+    // Сначала эндпоинт, затем rule и default. Иначе между `ip rule add` и
+    // endpoint-маршрутом Packet уже уходит в пустую table 101/QUIC-петлю.
+    if let Some(cfg) = cfg {
+        if let Some(ip) = parse_endpoint_ipv4(&cfg.host) {
+            let via = if wan_gw.is_empty() {
+                // PPPoE/точка-в-точке: шлюза нет, достаточно устройства.
+                std::format!("dev {wan_dev}")
+            } else {
+                std::format!("via {wan_gw} dev {wan_dev}")
+            };
+            out.push(std::format!("ip route replace {ip}/32 {via}"));
+            // fwmark route 1 уводит пакеты в table 101, где лежит default
+            // через TUN. Эндпоинт должен остаться в WAN и в этой таблице,
+            // иначе QUIC-сокет при совпадении метки завернётся сам в себя.
+            out.push(std::format!(
+                "ip route replace {ip}/32 {via} table {WARP_TABLE_ID}"
+            ));
+        }
+    }
     for family in ["", "-6 "] {
         out.push(std::format!(
             "ip {family}rule del fwmark {:#010x}/{:#010x} lookup {} pref {} 2>/dev/null || true; ip {family}rule add fwmark {:#010x}/{:#010x} lookup {} pref {}",
@@ -117,18 +158,6 @@ pub fn render_route_commands(
             dev,
             WARP_TABLE_ID
         ));
-    }
-    // Точка MASQUE всегда через WAN, иначе QUIC завернётся сам в себя.
-    if let Some(cfg) = cfg {
-        if let Some(ip) = parse_endpoint_ipv4(&cfg.host) {
-            let route = if wan_gw.is_empty() {
-                // PPPoE/точка-в-точке: шлюза нет, достаточно устройства.
-                std::format!("ip route replace {ip}/32 dev {wan_dev}")
-            } else {
-                std::format!("ip route replace {ip}/32 via {wan_gw} dev {wan_dev}")
-            };
-            out.push(route);
-        }
     }
     out
 }
@@ -156,40 +185,62 @@ fn parse_endpoint_ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
     host.parse().ok()
 }
 
-fn render_nft_bypass_add(dev: &str) -> String {
-    let rule = std::format!(
-        "oifname \"{}\" ct mark set (ct mark & {:#010x}) | {:#010x} comment \"{}\"",
+fn render_nft_bypass_add(dev: &str) -> Vec<String> {
+    // Деконкапсулированный ответ из TUN приходит в prerouting с ct mark
+    // route_id=1. Правило должно стоять ДО Step 2/3, поэтому `insert`, а не
+    // `add`: в конце цепочки оно не предотвратит повторную очередь и петлю.
+    // Output уже полностью защищён Step 1d, отдельного правила там не нужно.
+    let clear_meta = std::format!(
+        "meta mark set (meta mark & {:#010x}) | {:#010x}",
+        mark::HIAWAN_FWMARK_KEEP_MASK,
+        mark::HIAWAN_BYPASS_BIT
+    );
+    let inbound = std::format!(
+        "iifname \"{}\" {} comment \"{}\"",
         dev,
-        mark::HIAWAN_OPENWRT_MASK,
-        mark::HIAWAN_BYPASS_BIT,
+        clear_meta,
         MASQUE_NFT_COMMENT
     );
-    let quoted = rule.replace('\'', "'\\''");
+    let quoted = inbound.replace('\'', "'\\''");
     // Таблица inet hiawan создаётся hiawan-steerd. Если установлен только
     // masque-пакет, bypass не нужен — не валим `up` из-за отсутствующей таблицы.
-    std::format!(
-        "nft list table inet hiawan >/dev/null 2>&1 && (nft -a list chain inet hiawan output 2>/dev/null | grep -q 'comment \"{}\"' || nft add rule inet hiawan output '{}') || true",
+    vec![std::format!(
+        "nft list table inet hiawan >/dev/null 2>&1 && (nft -a list chain inet hiawan prerouting 2>/dev/null | grep -q 'comment \"{}\"' || nft insert rule inet hiawan prerouting '{}') || true",
         MASQUE_NFT_COMMENT, quoted
-    )
+    )]
 }
 
 /// Снятие туннеля: удаляем bypass по handle, правила/таблицы, TUN и зону.
 pub fn render_down_commands(cfg: &MasqueConfig) -> Vec<String> {
-    let mut out = vec![
-        std::format!(
-            "nft -a list chain inet hiawan output 2>/dev/null | awk '/comment \"{}\"/{{for(i=1;i<=NF;i++) if($i==\"handle\") print $(i+1)}}' | while read -r h; do nft delete rule inet hiawan output handle $h; done",
+    let mut out = Vec::new();
+    for chain in ["prerouting", "output"] {
+        out.push(std::format!(
+            "nft -a list chain inet hiawan {chain} 2>/dev/null | awk '/comment \"{}\"/{{for(i=1;i<=NF;i++) if($i==\"handle\") print $(i+1)}}' | while read -r h; do nft delete rule inet hiawan {chain} handle $h; done",
             MASQUE_NFT_COMMENT
-        ),
+        ));
+    }
+    out.extend(vec![
         std::format!(
             "ip rule del fwmark {:#010x}/{:#010x} lookup {} pref {} 2>/dev/null || true",
-            mark::fwmark_for_route(WARP_ROUTE_ID), mark::HIAWAN_ROUTE_MASK, WARP_TABLE_ID, WARP_PREF),
+            mark::fwmark_for_route(WARP_ROUTE_ID),
+            mark::HIAWAN_ROUTE_MASK,
+            WARP_TABLE_ID,
+            WARP_PREF
+        ),
         std::format!(
             "ip -6 rule del fwmark {:#010x}/{:#010x} lookup {} pref {} 2>/dev/null || true",
-            mark::fwmark_for_route(WARP_ROUTE_ID), mark::HIAWAN_ROUTE_MASK, WARP_TABLE_ID, WARP_PREF),
+            mark::fwmark_for_route(WARP_ROUTE_ID),
+            mark::HIAWAN_ROUTE_MASK,
+            WARP_TABLE_ID,
+            WARP_PREF
+        ),
         std::format!("ip route flush table {} 2>/dev/null || true", WARP_TABLE_ID),
-        std::format!("ip -6 route flush table {} 2>/dev/null || true", WARP_TABLE_ID),
+        std::format!(
+            "ip -6 route flush table {} 2>/dev/null || true",
+            WARP_TABLE_ID
+        ),
         std::format!("ip link del dev {} 2>/dev/null || true", cfg.dev),
-    ];
+    ]);
     out.extend(render_tunnel_firewall_commands(
         &cfg.dev,
         MASQUE_FIREWALL_ZONE,
@@ -234,200 +285,5 @@ pub fn merge_runtime_status(base: &mut serde_json::Value, facts: MasqueRuntimeFa
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::warp::{parse_register_response, Endpoint};
-    use std::os::unix::fs::PermissionsExt;
-
-    fn profile() -> MasqueProfile {
-        let reg = r#"{"id":"dev-1","token":"tok-1","config":{
-            "client_id":"cid",
-            "peers":[{"public_key":"PEERKEY","endpoint":{"v4":"162.159.192.1:2408","ports":[2408,500]}}],
-            "interface":{"addresses":{"v4":"172.16.0.2","v6":"2606:4700:d0::2"}}}}"#;
-        let device = parse_register_response(reg).unwrap();
-        MasqueProfile {
-            device_id: device.device_id,
-            access_token: device.access_token,
-            client_key_b64: "PKCS8B64".into(),
-            server_spki_b64: "SPKIB64".into(),
-            ipv4: "172.16.0.2/32".into(),
-            ipv6: "2606:4700:d0::2".into(),
-            endpoint_host: "162.159.198.1".into(),
-        }
-    }
-
-    #[test]
-    fn daemon_config_comes_from_profile() {
-        let cfg = build_daemon_config(&profile(), 4500);
-        assert_eq!(cfg.host, "162.159.198.1");
-        assert_eq!(cfg.port, 4500);
-        assert_eq!(cfg.client_key_b64, "PKCS8B64");
-        assert_eq!(cfg.server_spki_b64, "SPKIB64");
-        assert_eq!(cfg.fwmark, WARP_SOCKET_FWMARK);
-        assert_eq!(cfg.sni, MASQUE_SNI);
-        assert_eq!(cfg.authority, MASQUE_AUTHORITY);
-        assert_eq!(cfg.dev, MASQUE_IFACE);
-    }
-
-    #[test]
-    fn config_path_sits_next_to_enroll_profile() {
-        assert_eq!(
-            daemon_config_path("/etc/hiawan/warp-masque.json"),
-            "/etc/hiawan/masque.json"
-        );
-        assert_eq!(daemon_config_path("/tmp/x/mq.json"), "/tmp/x/masque.json");
-    }
-
-    #[test]
-    fn config_roundtrip_is_secret() {
-        let dir = std::env::temp_dir().join("hiawan-masque-route-test");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("masque.json");
-        let s = path.to_str().unwrap();
-        let cfg = build_daemon_config(&profile(), 443);
-        save_daemon_config(s, &cfg).unwrap();
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-        assert_eq!(load_daemon_config(s).unwrap(), cfg);
-        assert!(load_daemon_config("/no/such/masque.json").is_err());
-    }
-
-    #[test]
-    fn status_redacts_secrets() {
-        let v = profile_public_json(&profile());
-        let text = v.to_string();
-        assert!(text.contains("<redacted>"));
-        assert!(!text.contains("PKCS8B64"));
-        assert!(!text.contains("tok-1"));
-        assert_eq!(v["endpoint_host"], "162.159.198.1");
-    }
-
-    #[test]
-    fn up_and_down_commands_cover_loop_protection() {
-        let cfg = build_daemon_config(&profile(), 443);
-        let up = render_up_commands(&cfg, "wan", "192.168.1.1");
-        assert!(up
-            .iter()
-            .any(|c| c.contains("ip address add 172.16.0.2/32")));
-        assert!(up.iter().any(|c| c.contains("ip -6 address add")));
-        assert!(up.iter().any(|c| c.contains("ip link set mtu 1280")));
-        assert!(up.iter().any(|c| c.contains("lookup 101 pref 1000")));
-        assert!(up
-            .iter()
-            .any(|c| c.contains("default dev hiawan-masque0 table 101")));
-        assert!(up
-            .iter()
-            .any(|c| c.contains("ip route replace 162.159.198.1/32 via 192.168.1.1 dev wan")));
-        assert!(up.iter().any(|c| {
-            c.contains("nft list table inet hiawan") && c.contains(MASQUE_NFT_COMMENT)
-        }));
-        assert!(up.contains(&format!(
-            "uci set firewall.{MASQUE_FIREWALL_ZONE}.device='hiawan-masque0'"
-        )));
-        assert!(up.contains(&format!(
-            "uci set firewall.{MASQUE_FIREWALL_ZONE}_fwd_lan.dest='{MASQUE_FIREWALL_ZONE}'"
-        )));
-        // v4-адрес None — endpoint-маршрут не рендерится (hostname/v6).
-        let v6 = MasqueProfile {
-            endpoint_host: "2606:4700::1".into(),
-            ..profile()
-        };
-        let up6 = render_route_commands(Some(&build_daemon_config(&v6, 443)), "wan", "gw");
-        assert!(!up6.iter().any(|c| c.contains("ip route replace 2")));
-        // Маршрут использует cfg.dev, а не хардкод имени по умолчанию.
-        let custom = hiawan_masque::config::MasqueConfig {
-            dev: "mq-custom0".into(),
-            ..build_daemon_config(&profile(), 443)
-        };
-        let up_custom = render_route_commands(Some(&custom), "wan", "gw");
-        assert!(up_custom
-            .iter()
-            .any(|c| c.contains("default dev mq-custom0 table 101")));
-
-        let down = render_down_commands(&cfg);
-        assert!(down
-            .iter()
-            .any(|c| c.contains(MASQUE_NFT_COMMENT) && c.contains("nft delete rule")));
-        assert!(down
-            .iter()
-            .any(|c| c.contains("ip link del dev hiawan-masque0")));
-        assert!(down.contains(&format!("uci -q delete firewall.{MASQUE_FIREWALL_ZONE}")));
-        assert!(down.iter().any(|c| c.contains("ip route flush table 101")));
-    }
-
-    #[test]
-    fn default_route_parsing_and_endpoint_route() {
-        assert_eq!(
-            parse_ipv4_default_route("default via 78.29.0.1 dev wan proto static src 78.29.9.228"),
-            Some(("wan".into(), Some("78.29.0.1".into())))
-        );
-        assert_eq!(
-            parse_ipv4_default_route("default dev pppoe-wan scope link"),
-            Some(("pppoe-wan".into(), None))
-        );
-        assert_eq!(
-            parse_ipv4_default_route("162.159.198.2 via 78.29.0.1 dev wan"),
-            None
-        );
-        assert_eq!(parse_ipv4_default_route("default"), None);
-        let cfg = build_daemon_config(&profile(), 443);
-        let via = render_route_commands(Some(&cfg), "wan", "78.29.0.1");
-        assert!(via
-            .iter()
-            .any(|c| c == "ip route replace 162.159.198.1/32 via 78.29.0.1 dev wan"));
-        let onlink = render_route_commands(Some(&cfg), "pppoe-wan", "");
-        assert!(onlink
-            .iter()
-            .any(|c| c == "ip route replace 162.159.198.1/32 dev pppoe-wan"));
-        assert!(!onlink
-            .iter()
-            .any(|c| c.contains("ip route replace 162.159.198.1/32 via ")));
-    }
-
-    #[test]
-    fn endpoint_ipv4_parsing() {
-        assert_eq!(
-            parse_endpoint_ipv4("162.159.198.1"),
-            Some(std::net::Ipv4Addr::new(162, 159, 198, 1))
-        );
-        assert_eq!(parse_endpoint_ipv4("cloudflare.com"), None);
-        // Endpoint-тип из API не смешиваем с рендером адресов.
-        let e = Endpoint {
-            host: "162.159.198.1".into(),
-            port: 443,
-        };
-        assert_eq!(e.address(), "162.159.198.1:443");
-    }
-
-    #[test]
-    fn runtime_status_exposes_facts_and_metric() {
-        assert!(route_is_tunnel(
-            "default dev hiawan-masque0 table 101",
-            "hiawan-masque0"
-        ));
-        assert!(!route_is_tunnel(
-            "default via 78.29.0.1 dev wan",
-            "hiawan-masque0"
-        ));
-        let mut v = serde_json::json!({"access_token":"<redacted>"});
-        merge_runtime_status(
-            &mut v,
-            MasqueRuntimeFacts {
-                tun_present: true,
-                daemon_pid: Some(1234),
-                route_present: true,
-                last_probe_ok: Some(true),
-                last_rtt_ms: Some(58),
-                current_port: Some(500),
-                fail_open: false,
-            },
-        );
-        assert_eq!(v["runtime"]["daemon_pid"], 1234);
-        assert_eq!(v["runtime"]["last_rtt_ms"], 58);
-        assert_eq!(v["runtime"]["current_port"], 500);
-        assert_eq!(v["runtime"]["hiawan_masque_fail_open"], 0);
-        assert_eq!(v["access_token"], "<redacted>");
-    }
-}
+#[path = "masque_route_tests.rs"]
+mod tests;

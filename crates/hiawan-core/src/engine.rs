@@ -211,7 +211,12 @@ impl SteerEngine {
                                 Some(m) => m,
                                 None => mark::apply_mark(
                                     current_ctmark,
-                                    DEFAULT_ROUTE_WAN,
+                                    // Нет записи в DNS-кэше (например, локальный
+                                    // dnsmasq отвечает минуя hiawan) — используем
+                                    // default политики из спеки. “Всё через WARP”
+                                    // задаётся именно здесь; явные сети-исключения
+                                    // уже отработаны в route_id_for_addr выше.
+                                    self.policy.default_route_id(),
                                     tag,
                                     true,
                                     false,

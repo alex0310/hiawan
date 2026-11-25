@@ -11,6 +11,7 @@ pub mod api;
 pub mod awg;
 pub mod masque;
 pub mod masque_route;
+pub mod masque_tun;
 pub use api::*;
 pub use awg::AwgParams;
 
@@ -35,8 +36,9 @@ pub const WARP_MTU: u32 = 1280;
 /// Keepalive инициирует рукопожатие без пользовательского трафика (steer: 5с для scan).
 pub const WARP_KEEPALIVE_SEC: u32 = 25;
 pub const WARP_ROUTE_ID: u8 = 1;
-/// fwmark на сокет самого WG (не путать с маршрутной меткой Hiawan).
-pub const WARP_SOCKET_FWMARK: u32 = 0x0000_8000;
+/// fwmark на сокет самого WG/MASQUE (не путать с маршрутной меткой Hiawan).
+/// Единый источник — `hiawan_core::mark`, nft пропускает его до классификации.
+pub const WARP_SOCKET_FWMARK: u32 = mark::HIAWAN_TUNNEL_SOCKET_FWMARK;
 pub const WARP_HANDSHAKE_MAX_AGE_SEC: u64 = 150;
 pub const WARP_PROBE_FAILURE_THRESHOLD: u32 = 3;
 pub const WARP_NFT_COMMENT: &str = "hiawan-warp-bypass";

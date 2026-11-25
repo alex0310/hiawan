@@ -7,10 +7,10 @@ use crate::minisig::ArtifactType;
 use crate::plugins::{
     backoff_ms, cleanup_plugin_socket, diff_plugins, limit_plugins, plugin_exec_path,
     plugin_sig_path, prepare_plugin_runtime, prepare_spec, read_vmrss_kb, rss_over_limit,
-    FptnPluginConfig, PluginEntry, PluginState, PreparedPlan, STOP_TIMEOUT_MS,
+    FptnPluginConfig, PluginEntry, PluginState, PreparedPlan, READY_TIMEOUT_MS, STOP_TIMEOUT_MS,
 };
 use crate::rtnetlink::Rtnetlink;
-use crate::supervisor_proc::{exit_code, kill_process_group, spawn_plugin};
+use crate::supervisor_proc::{exit_code, kill_process_group, spawn_plugin, wait_ready};
 use crate::verifier::verify_artifact;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -161,15 +161,28 @@ impl PluginSupervisor {
 
         p.entry.state = PluginState::Starting;
         match spawn_plugin(name, cfg) {
-            Ok(pid) => {
+            Ok(pid) if wait_ready(name, READY_TIMEOUT_MS) => {
                 p.pid = Some(pid);
                 p.failures = 0;
                 p.deadline_ms = None;
                 p.entry.state = PluginState::Running { pid };
-                log(&format!("plugin {name}: запущен pid={pid}"));
+                log(&format!("plugin {name}: готов pid={pid}"));
                 if name == "fptn" {
                     self.fptn.on_plugin_started(now_ms, log);
                 }
+            }
+            Ok(pid) => {
+                let _ = kill_process_group(pid, libc::SIGKILL);
+                p.pid = None;
+                p.failures = p.failures.saturating_add(1);
+                p.entry.state = PluginState::Backoff {
+                    failures: p.failures,
+                };
+                p.deadline_ms =
+                    Some(now_ms.saturating_add(backoff_ms(p.failures.saturating_sub(1))));
+                log(&format!(
+                    "plugin {name}: маркер готовности не появился за {READY_TIMEOUT_MS} мс"
+                ));
             }
             Err(e) => {
                 p.pid = None;

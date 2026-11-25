@@ -225,7 +225,7 @@ fn coexistence_conflict_forces_wan_bypass_and_sets_metric() {
 }
 
 #[test]
-fn cache_miss_falls_back_to_wan_and_never_touches_foreign_bits() {
+fn cache_miss_uses_policy_default_and_never_touches_foreign_bits() {
     let mut e = SteerEngine::new();
     let a = e.handle(EngineEvent::PacketCaptured {
         ct_id: 1,
@@ -239,10 +239,51 @@ fn cache_miss_falls_back_to_wan_and_never_touches_foreign_bits() {
         EngineAction::SetCtVerdict { new_ctmark, .. } => new_ctmark,
         _ => panic!("ожидался verdict"),
     };
-    assert_eq!(mark::route_id(m), DEFAULT_ROUTE_WAN);
+    // При отсутствии DNS-кэша (локальный dnsmasq) работает default из спеки.
+    assert_eq!(mark::route_id(m), ROUTE_ID_WARP);
     assert_eq!(mark::openwrt_bits(m), 0x0000_BEEF);
     assert!(mark::is_bypass(m));
     assert!(!mark::is_drop(m));
+}
+
+#[test]
+fn cache_miss_honours_direct_policy_default() {
+    let mut e = SteerEngine::new();
+    e.set_policy(RoutePolicy::new(DEFAULT_ROUTE_WAN));
+    let a = e.handle(EngineEvent::PacketCaptured {
+        ct_id: 1,
+        tuple: tuple([9, 9, 9, 9]),
+        packet_num: 4,
+        payload: &[],
+        current_ctmark: 0,
+        now_ms: 500,
+    });
+    let m = match a[0] {
+        EngineAction::SetCtVerdict { new_ctmark, .. } => new_ctmark,
+        _ => panic!("ожидался verdict"),
+    };
+    assert_eq!(mark::route_id(m), DEFAULT_ROUTE_WAN);
+}
+
+#[test]
+fn direct_network_beats_tunnel_default_on_cache_miss() {
+    let mut e = SteerEngine::new();
+    let mut policy = RoutePolicy::new(ROUTE_ID_WARP);
+    policy.set_direct_networks(vec![Cidr::new_v4([10, 0, 0, 0], 8)]);
+    e.set_policy(policy);
+    let a = e.handle(EngineEvent::PacketCaptured {
+        ct_id: 1,
+        tuple: tuple([10, 1, 2, 3]),
+        packet_num: 5,
+        payload: &[],
+        current_ctmark: 0,
+        now_ms: 500,
+    });
+    let m = match a[0] {
+        EngineAction::SetCtVerdict { new_ctmark, .. } => new_ctmark,
+        _ => panic!("ожидался verdict"),
+    };
+    assert_eq!(mark::route_id(m), DEFAULT_ROUTE_WAN);
 }
 
 #[test]

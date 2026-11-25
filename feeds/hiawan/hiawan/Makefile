@@ -35,7 +35,7 @@ define Package/hiawan-steerd
   # Статический musl-бинарник: libnetfilter-queue/libmnl/zlib/ca-bundle не нужны как .so.
   # hiawan-ctl нужен init-скрипту для emit-nft/warp down; зависимость в эту
   # сторону (а не ctl->steerd) исключает цикл и гарантирует порядок установки.
-  DEPENDS:=+hiawan-ctl +nftables +kmod-nft-queue +kmod-nft-netdev +ip-full
+  DEPENDS:=+hiawan-ctl +hiawan-plugin-dnsd +hiawan-plugin-fptn +nftables +kmod-nft-queue +kmod-nft-netdev +ip-full
 endef
 
 define Package/hiawan-steerd/description
@@ -73,7 +73,7 @@ define Package/hiawan-plugin-dnsd
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Hiawan DNS forwarder plugin
-  DEPENDS:=+hiawan-steerd +ca-bundle
+  DEPENDS:=+ca-bundle
 endef
 
 define Package/hiawan-plugin-dnsd/description
@@ -85,7 +85,7 @@ define Package/hiawan-plugin-fptn
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Hiawan FPTN plugin
-  DEPENDS:=+hiawan-steerd +ca-bundle
+  DEPENDS:=+ca-bundle
 endef
 
 define Package/hiawan-plugin-fptn/description
@@ -116,6 +116,8 @@ define Package/hiawan-steerd/install
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
 	$(INSTALL_BIN) ./files/hiawan.hotplug $(1)/etc/hotplug.d/iface/95-hiawan
 	$(INSTALL_DIR) $(1)/etc/hiawan
+	$(INSTALL_DATA) ./files/spec.json $(1)/etc/hiawan/spec.json
+	chmod 0600 $(1)/etc/hiawan/spec.json
 	$(INSTALL_DIR) $(1)/run/hiawan
 	$(INSTALL_DIR) $(1)/usr/share/hiawan/nftables.d
 	$(INSTALL_DATA) ./files/hiawan.nft $(1)/usr/share/hiawan/nftables.d/
@@ -149,6 +151,7 @@ endef
 
 define Package/hiawan-steerd/conffiles
 /etc/config/hiawan
+/etc/hiawan/spec.json
 endef
 
 define Package/hiawan-steerd/postinst

@@ -4,8 +4,14 @@
 use hiawan_core::logbuf::{LogLevel, LogRing};
 use hiawan_steerd::coexistence;
 use hiawan_steerd::config::DaemonConfig;
+use hiawan_steerd::control::{FptnStatusView, PluginStatusView, WarpStatusView};
+use hiawan_steerd::fptn_runtime::FptnPhase;
+use hiawan_steerd::plugins::{plugin_ready_path, read_vmrss_kb, PluginState};
 use hiawan_steerd::route_policy;
 use hiawan_steerd::supervisor::{ApplyOutcome, PluginSupervisor, SupervisorConfig};
+use hiawan_steerd::warp_runtime::WarpRuntime;
+use std::fs;
+use std::process::{Command as Process, Stdio};
 
 pub const RSS_CHECK_INTERVAL_MS: u64 = 5000;
 
@@ -15,6 +21,115 @@ pub fn sup_config(cfg: &DaemonConfig) -> SupervisorConfig {
         ctl_socket: cfg.ctl_socket.clone(),
         dns_socket: cfg.dns_socket.clone(),
         allow_unsigned_plugins: cfg.allow_unsigned_plugins,
+    }
+}
+
+fn plugin_state_label(state: &PluginState) -> &'static str {
+    match state {
+        PluginState::Stopped => "stopped",
+        PluginState::Starting => "starting",
+        PluginState::Running { .. } => "running",
+        PluginState::Backoff { .. } => "backoff",
+        PluginState::Stopping { .. } => "stopping",
+        PluginState::Degraded { .. } => "degraded",
+    }
+}
+
+fn fptn_phase_label(phase: FptnPhase) -> &'static str {
+    match phase {
+        FptnPhase::Idle => "idle",
+        FptnPhase::WaitingSocket => "waiting_socket",
+        FptnPhase::Connecting => "connecting",
+        FptnPhase::Starting => "starting",
+        FptnPhase::Running => "running",
+        FptnPhase::Stopping => "stopping",
+        FptnPhase::Failed => "failed",
+    }
+}
+
+/// Снимок управляемых процессов для JSON-RPC `status`.
+pub fn status_views(
+    sup: &PluginSupervisor,
+    warp: &WarpRuntime,
+) -> (Vec<PluginStatusView>, FptnStatusView, WarpStatusView) {
+    let plugins = sup
+        .plugins
+        .values()
+        .map(|p| PluginStatusView {
+            name: p.entry.name.clone(),
+            state: plugin_state_label(&p.entry.state).to_string(),
+            pid: p.pid,
+            generation: p.entry.generation,
+            failures: p.failures,
+            rss_kb: p.pid.and_then(read_vmrss_kb),
+            ready: plugin_ready_path(&p.entry.name).exists(),
+        })
+        .collect();
+    let fptn = FptnStatusView {
+        phase: fptn_phase_label(sup.fptn.phase).to_string(),
+        tun: sup.fptn.tun.clone(),
+    };
+    (plugins, fptn, warp.view())
+}
+
+/// Поднять/опустить WARP через демона. Секреты не принимаются и не логируются.
+pub fn warp_command(
+    scfg: &SupervisorConfig,
+    warp: &mut WarpRuntime,
+    up: bool,
+    now_ms: u64,
+) -> String {
+    use hiawan_steerd::control;
+
+    let text = fs::read_to_string(&scfg.spec_path).unwrap_or_default();
+    *warp = WarpRuntime::from_spec_text(&text);
+    if up && !warp.enabled {
+        warp.mark_error("masque/warp не включён в spec.json", now_ms);
+        return control::render_warp_response(false, &warp.state, &warp.error);
+    }
+    let args = warp.command_args(up);
+    let outcome = Process::new("/usr/bin/hiawan-ctl")
+        .args(&args)
+        .stdin(Stdio::null())
+        .output();
+    match outcome {
+        Ok(out) if out.status.success() => {
+            if up {
+                warp.mark_up(now_ms);
+            } else {
+                warp.mark_down(now_ms);
+            }
+            control::render_warp_response(true, &warp.state, "ok")
+        }
+        Ok(out) => {
+            let code = out
+                .status
+                .code()
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "signal".to_string());
+            warp.mark_error(&format!("hiawan-ctl: exit {code}"), now_ms);
+            control::render_warp_response(false, &warp.state, &warp.error)
+        }
+        Err(e) => {
+            warp.mark_error(&format!("hiawan-ctl: {e}"), now_ms);
+            control::render_warp_response(false, &warp.state, &warp.error)
+        }
+    }
+}
+
+/// Перечитать секцию transports и привести туннель в соответствие со спекой.
+/// Плохая спека оставляет туннель в покое (честный `no-op`).
+pub fn refresh_warp(scfg: &SupervisorConfig, warp: &mut WarpRuntime, now_ms: u64) {
+    let text = fs::read_to_string(&scfg.spec_path).unwrap_or_default();
+    if hiawan_core::spec::parse_spec(&text).is_err() {
+        return;
+    }
+    let was_up = warp.state == "up";
+    *warp = WarpRuntime::from_spec_text(&text);
+    if warp.enabled && warp.state != "up" {
+        let _ = warp_command(scfg, warp, true, now_ms);
+    } else if !warp.enabled && was_up {
+        let _ = warp_command(scfg, warp, false, now_ms);
     }
 }
 
@@ -183,17 +298,32 @@ pub fn shutdown_plugins(sup: &mut PluginSupervisor, scfg: &SupervisorConfig, rin
     sup.reap_children(super::now_ms(), &mut sink);
 }
 
-pub fn handle_ctl(
-    listener: &std::os::unix::net::UnixListener,
-    engine: &mut hiawan_core::engine::SteerEngine,
-    ring: &mut LogRing,
-    genl_ready: bool,
-    metrics_listen: &str,
-    supervisor: &mut PluginSupervisor,
-    scfg: &SupervisorConfig,
-) {
+/// Всё состояние control-plane в одной структуре: сигнатура `handle_ctl`
+/// не разрастается до 8 аргументов (clippy::too_many_arguments без подавления).
+pub struct CtlContext<'a> {
+    pub listener: &'a std::os::unix::net::UnixListener,
+    pub engine: &'a mut hiawan_core::engine::SteerEngine,
+    pub ring: &'a mut LogRing,
+    pub genl_ready: bool,
+    pub metrics_listen: &'a str,
+    pub supervisor: &'a mut PluginSupervisor,
+    pub scfg: &'a SupervisorConfig,
+    pub warp: &'a mut WarpRuntime,
+}
+
+pub fn handle_ctl(ctx: &mut CtlContext<'_>) {
     use hiawan_steerd::control::{self, ControlRequest};
     use std::io::{BufRead, BufReader, Write};
+    let CtlContext {
+        listener,
+        engine,
+        ring,
+        genl_ready,
+        metrics_listen,
+        supervisor,
+        scfg,
+        warp,
+    } = ctx;
     while let Ok((mut stream, _)) = listener.accept() {
         let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
         let mut line = String::new();
@@ -207,16 +337,27 @@ pub fn handle_ctl(
             Ok(ControlRequest::GetLogs { min_level, limit }) => {
                 control::render_logs_response(ring, min_level, limit)
             }
-            Ok(ControlRequest::Status) => control::render_status_response(
-                genl_ready,
-                engine.cache_len(),
-                metrics_listen,
-                ring.dropped(),
-            ),
+            Ok(ControlRequest::Status) => {
+                let (plugins, fptn, warp_view) = status_views(supervisor, warp);
+                control::render_status_response(&control::StatusView {
+                    genl_ready: *genl_ready,
+                    dns_cache_len: engine.cache_len(),
+                    metrics_listen,
+                    log_dropped: ring.dropped(),
+                    generation: supervisor.generation,
+                    degraded: supervisor.status_degraded(),
+                    plugins: &plugins,
+                    fptn: &fptn,
+                    warp: &warp_view,
+                })
+            }
             Ok(ControlRequest::Apply) => {
                 let out = apply_spec(supervisor, scfg, ring, engine, super::now_ms());
+                refresh_warp(scfg, warp, super::now_ms());
                 control::render_apply_response(out.ok, out.generation, out.degraded, &out.message)
             }
+            Ok(ControlRequest::WarpUp) => warp_command(scfg, warp, true, super::now_ms()),
+            Ok(ControlRequest::WarpDown) => warp_command(scfg, warp, false, super::now_ms()),
             Err(e) => control::render_error(e),
         };
         let _ = stream.write_all(response.as_bytes());
@@ -226,6 +367,8 @@ pub fn handle_ctl(
 pub fn handle_metrics(
     listener: &std::net::TcpListener,
     engine: &mut hiawan_core::engine::SteerEngine,
+    sup: &PluginSupervisor,
+    warp: &WarpRuntime,
 ) {
     use hiawan_core::engine::{EngineAction, EngineEvent};
     use hiawan_core::metrics;
@@ -238,7 +381,12 @@ pub fn handle_metrics(
             continue;
         }
         for action in engine.handle(EngineEvent::MetricsScrapeRequested) {
-            if let EngineAction::SendHttpMetricsResponse { body } = action {
+            if let EngineAction::SendHttpMetricsResponse { mut body } = action {
+                let (plugins, fptn, warp_view) = status_views(sup, warp);
+                body.extend_from_slice(
+                    hiawan_steerd::control::render_runtime_metrics(&plugins, &fptn, &warp_view)
+                        .as_bytes(),
+                );
                 let response = metrics::render_response(&body);
                 let _ = stream.write_all(&response);
             }
@@ -247,77 +395,5 @@ pub fn handle_metrics(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use hiawan_core::dns_cache::IpAddr;
-    use hiawan_core::engine::{EngineAction, EngineEvent, FiveTuple, SteerEngine};
-    use std::fs;
-
-    #[test]
-    fn degraded_apply_still_installs_route_policy() {
-        let dir = std::env::temp_dir().join("hiawan-daemon-sup-policy");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("vpn.txt"), "ifconfig.me\n").unwrap();
-        let path = dir.join("spec.json");
-        fs::write(
-            &path,
-            r#"{
-              "version": 2,
-              "lan": { "devices": ["br-lan"] },
-              "lists": { "vpn": { "domains_file": "vpn.txt" } },
-              "outputs": {
-                "direct": { "kind": "direct" },
-                "fptn": { "kind": "plugin", "plugin": "fptn", "access_token": "x" }
-              },
-              "plugins": { "allow": ["fptn"] },
-              "rules": [
-                { "name": "vpn", "out": "fptn", "to": ["vpn"] },
-                { "name": "all", "out": "direct", "to": ["all"] }
-              ]
-            }"#,
-        )
-        .unwrap();
-        let scfg = SupervisorConfig {
-            spec_path: path.to_str().unwrap().to_string(),
-            ctl_socket: String::new(),
-            dns_socket: String::new(),
-            allow_unsigned_plugins: false, // плагин будет отклонён → degraded
-        };
-        let mut sup = PluginSupervisor::new();
-        let mut ring = LogRing::new(4096).unwrap();
-        let mut engine = SteerEngine::new();
-        let out = apply_spec(&mut sup, &scfg, &mut ring, &mut engine, 1000);
-        assert!(out.ok);
-        assert!(out.degraded || sup.status_degraded());
-
-        let ip = IpAddr::V4([34, 160, 111, 145]);
-        engine.handle(EngineEvent::DnsResolved {
-            domain: "ifconfig.me",
-            ips: &[ip],
-            ttl_sec: 300,
-            now_ms: 1000,
-        });
-        let actions = engine.handle(EngineEvent::PacketCaptured {
-            ct_id: 7,
-            tuple: FiveTuple {
-                src_ip: [0; 16],
-                dst_ip: [34, 160, 111, 145, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-                src_port: 1234,
-                dst_port: 80,
-                l4_proto: 6,
-                l3_family: 2,
-            },
-            packet_num: 1,
-            payload: &[],
-            current_ctmark: 0,
-            now_ms: 1000,
-        });
-        let route = actions.iter().find_map(|a| match a {
-            EngineAction::SetCtVerdict { new_ctmark, .. } => Some((*new_ctmark >> 16) & 0xff),
-            _ => None,
-        });
-        assert_eq!(route, Some(1));
-        let _ = fs::remove_dir_all(&dir);
-    }
-}
+#[path = "daemon_sup/tests.rs"]
+mod tests;

@@ -12,7 +12,7 @@ use std::vec::Vec;
 
 pub const MAX_FRAME_BYTES: usize = 16 * 1024;
 
-/// Параметры RPC `fptn.start`, включая split-tunnel поля из спеки.
+/// Параметры RPC `fptn.start`. Split-tunnel применяется только демоном.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FptnStartParams {
     /// `keepalive_idle` в секундах; `None` оставляет значения по умолчанию.
@@ -22,10 +22,6 @@ pub struct FptnStartParams {
     pub fwmark: u32,
     pub sni: String,
     pub preferred_server: String,
-    pub enable_split_tunnel: bool,
-    pub split_tunnel_mode: String,
-    pub split_tunnel_domains_file: String,
-    pub exclude_tunnel_networks: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,10 +284,6 @@ impl FptnRpcClient {
                 "fwmark": params.fwmark,
                 "sni": params.sni,
                 "preferred_server": params.preferred_server,
-                "enable_split_tunnel": params.enable_split_tunnel,
-                "split_tunnel_mode": params.split_tunnel_mode,
-                "split_tunnel_domains_file": params.split_tunnel_domains_file,
-                "exclude_tunnel_networks": params.exclude_tunnel_networks,
             }
         });
         self.queue_line(&msg.to_string());

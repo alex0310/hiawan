@@ -30,10 +30,6 @@ fn start_params() -> FptnStartParams {
         fwmark: 0x0001_0000,
         sni: "google.com".into(),
         preferred_server: "Germany-1".into(),
-        enable_split_tunnel: true,
-        split_tunnel_mode: "domains".into(),
-        split_tunnel_domains_file: "vpn.txt".into(),
-        exclude_tunnel_networks: vec!["10.0.0.0/8".into(), "192.168.0.0/16".into()],
     }
 }
 
@@ -69,11 +65,6 @@ fn start_stop_status_roundtrip_and_notifications() {
     assert_eq!(v["params"]["fwmark"], 65536);
     assert_eq!(v["params"]["sni"], "google.com");
     assert_eq!(v["params"]["preferred_server"], "Germany-1");
-    assert_eq!(v["params"]["enable_split_tunnel"], true);
-    assert_eq!(v["params"]["split_tunnel_mode"], "domains");
-    assert_eq!(v["params"]["split_tunnel_domains_file"], "vpn.txt");
-    assert_eq!(v["params"]["exclude_tunnel_networks"][0], "10.0.0.0/8");
-    assert_eq!(v["params"]["exclude_tunnel_networks"][1], "192.168.0.0/16");
     let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"tun\":\"tun-fptn0\",\"ipv4\":\"10.255.0.2/24\",\"ipv6\":null,\"peer\":\"203.0.113.10:443\",\"dns\":[\"10.255.255.1\"]}}}}\n");
     server.write_all(resp.as_bytes()).unwrap();
     // notifications
@@ -242,10 +233,6 @@ fn send_when_not_connected_fails() {
             fwmark: 0,
             sni: String::new(),
             preferred_server: String::new(),
-            enable_split_tunnel: false,
-            split_tunnel_mode: String::new(),
-            split_tunnel_domains_file: String::new(),
-            exclude_tunnel_networks: Vec::new(),
         }),
         Err(FptnRpcError::NotConnected)
     ));

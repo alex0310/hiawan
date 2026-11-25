@@ -1,7 +1,7 @@
 //! Системная обвязка `hiawan-ctl`: UDS-запрос к демону, внешний `curl`,
 //! запуск `tools/emu-check.sh`. Вынесена из test-сборки через `cfg(not(test))`.
 
-use hiawan_ctl::cli::{self, Command, EmuAction, MasqueAction};
+use hiawan_ctl::cli::{self, Command, EmuAction};
 use hiawan_ctl::emit;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -46,6 +46,11 @@ pub fn execute(cmd: Command) -> i32 {
         }
         Command::Logs { min_level, limit } => ctl_logs(min_level, limit),
         Command::Apply => ctl_apply(),
+        Command::Tunnel { action } => ctl_tunnel(action),
+        Command::SpecSchema => {
+            println!("{}", hiawan_core::spec::schema::schema());
+            0
+        }
         Command::UpstreamAdd {
             uri,
             spec,
@@ -146,6 +151,28 @@ fn rpc(request: &str, socket: &str) -> Result<String, String> {
     Ok(line)
 }
 
+/// Статус/управление туннелем через демона: демона владеет жизненным циклом,
+/// CLI только печатает JSON и не получает секреты через argv.
+fn ctl_tunnel(action: cli::TunnelAction) -> i32 {
+    let req = emit::render_tunnel_request(action);
+    let socket =
+        std::env::var("HIAWAN_CTL_SOCKET").unwrap_or_else(|_| cli::DEFAULT_CTL_SOCKET.to_string());
+    match rpc(&req, &socket) {
+        Ok(line) => {
+            println!("{}", line.trim_end());
+            if line.contains("\"ok\":false") {
+                1
+            } else {
+                0
+            }
+        }
+        Err(e) => {
+            eprintln!("hiawan-ctl: {e}");
+            1
+        }
+    }
+}
+
 fn ctl_logs(min_level: u8, limit: usize) -> i32 {
     let req = emit::render_get_logs_request(min_level, limit);
     let socket =
@@ -162,34 +189,6 @@ fn ctl_logs(min_level: u8, limit: usize) -> i32 {
     }
 }
 
-/// Раздел `masque` из spec.json применяется тем же `apply`/SIGHUP. Плохая
-/// спека或缺ный раздел — не причина откатывать уже применённые плагины.
-fn apply_masque_from_spec() -> i32 {
-    let path =
-        std::env::var("HIAWAN_SPEC_PATH").unwrap_or_else(|_| cli::DEFAULT_SPEC_PATH.to_string());
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    let Some(spec) = hiawan_ctl::masque_spec::parse_masque_spec(&text) else {
-        return 0;
-    };
-    if !spec.enabled {
-        return 0;
-    }
-    let profile = cli::DEFAULT_WARP_PROFILE.to_string();
-    warp_masque_sys::masque_cmd(
-        MasqueAction::Up,
-        warp_masque_sys::MasqueOptions {
-            profile: &profile,
-            config: &spec.config,
-            apply: true,
-            once: false,
-            interval_sec: 30,
-            endpoint_ip: None,
-            port: None,
-            timeout_sec: 10,
-        },
-    )
-}
-
 /// JSON-RPC `apply` к `steerd` — перечитать и применить спеку плагинов.
 fn ctl_apply() -> i32 {
     let req = emit::render_apply_request();
@@ -199,10 +198,11 @@ fn ctl_apply() -> i32 {
         Ok(line) => {
             println!("{}", line.trim_end());
             // Ненулевой код при явном отказе apply (ok=false) в ответе.
+            // MASQUE/WARP поднимает демон в том же apply/SIGHUP-пути.
             if line.contains("\"ok\":false") {
                 1
             } else {
-                apply_masque_from_spec()
+                0
             }
         }
         Err(e) => {

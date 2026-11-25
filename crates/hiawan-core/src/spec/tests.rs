@@ -181,6 +181,41 @@ fn fptn_without_token_rejected() {
 }
 
 #[test]
+fn two_fptn_outputs_rejected() {
+    let json = r#"{
+      "version":2,"lan":{"devices":["br-lan"]},
+      "outputs":{
+        "a":{"kind":"plugin","plugin":"fptn","access_token":"t1"},
+        "b":{"kind":"plugin","plugin":"fptn","access_token":"t2"}
+      },
+      "plugins":{"allow":["fptn"]},
+      "rules":[{"name":"r","out":"a"}]
+    }"#;
+    let e = parse_spec(json).unwrap_err();
+    assert!(
+        e.message.contains("только один fptn-output"),
+        "{}",
+        e.message
+    );
+}
+
+#[test]
+fn masque_section_is_accepted_and_validated() {
+    let ok = MIN.replace(
+        "\"rules\"",
+        "\"masque\":{\"enabled\":true,\"config\":\"/run/hiawan/mq.json\"},\"rules\"",
+    );
+    let s = parse_spec(&ok).unwrap();
+    assert!(s.masque.unwrap().enabled);
+    let bad = MIN.replace(
+        "\"rules\"",
+        "\"masque\":{\"enabled\":true,\"config\":\"\"},\"rules\"",
+    );
+    let e = parse_spec(&bad).unwrap_err();
+    assert!(e.message.contains("masque.config"));
+}
+
+#[test]
 fn group_requires_pick_and_members() {
     let no_pick = r#"{
       "version":2,"lan":{"devices":["br-lan"]},

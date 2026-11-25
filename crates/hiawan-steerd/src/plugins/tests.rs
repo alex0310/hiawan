@@ -320,8 +320,7 @@ fn extract_fptn_configs_route_ids_and_vpn_dns() {
       "lan": { "devices": ["br-lan"] },
       "outputs": {
         "direct": { "kind": "direct" },
-        "z-fptn": { "kind": "plugin", "plugin": "fptn", "access_token": "tok-z", "keepalive_idle": 5, "vpn_dns": "10.0.0.1", "sni": "decoy-z.example", "preferred_server": "Germany-1", "enable_split_tunnel": true, "split_tunnel_mode": "domains", "split_tunnel_domains_file": "vpn.txt", "exclude_tunnel_networks": ["10.0.0.0/8", "192.168.0.0/16"] },
-        "a-fptn": { "kind": "plugin", "plugin": "fptn", "access_token": "tok-a", "vpn_dns": "10.0.0.2" }
+        "z-fptn": { "kind": "plugin", "plugin": "fptn", "access_token": "tok-z", "keepalive_idle": 5, "vpn_dns": "10.0.0.1", "sni": "decoy-z.example", "preferred_server": "Germany-1", "enable_split_tunnel": true, "split_tunnel_mode": "domains", "split_tunnel_domains_file": "vpn.txt", "exclude_tunnel_networks": ["10.0.0.0/8", "192.168.0.0/16"] }
       },
       "rules": [ { "name": "all", "out": "direct" } ],
       "plugins": { "allow": ["fptn"] }
@@ -329,32 +328,24 @@ fn extract_fptn_configs_route_ids_and_vpn_dns() {
     )
     .unwrap();
     let cfgs = extract_fptn_configs(&spec);
-    // BTreeMap order by output name: a-fptn, z-fptn
-    assert_eq!(cfgs.len(), 2);
-    assert_eq!(cfgs[0].output_name, "a-fptn");
-    assert_eq!(cfgs[0].keepalive_idle, None);
-    assert_eq!(cfgs[0].access_token, "tok-a");
-    assert_eq!(cfgs[0].vpn_dns, vec!["10.0.0.2".to_string()]);
-    assert_eq!(cfgs[0].sni, "");
-    assert_eq!(cfgs[0].preferred_server, "");
-    assert!(!cfgs[0].enable_split_tunnel);
-    assert_eq!(cfgs[0].split_tunnel_mode, "");
-    assert_eq!(cfgs[0].split_tunnel_domains_file, "");
-    assert!(cfgs[0].exclude_tunnel_networks.is_empty());
-    assert_eq!(cfgs[0].route_id, 1);
-    assert_eq!(cfgs[1].output_name, "z-fptn");
-    assert_eq!(cfgs[1].keepalive_idle, Some(5));
-    assert_eq!(cfgs[1].sni, "decoy-z.example");
-    assert_eq!(cfgs[1].preferred_server, "Germany-1");
-    assert!(cfgs[1].enable_split_tunnel);
-    assert_eq!(cfgs[1].split_tunnel_mode, "domains");
-    assert_eq!(cfgs[1].split_tunnel_domains_file, "vpn.txt");
+    // Валидация спеки разрешает ровно один fptn-output.
+    assert_eq!(cfgs.len(), 1);
+    let cfg = &cfgs[0];
+    assert_eq!(cfg.output_name, "z-fptn");
+    assert_eq!(cfg.keepalive_idle, Some(5));
+    assert_eq!(cfg.access_token, "tok-z");
+    assert_eq!(cfg.vpn_dns, vec!["10.0.0.1".to_string()]);
+    assert_eq!(cfg.sni, "decoy-z.example");
+    assert_eq!(cfg.preferred_server, "Germany-1");
+    assert!(cfg.enable_split_tunnel);
+    assert_eq!(cfg.split_tunnel_mode, "domains");
+    assert_eq!(cfg.split_tunnel_domains_file, "vpn.txt");
     assert_eq!(
-        cfgs[1].exclude_tunnel_networks,
+        cfg.exclude_tunnel_networks,
         vec!["10.0.0.0/8", "192.168.0.0/16"]
     );
-    assert_eq!(cfgs[1].route_id, 2);
-    assert_eq!(cfgs[1].fwmark(), 0x0002_0000);
-    assert_eq!(cfgs[1].table(), 102);
-    assert_eq!(cfgs[1].rule_priority(), 5102);
+    assert_eq!(cfg.route_id, 1);
+    assert_eq!(cfg.fwmark(), 0x0001_0000);
+    assert_eq!(cfg.table(), 101);
+    assert_eq!(cfg.rule_priority(), 5101);
 }

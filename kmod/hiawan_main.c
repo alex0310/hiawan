@@ -338,6 +338,10 @@ static unsigned int hiawan_hook(void *priv, struct sk_buff *skb,
         return NF_ACCEPT;
     if (READ_ONCE(skb->mark) & HIAWAN_BYPASS_BIT)
         return NF_ACCEPT;
+    /* MASQUE/WG QUIC socket: even if nft is not loaded, never classify the
+     * tunnel's own packets as route_id=1 (they would re-enter the TUN). */
+    if (READ_ONCE(skb->mark) & HIAWAN_TUNNEL_SOCKET_FWMARK)
+        return NF_ACCEPT;
     mark = READ_ONCE(ct->mark);
     if (mark & HIAWAN_DROP_BIT)
         return NF_DROP;

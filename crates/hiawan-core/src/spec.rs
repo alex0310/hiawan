@@ -96,6 +96,30 @@ fn validate_shape(input: &str, spec: &Spec) -> Result<(), SpecError> {
     for (name, output) in &spec.outputs {
         check_output(input, name, output, spec)?;
     }
+    let mut fptn_outputs = spec
+        .outputs
+        .iter()
+        .filter(|(_, o)| o.kind == OutputKind::Plugin && o.plugin.as_deref() == Some("fptn"));
+    let first_fptn = fptn_outputs.next();
+    if let Some((second_name, _)) = fptn_outputs.next() {
+        let first_name = first_fptn.map(|(n, _)| n.as_str()).unwrap_or("");
+        return Err(semantic(
+            input,
+            "plugin",
+            format!("поддерживается только один fptn-output: '{first_name}' и '{second_name}'"),
+        ));
+    }
+    if let Some(masque) = &spec.masque {
+        if let Some(config) = &masque.config {
+            if config.is_empty() || config.contains('\0') {
+                return Err(semantic(
+                    input,
+                    "config",
+                    "masque.config: путь к профилю не может быть пустым",
+                ));
+            }
+        }
+    }
     for (index, rule) in spec.rules.iter().enumerate() {
         check_name(input, &rule.name, "rules")?;
         if !spec.outputs.contains_key(&rule.out) {
@@ -243,6 +267,8 @@ pub fn referenced_outputs(output: &Output) -> Vec<&str> {
     }
     result
 }
+
+pub mod schema;
 
 #[cfg(test)]
 mod tests;

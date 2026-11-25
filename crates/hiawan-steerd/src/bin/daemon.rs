@@ -14,6 +14,7 @@ use hiawan_steerd::config::{parse_config, DaemonConfig};
 use hiawan_steerd::dns_ipc::DnsListener;
 use hiawan_steerd::genl::{GenlClient, PacketEvent, VerdictMsg};
 use hiawan_steerd::supervisor::PluginSupervisor;
+use hiawan_steerd::warp_runtime::WarpRuntime;
 use std::fs;
 use std::mem::MaybeUninit;
 use std::net::TcpListener;
@@ -348,8 +349,10 @@ pub fn run() -> i32 {
     let mut supervisor = PluginSupervisor::new();
     supervisor.set_epfd(epfd);
     let mut engine = SteerEngine::new();
+    let mut warp = WarpRuntime::default();
     let mut last_rss_check_ms = now_ms();
     let _ = daemon_sup::apply_spec(&mut supervisor, &scfg, &mut ring, &mut engine, now_ms());
+    daemon_sup::refresh_warp(&scfg, &mut warp, now_ms());
 
     let mut events = [MaybeUninit::<libc::epoll_event>::uninit(); MAX_EVENTS];
     let mut running = true;
@@ -399,17 +402,18 @@ pub fn run() -> i32 {
                     Err(e) => log(&mut ring, LogLevel::Warn, &format!("dns recv: {e}")),
                 }
             } else if fd == cfd {
-                daemon_sup::handle_ctl(
-                    &ctl,
-                    &mut engine,
-                    &mut ring,
+                daemon_sup::handle_ctl(&mut daemon_sup::CtlContext {
+                    listener: &ctl,
+                    engine: &mut engine,
+                    ring: &mut ring,
                     genl_ready,
-                    &cfg.metrics_listen,
-                    &mut supervisor,
-                    &scfg,
-                );
+                    metrics_listen: &cfg.metrics_listen,
+                    supervisor: &mut supervisor,
+                    scfg: &scfg,
+                    warp: &mut warp,
+                });
             } else if fd == mfd {
-                daemon_sup::handle_metrics(&metrics_listener, &mut engine);
+                daemon_sup::handle_metrics(&metrics_listener, &mut engine, &supervisor, &warp);
             } else if fd == timer {
                 let mut buf = [0u8; 8];
                 let _ =
@@ -442,6 +446,7 @@ pub fn run() -> i32 {
                             &mut engine,
                             now_ms(),
                         );
+                        daemon_sup::refresh_warp(&scfg, &mut warp, now_ms());
                     } else if sig == libc::SIGTERM || sig == libc::SIGINT {
                         log(&mut ring, LogLevel::Info, "SIGTERM/SIGINT: выход");
                         running = false;
