@@ -5,6 +5,7 @@
 
 pub mod cli;
 pub mod emit;
+pub mod masque_spec;
 pub mod pkgmgr;
 pub mod release;
 pub mod upstream;

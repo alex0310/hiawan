@@ -38,6 +38,8 @@ pub enum MasqueAction {
     Probe,
     /// Статус профиля без секретов.
     Status,
+    /// Периодическая проба: рестарт/ротация портов/fail-open.
+    Watchdog,
 }
 
 impl MasqueAction {
@@ -48,6 +50,7 @@ impl MasqueAction {
             "down" => Some(MasqueAction::Down),
             "probe" => Some(MasqueAction::Probe),
             "status" => Some(MasqueAction::Status),
+            "watchdog" => Some(MasqueAction::Watchdog),
             _ => None,
         }
     }
@@ -120,6 +123,7 @@ pub enum Command {
         action: WarpAction,
         profile: String,
         license: Option<String>,
+        license_file: Option<String>,
         obfuscation: bool,
         apply: bool,
         once: bool,
@@ -134,6 +138,8 @@ pub enum Command {
         /// Секретный профиль MASQUE (0600).
         config: String,
         apply: bool,
+        once: bool,
+        interval_sec: u64,
         endpoint_ip: Option<String>,
         port: Option<u16>,
         timeout_sec: u64,
@@ -356,6 +362,12 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
                     .value("--config")?
                     .unwrap_or_else(|| DEFAULT_MASQUE_PROFILE.to_string());
                 let apply = a.flag("--apply");
+                let once = a.flag("--once");
+                let interval_sec = a
+                    .value("--interval")?
+                    .map(|s| num::<u64>(&s))
+                    .transpose()?
+                    .unwrap_or(30);
                 let endpoint_ip = a.value("--endpoint-ip")?;
                 let port = a.value("--port")?.map(|s| num::<u16>(&s)).transpose()?;
                 let timeout_sec = a
@@ -369,6 +381,8 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
                     profile,
                     config,
                     apply,
+                    once,
+                    interval_sec,
                     endpoint_ip,
                     port,
                     timeout_sec,
@@ -387,6 +401,7 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
                 .value("--profile")?
                 .unwrap_or_else(|| DEFAULT_WARP_PROFILE.to_string());
             let license = a.value("--license")?;
+            let license_file = a.value("--license-file")?;
             let obfuscation = a.flag("--obfuscation");
             let apply = a.flag("--apply");
             let once = a.flag("--once");
@@ -401,6 +416,7 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
                 action,
                 profile,
                 license,
+                license_file,
                 obfuscation,
                 apply,
                 once,
@@ -432,60 +448,10 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
     Ok(command)
 }
 
-pub fn usage() -> &'static str {
-    "hiawan-ctl <emit-nft|emit-ip-rules|logs|apply|upstream|warp|emu|help|version> [options]\n  emit-nft [--route ID] [--check]    сгенерировать nftables (--check: nft -c -f -)\n  emit-ip-rules [--v4-table N] [--v6-table N]\n  logs [--min-level 0..3] [--limit N]\n  apply                               перечитать и применить спеку плагинов\n  upstream add <uri> [--spec P] [--detour ID] [--bootstrap IP] [--sni H] [--ipv4-only|--ipv6-only]\n  upstream refresh [--spec P] [--bootstrap IP] [--ipv4-only|--ipv6-only]\n  warp <register|up|down|status|scan|watchdog> [--profile P] [--license K] [--obfuscation] [--apply] [--once] [--interval SEC] [--endpoint-ip IP]\n  warp masque <register|up|down|probe|status> [--profile W.json] [--config MQ.json] [--apply] [--endpoint-ip IP] [--port N] [--timeout SEC]\n  emu <list|check|run|trace> [--profile ID] [--json] [-- <QEMU args>]\n  --json                              JSON в stdout (CI)\n  -s -S для QEMU передаются после `--` в `emu run`"
-}
-
-/// Команды снятия туннеля WARP: делегируем в `warp::render_warp_down_commands`,
-/// чтобы не дублировать логику очистки nft/ip rule/ключа.
-pub fn render_warp_down_commands() -> Vec<String> {
-    crate::warp::render_warp_down_commands(None)
-}
-
-/// Имя профиля из имени файла `emu/profiles/<id>.json`.
-pub fn profile_id_from_filename(name: &str) -> Option<String> {
-    let stem = name.strip_suffix(".json")?;
-    if stem.is_empty() || stem.contains('/') {
-        return None;
-    }
-    Some(stem.to_string())
-}
-
-pub fn render_emu_list(profiles: &[String], json: bool) -> String {
-    if json {
-        serde_json::to_string(profiles).unwrap_or_default()
-    } else {
-        profiles.join("\n")
-    }
-}
-
-pub fn render_emu_trace(text: &str, json: bool) -> String {
-    if json {
-        serde_json::json!({ "uart_log": UART_LOG, "text": text }).to_string()
-    } else {
-        text.to_string()
-    }
-}
-
-/// Последняя JSON-строка в выводе `tools/emu-check.sh` (§26): structured report
-/// в stdout, всё остальное — UART/console лог в stderr.
-pub fn emu_report_line(output: &str) -> Option<&str> {
-    output
-        .lines()
-        .rev()
-        .find(|line| line.trim_start().starts_with('{') && line.contains("\"profile\""))
-}
-
-/// exit-code для CI из отчёта: 0 только при `ok == true` (запрет «skipped/OK»).
-pub fn emu_exit_code(report_line: &str) -> Result<i32, CliError> {
-    let v: serde_json::Value =
-        serde_json::from_str(report_line).map_err(|_| CliError::EmuBadReport)?;
-    let ok = v
-        .get("ok")
-        .and_then(serde_json::Value::as_bool)
-        .ok_or(CliError::EmuBadReport)?;
-    Ok(if ok { 0 } else { 1 })
-}
+mod help;
+mod report;
+pub use help::usage;
+pub use report::*;
 
 mod curl;
 pub use curl::*;

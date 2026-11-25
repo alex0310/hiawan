@@ -53,6 +53,47 @@ fn backend_binary_mapping() {
 }
 
 #[test]
+fn system_backend_depends_on_target() {
+    assert_eq!(
+        backend_binary_for(EmuBackend::QemuSystem, "aarch64-generic"),
+        "qemu-system-aarch64"
+    );
+    assert_eq!(
+        backend_binary_for(EmuBackend::QemuSystem, "armsr/armv8"),
+        "qemu-system-aarch64"
+    );
+    assert_eq!(
+        backend_binary_for(EmuBackend::QemuSystem, "mipsel_24kc"),
+        "qemu-system-mipsel"
+    );
+    assert_eq!(
+        backend_binary_for(EmuBackend::QemuUser, "aarch64-generic"),
+        "qemu-mipsel-static"
+    );
+    assert_eq!(
+        backend_binary_for(EmuBackend::LabWired, "aarch64-generic"),
+        "labwired"
+    );
+}
+
+#[test]
+fn arm64_system_profile_requires_qemu_aarch64() {
+    let mut p = user_profile();
+    p.id = "aarch64-armvirt-system".to_string();
+    p.backend = EmuBackend::QemuSystem;
+    p.target = "aarch64_generic".to_string();
+    p.kernel = Some("emu/images/aarch64-kernel.bin".to_string());
+    p.rootfs = Some("emu/images/aarch64-rootfs.cpio.gz".to_string());
+    assert_eq!(
+        validate_profile(&p, &["qemu-system-mipsel"]),
+        Err(EmuError::BackendUnavailable(
+            "qemu-system-aarch64".to_string()
+        ))
+    );
+    assert_eq!(validate_profile(&p, &["qemu-system-aarch64"]), Ok(()));
+}
+
+#[test]
 fn error_display_for_all_variants() {
     assert_eq!(
         EmuError::UnknownBackend("magic".to_string()).to_string(),

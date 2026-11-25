@@ -49,6 +49,56 @@ pub fn render_curl_command_with_endpoint(
     parts.join(" ")
 }
 
+/// Версия рендера без секретов в `argv`: чувствительные заголовки и тело
+/// передаются через файлы (`curl -H @file`, `curl -d @file`), которые создаёт
+/// вызывающая сторона с режимом 0600 и удаляет после запроса.
+pub fn render_curl_command_secure(
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: &str,
+    endpoint_ip: Option<&str>,
+    header_files: &[(String, String)],
+    body_file: Option<&str>,
+) -> String {
+    let mut parts = vec!["curl".to_string(), "-sS".to_string()];
+    if let Some(ip) = endpoint_ip {
+        if let Some(host_port) = url_host_port(url) {
+            parts.push("--resolve".to_string());
+            parts.push(shell_quote(&format!("{host_port}:{ip}")));
+        }
+    }
+    parts.extend(["-X".to_string(), method.to_string()]);
+    match body_file {
+        Some(path) => {
+            parts.push("-d".to_string());
+            parts.push(shell_quote(&format!("@{path}")));
+        }
+        None => {
+            parts.push("-d".to_string());
+            parts.push(shell_quote(body));
+        }
+    }
+    for (key, value) in headers {
+        if header_files
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(key))
+        {
+            continue;
+        }
+        parts.push("-H".to_string());
+        parts.push(shell_quote(&format!("{key}: {value}")));
+    }
+    for (_, path) in header_files {
+        parts.push("-H".to_string());
+        parts.push(shell_quote(&format!("@{path}")));
+    }
+    parts.push(shell_quote(url));
+    parts.push("-w".to_string());
+    parts.push(shell_quote("\n__HIAWAN_HTTP_STATUS:%{http_code}__"));
+    parts.join(" ")
+}
+
 /// Разбирает stdout curl с маркером `__HIAWAN_HTTP_STATUS:<code>__`.
 pub fn parse_curl_http_output(stdout: &str) -> (&str, Option<u16>) {
     let marker = "__HIAWAN_HTTP_STATUS:";

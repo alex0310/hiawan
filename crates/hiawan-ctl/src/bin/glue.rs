@@ -1,7 +1,7 @@
 //! Системная обвязка `hiawan-ctl`: UDS-запрос к демону, внешний `curl`,
 //! запуск `tools/emu-check.sh`. Вынесена из test-сборки через `cfg(not(test))`.
 
-use hiawan_ctl::cli::{self, Command, EmuAction};
+use hiawan_ctl::cli::{self, Command, EmuAction, MasqueAction};
 use hiawan_ctl::emit;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -9,10 +9,18 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command as Process, Stdio};
 
+mod masque_watchdog_sys;
+mod secrets;
 mod warp_masque_sys;
 mod warp_sys;
 
+pub(super) use secrets::{secure_curl_request, SecretHeaders};
+
 const EMU_CHECK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/emu-check.sh");
+const EMU_SYSTEM_CHECK: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tools/emu-system-check.sh"
+);
 const AWG_MODULE: &str = "/lib/modules/amneziawg.ko";
 
 pub fn execute(cmd: Command) -> i32 {
@@ -65,6 +73,7 @@ pub fn execute(cmd: Command) -> i32 {
             action,
             profile,
             license,
+            license_file,
             obfuscation,
             apply,
             once,
@@ -75,6 +84,7 @@ pub fn execute(cmd: Command) -> i32 {
             &profile,
             warp_sys::WarpOptions {
                 license: license.as_deref(),
+                license_file: license_file.as_deref(),
                 obfuscation,
                 apply,
                 once,
@@ -87,6 +97,8 @@ pub fn execute(cmd: Command) -> i32 {
             profile,
             config,
             apply,
+            once,
+            interval_sec,
             endpoint_ip,
             port,
             timeout_sec,
@@ -96,6 +108,8 @@ pub fn execute(cmd: Command) -> i32 {
                 profile: &profile,
                 config: &config,
                 apply,
+                once,
+                interval_sec,
                 endpoint_ip: endpoint_ip.as_deref(),
                 port,
                 timeout_sec,
@@ -148,6 +162,34 @@ fn ctl_logs(min_level: u8, limit: usize) -> i32 {
     }
 }
 
+/// Раздел `masque` из spec.json применяется тем же `apply`/SIGHUP. Плохая
+/// спека或缺ный раздел — не причина откатывать уже применённые плагины.
+fn apply_masque_from_spec() -> i32 {
+    let path =
+        std::env::var("HIAWAN_SPEC_PATH").unwrap_or_else(|_| cli::DEFAULT_SPEC_PATH.to_string());
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let Some(spec) = hiawan_ctl::masque_spec::parse_masque_spec(&text) else {
+        return 0;
+    };
+    if !spec.enabled {
+        return 0;
+    }
+    let profile = cli::DEFAULT_WARP_PROFILE.to_string();
+    warp_masque_sys::masque_cmd(
+        MasqueAction::Up,
+        warp_masque_sys::MasqueOptions {
+            profile: &profile,
+            config: &spec.config,
+            apply: true,
+            once: false,
+            interval_sec: 30,
+            endpoint_ip: None,
+            port: None,
+            timeout_sec: 10,
+        },
+    )
+}
+
 /// JSON-RPC `apply` к `steerd` — перечитать и применить спеку плагинов.
 fn ctl_apply() -> i32 {
     let req = emit::render_apply_request();
@@ -160,7 +202,7 @@ fn ctl_apply() -> i32 {
             if line.contains("\"ok\":false") {
                 1
             } else {
-                0
+                apply_masque_from_spec()
             }
         }
         Err(e) => {
@@ -246,6 +288,17 @@ fn emu_cmd(action: EmuAction, profile: Option<&str>, json: bool, passthrough: &[
                     match hiawan_core::emu::parse_profile(&text) {
                         Ok(p) => {
                             eprintln!("hiawan emu: {:?} / {}", p.backend, p.target);
+                            if p.backend == hiawan_core::emu::EmuBackend::QemuSystem {
+                                let mut cmd = Process::new("sh");
+                                let proc = cmd.arg(EMU_SYSTEM_CHECK);
+                                if let Some(k) = &p.kernel {
+                                    proc.env("HIAWAN_EMU_KERNEL", k);
+                                }
+                                if let Some(r) = &p.rootfs {
+                                    proc.env("HIAWAN_EMU_ROOTFS", r);
+                                }
+                                return emu_report_command(proc);
+                            }
                             if let Some(cmd) = &p.cmd {
                                 return run_shell(cmd);
                             }
@@ -257,30 +310,11 @@ fn emu_cmd(action: EmuAction, profile: Option<&str>, json: bool, passthrough: &[
                     }
                 }
             }
-            match Process::new("sh")
-                .arg(EMU_CHECK)
-                .env("HIAWAN_QEMU_ARGS", passthrough.join(" "))
-                .output()
-            {
-                Ok(out) => {
-                    eprint!("{}", String::from_utf8_lossy(&out.stderr));
-                    let stdout = String::from_utf8_lossy(&out.stdout);
-                    match cli::emu_report_line(&stdout) {
-                        Some(line) => {
-                            println!("{line}");
-                            cli::emu_exit_code(line).unwrap_or(1)
-                        }
-                        None => {
-                            eprintln!("hiawan emu: нет JSON-отчёта (§26)");
-                            1
-                        }
-                    }
-                }
-                Err(e) => {
-                    eprintln!("hiawan emu: {e}");
-                    1
-                }
-            }
+            let mut cmd = Process::new("sh");
+            emu_report_command(
+                cmd.arg(EMU_CHECK)
+                    .env("HIAWAN_QEMU_ARGS", passthrough.join(" ")),
+            )
         }
     }
 }
@@ -372,5 +406,29 @@ fn sync_dns_uci(spec_path: &Path) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("uci sync завершился с ошибкой: {status}"))
+    }
+}
+
+/// Общий разбор JSON-отчёта эмуляторных гейтов (user-mode и system-mode).
+fn emu_report_command(proc: &mut Process) -> i32 {
+    match proc.output() {
+        Ok(out) => {
+            eprint!("{}", String::from_utf8_lossy(&out.stderr));
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            match cli::emu_report_line(&stdout) {
+                Some(line) => {
+                    println!("{line}");
+                    cli::emu_exit_code(line).unwrap_or(1)
+                }
+                None => {
+                    eprintln!("hiawan emu: нет JSON-отчёта (§26)");
+                    1
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("hiawan emu: {e}");
+            1
+        }
     }
 }

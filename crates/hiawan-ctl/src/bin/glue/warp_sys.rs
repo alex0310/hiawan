@@ -9,6 +9,8 @@ use std::process::Command as Process;
 
 pub(super) struct WarpOptions<'a> {
     pub license: Option<&'a str>,
+    /// Файл с лицензией (0600) — приоритетнее `--license`, не светится в argv.
+    pub license_file: Option<&'a str>,
     pub obfuscation: bool,
     pub apply: bool,
     pub once: bool,
@@ -16,9 +18,49 @@ pub(super) struct WarpOptions<'a> {
     pub endpoint_ip: Option<&'a str>,
 }
 
+/// Лицензия из файла 0600 приоритетнее `--license` (тот виден в `ps`).
+fn fail(msg: &str) -> i32 {
+    eprintln!("hiawan-ctl: {msg}");
+    1
+}
+
+fn resolve_license(opts: &WarpOptions<'_>) -> Result<Option<String>, String> {
+    if let Some(path) = opts.license_file {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("лицензия: {e}"))?;
+        let key = text.trim();
+        if key.is_empty() {
+            return Err("пустой файл лицензии".to_string());
+        }
+        return Ok(Some(key.to_string()));
+    }
+    if opts.license.is_some() {
+        eprintln!(
+            "hiawan-ctl: WARNING: --license виден в argv других процессов; используйте --license-file"
+        );
+    }
+    Ok(opts.license.map(|s| s.to_string()))
+}
+
 pub(super) fn warp_cmd(action: WarpAction, profile_path: &str, opts: WarpOptions<'_>) -> i32 {
+    // Читаем лицензию до destructuring: `--license-file` не должен светить ключ
+    // в argv, а старый флаг --license получает предупреждение.
+    let license = match resolve_license(&opts) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("hiawan-ctl: {e}");
+            return 1;
+        }
+    };
+    let mut secrets = match super::SecretHeaders::new() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("hiawan-ctl: {e}");
+            return 1;
+        }
+    };
     let WarpOptions {
-        license,
+        license: _,
+        license_file: _,
         obfuscation,
         apply,
         once,
@@ -117,13 +159,10 @@ pub(super) fn warp_cmd(action: WarpAction, profile_path: &str, opts: WarpOptions
             if !apply {
                 for prefix in warp::WARP_REG_PREFIXES {
                     let req = warp::build_register_request_for_prefix(prefix, &public_b64, &tos);
-                    let curl = cli::render_curl_command_with_endpoint(
-                        req.method,
-                        &req.url,
-                        &req.headers,
-                        &req.body,
-                        endpoint_ip,
-                    );
+                    let curl = match super::secure_curl_request(&req, endpoint_ip, &mut secrets) {
+                        Ok(c) => c,
+                        Err(e) => return fail(&e),
+                    };
                     println!("# try {prefix}");
                     println!("{curl}");
                 }
@@ -162,13 +201,10 @@ pub(super) fn warp_cmd(action: WarpAction, profile_path: &str, opts: WarpOptions
             let mut used_prefix: Option<String> = None;
             for prefix in warp::WARP_REG_PREFIXES {
                 let req = warp::build_register_request_for_prefix(prefix, &public_b64, &tos);
-                let curl = cli::render_curl_command_with_endpoint(
-                    req.method,
-                    &req.url,
-                    &req.headers,
-                    &req.body,
-                    endpoint_ip,
-                );
+                let curl = match super::secure_curl_request(&req, endpoint_ip, &mut secrets) {
+                    Ok(c) => c,
+                    Err(e) => return fail(&e),
+                };
                 add_bypass();
                 let result = Process::new("sh").arg("-c").arg(&curl).output();
                 del_bypass();
@@ -201,13 +237,14 @@ pub(super) fn warp_cmd(action: WarpAction, profile_path: &str, opts: WarpOptions
                         // POST/reg создаёт устройство с warp_enabled=false: без PATCH
                         // рукопожатие есть, а данные Cloudflare отбрасывает (steer/wbreg.c).
                         let enable = warp::build_enable_request(prefix, &p);
-                        let enable_curl = cli::render_curl_command_with_endpoint(
-                            enable.method,
-                            &enable.url,
-                            &enable.headers,
-                            &enable.body,
-                            endpoint_ip,
-                        );
+                        let enable_curl =
+                            match super::secure_curl_request(&enable, endpoint_ip, &mut secrets) {
+                                Ok(c) => c,
+                                Err(e) => {
+                                    eprintln!("hiawan-ctl: {e}");
+                                    break;
+                                }
+                            };
                         // Устройство уже создано: при сбое PATCH повторяем именно его,
                         // а не POST на другой префикс (иначе останется «мёртвое» устройство).
                         let mut enabled_ok = false;
@@ -256,16 +293,16 @@ pub(super) fn warp_cmd(action: WarpAction, profile_path: &str, opts: WarpOptions
                 return 1;
             };
 
-            if let Some(lic) = license {
+            if let Some(lic) = license.as_deref() {
                 let prefix = used_prefix.as_deref().unwrap_or(warp::WARP_REG_PATH);
                 let r = warp::build_license_request_for_prefix(prefix, &p, lic, &p.access_token);
-                let c = cli::render_curl_command_with_endpoint(
-                    r.method,
-                    &r.url,
-                    &r.headers,
-                    &r.body,
-                    endpoint_ip,
-                );
+                let c = match super::secure_curl_request(&r, endpoint_ip, &mut secrets) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        eprintln!("hiawan-ctl: {e}");
+                        return 1;
+                    }
+                };
                 add_bypass();
                 let _ = Process::new("sh").arg("-c").arg(c).status();
                 del_bypass();

@@ -87,7 +87,7 @@ pub fn validate_profile(profile: &EmuProfile, available: &[&str]) -> Result<(), 
     if profile.target.is_empty() {
         return Err(EmuError::EmptyTarget);
     }
-    let binary = backend_binary(profile.backend);
+    let binary = backend_binary_for(profile.backend, &profile.target);
     if !available.contains(&binary) {
         return Err(EmuError::BackendUnavailable(binary.to_string()));
     }
@@ -102,13 +102,26 @@ pub fn validate_profile(profile: &EmuProfile, available: &[&str]) -> Result<(), 
     Ok(())
 }
 
-/// Имя бинарника, который обязан существовать для backend'а.
-pub fn backend_binary(backend: EmuBackend) -> &'static str {
+/// Имя бинарника, который обязан существовать для backend'а и таргета.
+/// System-mode QEMU для aarch64 и mipsel — разные исполняемые файлы.
+pub fn backend_binary_for(backend: EmuBackend, target: &str) -> &'static str {
     match backend {
-        EmuBackend::QemuSystem => "qemu-system-mipsel",
+        EmuBackend::QemuSystem => {
+            if target.contains("aarch64") || target.contains("armvirt") || target.contains("armsr")
+            {
+                "qemu-system-aarch64"
+            } else {
+                "qemu-system-mipsel"
+            }
+        }
         EmuBackend::QemuUser => "qemu-mipsel-static",
         EmuBackend::LabWired => "labwired",
     }
+}
+
+/// Имя бинарника по умолчанию (для обратной совместимости вызовов без target).
+pub fn backend_binary(backend: EmuBackend) -> &'static str {
+    backend_binary_for(backend, "")
 }
 
 /// Проверка «все профили валидны» для `hiawan emu check`.

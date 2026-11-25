@@ -129,6 +129,7 @@ fn warp_parses_all_actions_and_flags() {
             action: WarpAction::Register,
             profile: "/tmp/w.json".into(),
             license: Some("KEY".into()),
+            license_file: None,
             obfuscation: true,
             apply: true,
             once: false,

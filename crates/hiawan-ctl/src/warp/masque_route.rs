@@ -121,15 +121,35 @@ pub fn render_route_commands(
     // Точка MASQUE всегда через WAN, иначе QUIC завернётся сам в себя.
     if let Some(cfg) = cfg {
         if let Some(ip) = parse_endpoint_ipv4(&cfg.host) {
-            out.push(std::format!(
-                "ip route replace {}/32 via {} dev {}",
-                ip,
-                wan_gw,
-                wan_dev
-            ));
+            let route = if wan_gw.is_empty() {
+                // PPPoE/точка-в-точке: шлюза нет, достаточно устройства.
+                std::format!("ip route replace {ip}/32 dev {wan_dev}")
+            } else {
+                std::format!("ip route replace {ip}/32 via {wan_gw} dev {wan_dev}")
+            };
+            out.push(route);
         }
     }
     out
+}
+
+/// Разбор первой строки `ip route show default`: (`dev`, `via`). `via` может
+/// отсутствовать (PPPoE), поэтому returning `None` — нормальный случай.
+pub fn parse_ipv4_default_route(line: &str) -> Option<(String, Option<String>)> {
+    let rest = line.strip_prefix("default ")?.trim();
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let mut dev = None;
+    let mut via = None;
+    let mut i = 0;
+    while i < words.len() {
+        match words[i] {
+            "dev" if i + 1 < words.len() => dev = Some(words[i + 1]),
+            "via" if i + 1 < words.len() => via = Some(words[i + 1]),
+            _ => {}
+        }
+        i += 1;
+    }
+    dev.map(|d| (d.to_string(), via.map(|v| v.to_string())))
 }
 
 fn parse_endpoint_ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
@@ -145,8 +165,10 @@ fn render_nft_bypass_add(dev: &str) -> String {
         MASQUE_NFT_COMMENT
     );
     let quoted = rule.replace('\'', "'\\''");
+    // Таблица inet hiawan создаётся hiawan-steerd. Если установлен только
+    // masque-пакет, bypass не нужен — не валим `up` из-за отсутствующей таблицы.
     std::format!(
-        "nft -a list chain inet hiawan output 2>/dev/null | grep -q 'comment \"{}\"' || nft add rule inet hiawan output '{}'",
+        "nft list table inet hiawan >/dev/null 2>&1 && (nft -a list chain inet hiawan output 2>/dev/null | grep -q 'comment \"{}\"' || nft add rule inet hiawan output '{}') || true",
         MASQUE_NFT_COMMENT, quoted
     )
 }
@@ -174,6 +196,41 @@ pub fn render_down_commands(cfg: &MasqueConfig) -> Vec<String> {
         false,
     ));
     out
+}
+
+/// Факты, которые `status` собирает из системы (без секретов).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MasqueRuntimeFacts {
+    pub tun_present: bool,
+    pub daemon_pid: Option<u32>,
+    pub route_present: bool,
+    pub last_probe_ok: Option<bool>,
+    pub last_rtt_ms: Option<u64>,
+    pub current_port: Option<u16>,
+    pub fail_open: bool,
+}
+
+/// Есть ли маршрут по умолчанию через MASQUE-TUN в таблице 101.
+pub fn route_is_tunnel(output: &str, dev: &str) -> bool {
+    output.lines().any(|line| {
+        let line = line.trim();
+        line.starts_with("default") && line.split_whitespace().any(|w| w == dev)
+    })
+}
+
+/// Добавляет раздел `runtime` к публичному статусу профиля. Секреты не трогаем:
+/// токен/ключи уже замаскированы в `profile_public_json`.
+pub fn merge_runtime_status(base: &mut serde_json::Value, facts: MasqueRuntimeFacts) {
+    base["runtime"] = serde_json::json!({
+        "tun_present": facts.tun_present,
+        "daemon_pid": facts.daemon_pid,
+        "route_present": facts.route_present,
+        "last_probe_ok": facts.last_probe_ok,
+        "last_rtt_ms": facts.last_rtt_ms,
+        "current_port": facts.current_port,
+        "fail_open": facts.fail_open,
+        "hiawan_masque_fail_open": if facts.fail_open { 1 } else { 0 },
+    });
 }
 
 #[cfg(test)]
@@ -263,7 +320,9 @@ mod tests {
         assert!(up
             .iter()
             .any(|c| c.contains("ip route replace 162.159.198.1/32 via 192.168.1.1 dev wan")));
-        assert!(up.iter().any(|c| c.contains(MASQUE_NFT_COMMENT)));
+        assert!(up.iter().any(|c| {
+            c.contains("nft list table inet hiawan") && c.contains(MASQUE_NFT_COMMENT)
+        }));
         assert!(up.contains(&format!(
             "uci set firewall.{MASQUE_FIREWALL_ZONE}.device='hiawan-masque0'"
         )));
@@ -299,6 +358,35 @@ mod tests {
     }
 
     #[test]
+    fn default_route_parsing_and_endpoint_route() {
+        assert_eq!(
+            parse_ipv4_default_route("default via 78.29.0.1 dev wan proto static src 78.29.9.228"),
+            Some(("wan".into(), Some("78.29.0.1".into())))
+        );
+        assert_eq!(
+            parse_ipv4_default_route("default dev pppoe-wan scope link"),
+            Some(("pppoe-wan".into(), None))
+        );
+        assert_eq!(
+            parse_ipv4_default_route("162.159.198.2 via 78.29.0.1 dev wan"),
+            None
+        );
+        assert_eq!(parse_ipv4_default_route("default"), None);
+        let cfg = build_daemon_config(&profile(), 443);
+        let via = render_route_commands(Some(&cfg), "wan", "78.29.0.1");
+        assert!(via
+            .iter()
+            .any(|c| c == "ip route replace 162.159.198.1/32 via 78.29.0.1 dev wan"));
+        let onlink = render_route_commands(Some(&cfg), "pppoe-wan", "");
+        assert!(onlink
+            .iter()
+            .any(|c| c == "ip route replace 162.159.198.1/32 dev pppoe-wan"));
+        assert!(!onlink
+            .iter()
+            .any(|c| c.contains("ip route replace 162.159.198.1/32 via ")));
+    }
+
+    #[test]
     fn endpoint_ipv4_parsing() {
         assert_eq!(
             parse_endpoint_ipv4("162.159.198.1"),
@@ -311,5 +399,35 @@ mod tests {
             port: 443,
         };
         assert_eq!(e.address(), "162.159.198.1:443");
+    }
+
+    #[test]
+    fn runtime_status_exposes_facts_and_metric() {
+        assert!(route_is_tunnel(
+            "default dev hiawan-masque0 table 101",
+            "hiawan-masque0"
+        ));
+        assert!(!route_is_tunnel(
+            "default via 78.29.0.1 dev wan",
+            "hiawan-masque0"
+        ));
+        let mut v = serde_json::json!({"access_token":"<redacted>"});
+        merge_runtime_status(
+            &mut v,
+            MasqueRuntimeFacts {
+                tun_present: true,
+                daemon_pid: Some(1234),
+                route_present: true,
+                last_probe_ok: Some(true),
+                last_rtt_ms: Some(58),
+                current_port: Some(500),
+                fail_open: false,
+            },
+        );
+        assert_eq!(v["runtime"]["daemon_pid"], 1234);
+        assert_eq!(v["runtime"]["last_rtt_ms"], 58);
+        assert_eq!(v["runtime"]["current_port"], 500);
+        assert_eq!(v["runtime"]["hiawan_masque_fail_open"], 0);
+        assert_eq!(v["access_token"], "<redacted>");
     }
 }

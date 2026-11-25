@@ -406,6 +406,9 @@ pub fn render_endpoint_roam(profile: &WarpProfile, ep: &Endpoint, driver: WarpDr
     )
 }
 
+pub mod masque_watchdog;
+pub use masque_watchdog::*;
+
 mod watchdog;
 pub use watchdog::*;
 

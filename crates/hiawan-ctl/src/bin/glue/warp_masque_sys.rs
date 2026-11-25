@@ -2,15 +2,16 @@
 //! `/etc/init.d/hiawan-masque`, ip/nft/fw4-команды из чистой логики.
 //! Секреты (токен, P-256 ключ) не печатаются и не пишутся в логи.
 
+use super::masque_watchdog_sys::{self, tun_present};
 use super::run_shell;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use hiawan_ctl::cli::{self, MasqueAction};
-use hiawan_ctl::warp::{self, masque, masque_route};
+use hiawan_ctl::warp::{self, masque, masque_route, masque_watchdog, WARP_TABLE_ID};
 use hiawan_masque::cert as mcert;
 use std::process::Command as Process;
 
-const MASQUE_INIT: &str = "/etc/init.d/hiawan-masque";
+pub(super) const MASQUE_INIT: &str = "/etc/init.d/hiawan-masque";
 const MASQUE_BIN: &str = "/usr/sbin/hiawan-masque";
 const ENROLL_BYPASS_COMMENT: &str = "hiawan-masque-enroll-bypass";
 /// Резервные anycast-адреса Cloudflare, если `nslookup` недоступен.
@@ -22,10 +23,13 @@ const ENROLL_FALLBACK_IPS: &[&str] = &[
     "188.114.96.1",
 ];
 
+#[derive(Debug, Clone, Copy)]
 pub(super) struct MasqueOptions<'a> {
     pub profile: &'a str,
     pub config: &'a str,
     pub apply: bool,
+    pub once: bool,
+    pub interval_sec: u64,
     pub endpoint_ip: Option<&'a str>,
     pub port: Option<u16>,
     pub timeout_sec: u64,
@@ -38,19 +42,20 @@ pub(super) fn masque_cmd(action: MasqueAction, opts: MasqueOptions<'_>) -> i32 {
         MasqueAction::Down => down(&opts),
         MasqueAction::Probe => probe(&opts),
         MasqueAction::Status => status(&opts),
+        MasqueAction::Watchdog => masque_watchdog_sys::watchdog(&opts),
     }
 }
 
-fn fail(msg: &str) -> i32 {
+pub(super) fn fail(msg: &str) -> i32 {
     eprintln!("hiawan-ctl: {msg}");
     1
 }
 
-fn sh_quote(s: &str) -> String {
+pub(super) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-fn masque_bin() -> String {
+pub(super) fn masque_bin() -> String {
     std::env::var("HIAWAN_MASQUE_BIN").unwrap_or_else(|_| MASQUE_BIN.to_string())
 }
 
@@ -98,17 +103,6 @@ fn del_enroll_bypass() {
     ));
 }
 
-/// Dry-run команды не должен раскрывать токен из WARP-профиля.
-fn redact_curl(mut cmd: String) -> String {
-    const PREFIX: &str = "Bearer ";
-    if let Some(pos) = cmd.find(PREFIX) {
-        let rest = &cmd[pos + PREFIX.len()..];
-        let end = rest.find(' ').unwrap_or(rest.len());
-        cmd.replace_range(pos + PREFIX.len()..pos + PREFIX.len() + end, "<redacted>");
-    }
-    cmd
-}
-
 fn register(opts: &MasqueOptions<'_>) -> i32 {
     let device = match warp::load_profile(opts.profile) {
         Ok(p) => p,
@@ -123,16 +117,17 @@ fn register(opts: &MasqueOptions<'_>) -> i32 {
         None => return fail("SPKI клиента не собран"),
     };
     let req = masque::build_masque_enroll_request(&device, &spki_b64);
-    let curl = cli::render_curl_command_with_endpoint(
-        req.method,
-        &req.url,
-        &req.headers,
-        &req.body,
-        opts.endpoint_ip,
-    );
+    let mut secrets = match super::SecretHeaders::new() {
+        Ok(s) => s,
+        Err(e) => return fail(&e),
+    };
+    let curl = match super::secure_curl_request(&req, opts.endpoint_ip, &mut secrets) {
+        Ok(c) => c,
+        Err(e) => return fail(&e),
+    };
     if !opts.apply {
-        println!("# PATCH MASQUE enrollment (Authorization redacted)");
-        println!("{}", redact_curl(curl));
+        println!("# PATCH MASQUE enrollment (Authorization через файл 0600)");
+        println!("{curl}");
         // Приватный ключ не печатаем даже в dry-run: он уже сгенерирован,
         // но сохраняется только при --apply.
         return 0;
@@ -174,7 +169,9 @@ fn register(opts: &MasqueOptions<'_>) -> i32 {
     0
 }
 
-fn load_cfg(opts: &MasqueOptions<'_>) -> Result<hiawan_masque::config::MasqueConfig, String> {
+pub(super) fn load_cfg(
+    opts: &MasqueOptions<'_>,
+) -> Result<hiawan_masque::config::MasqueConfig, String> {
     let path = masque_route::daemon_config_path(opts.config);
     let mut cfg = masque_route::load_daemon_config(&path).map_err(|e| {
         format!("нет конфига демона {path} (выполните `warp masque register`): {e}")
@@ -185,15 +182,38 @@ fn load_cfg(opts: &MasqueOptions<'_>) -> Result<hiawan_masque::config::MasqueCon
     Ok(cfg)
 }
 
+/// Первая строка `ip route show default` → (`dev`, `via`). Хардкод `wan` /
+/// `192.168.1.1` не подходит: на реальном роутере шлюз динамический.
+fn current_default_route() -> Option<(String, Option<String>)> {
+    let out = Process::new("sh")
+        .arg("-c")
+        .arg("ip -4 route show default 2>/dev/null | head -n 1")
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&out.stdout);
+    masque_route::parse_ipv4_default_route(line.trim())
+}
+
 fn wan_dev() -> String {
-    std::env::var("HIAWAN_WAN_DEV").unwrap_or_else(|_| "wan".to_string())
+    std::env::var("HIAWAN_WAN_DEV")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| current_default_route().map(|(dev, _)| dev))
+        .unwrap_or_else(|| "wan".to_string())
 }
 
+/// Пустая строка означает «без via» (PPPoE/point-to-point).
 fn wan_gw() -> String {
-    std::env::var("HIAWAN_WAN_GW").unwrap_or_else(|_| "192.168.1.1".to_string())
+    std::env::var("HIAWAN_WAN_GW")
+        .ok()
+        .or_else(|| current_default_route().and_then(|(_, via)| via))
+        .unwrap_or_default()
 }
 
-fn wait_for_device(dev: &str) -> bool {
+pub(super) fn wait_for_device(dev: &str) -> bool {
     for _ in 0..40 {
         if Process::new("sh")
             .arg("-c")
@@ -212,7 +232,7 @@ fn wait_for_device(dev: &str) -> bool {
     false
 }
 
-fn up(opts: &MasqueOptions<'_>) -> i32 {
+pub(super) fn up(opts: &MasqueOptions<'_>) -> i32 {
     let cfg = match load_cfg(opts) {
         Ok(cfg) => cfg,
         Err(e) => return fail(&e),
@@ -257,7 +277,7 @@ fn up(opts: &MasqueOptions<'_>) -> i32 {
     0
 }
 
-fn down(opts: &MasqueOptions<'_>) -> i32 {
+pub(super) fn down(opts: &MasqueOptions<'_>) -> i32 {
     let cfg = load_cfg(opts).unwrap_or_else(|_| hiawan_masque::config::MasqueConfig {
         host: "127.0.0.1".into(),
         ..hiawan_masque::config::MasqueConfig::default()
@@ -339,7 +359,12 @@ fn status(opts: &MasqueOptions<'_>) -> i32 {
     };
     let mut v = masque_route::profile_public_json(&p);
     let cfg_path = masque_route::daemon_config_path(opts.config);
-    if let Ok(cfg) = masque_route::load_daemon_config(&cfg_path) {
+    let cfg = masque_route::load_daemon_config(&cfg_path).ok();
+    let dev = cfg
+        .as_ref()
+        .map(|c| c.dev.as_str())
+        .unwrap_or(hiawan_masque::config::MASQUE_IFACE);
+    if let Some(cfg) = &cfg {
         v["endpoint"] = serde_json::json!({
             "host": cfg.host,
             "port": cfg.port,
@@ -347,6 +372,49 @@ fn status(opts: &MasqueOptions<'_>) -> i32 {
             "fwmark": cfg.fwmark,
         });
     }
+    let state_text =
+        std::fs::read_to_string(masque_watchdog::state_path(opts.config)).unwrap_or_default();
+    let state: serde_json::Value =
+        serde_json::from_str(&state_text).unwrap_or(serde_json::Value::Null);
+    let pid = Process::new("sh")
+        .arg("-c")
+        .arg("pidof hiawan-masque 2>/dev/null | awk '{print $1}'")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.trim().parse::<u32>().ok());
+    let routes = Process::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "ip route show table {WARP_TABLE_ID} default 2>/dev/null"
+        ))
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    masque_route::merge_runtime_status(
+        &mut v,
+        masque_route::MasqueRuntimeFacts {
+            tun_present: tun_present(dev),
+            daemon_pid: pid,
+            route_present: masque_route::route_is_tunnel(&routes, dev),
+            last_probe_ok: state.get("probe_ok").and_then(|x| x.as_bool()),
+            last_rtt_ms: state.get("rtt_ms").and_then(|x| x.as_u64()),
+            current_port: state
+                .get("port")
+                .and_then(|x| x.as_u64())
+                .and_then(|p| u16::try_from(p).ok())
+                .or_else(|| {
+                    cfg.as_ref()
+                        .map(|c| u64::from(c.port))
+                        .and_then(|p| u16::try_from(p).ok())
+                }),
+            fail_open: state
+                .get("fail_open")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false),
+        },
+    );
     println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
     0
 }

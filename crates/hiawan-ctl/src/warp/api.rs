@@ -324,7 +324,7 @@ pub fn write_secret_file(path: &str, json: &str) -> Result<(), WarpError> {
 
 /// Чтение файла профиля (общее для WARP и MASQUE).
 pub fn read_profile_file(path: &str) -> Result<String, WarpError> {
-    std::fs::read_to_string(path).map_err(|_| WarpError::Io("read warp.json"))
+    std::fs::read_to_string(path).map_err(|_| WarpError::Io("read profile"))
 }
 
 pub fn load_profile(path: &str) -> Result<WarpProfile, WarpError> {

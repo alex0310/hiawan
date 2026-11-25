@@ -26,6 +26,9 @@ keys/private/
 # Артефакты эмуляторных прогонов (§18): UART, трассировки, JSON-отчёты
 /emu/artifacts/
 /emu/images/*.cpio
+/emu/images/*.cpio.gz
+/emu/images/*.bin
+/emu/images/sha256sums-*
 /emu/images/*.ext4
 /emu/images/vmlinux*
 # libFuzzer: генерируемые корпус/артефакты (seeds/ лежат в репозитории)

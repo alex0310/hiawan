@@ -13,11 +13,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy, llvm-tools-preview
+      - uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.14.1
       - name: Install tools
         run: |
           cargo install cargo-llvm-cov --locked
           cargo install cargo-deny --locked
-          sudo apt-get update && sudo apt-get install -y nftables gcc
+          cargo install cargo-zigbuild --locked
+          sudo apt-get update && sudo apt-get install -y \
+            nftables gcc cpio zstd qemu-system-arm qemu-user-static
       - name: Format & lint
         run: |
           cargo fmt --check
@@ -35,24 +40,77 @@ jobs:
       - name: QEMU user-mode tests (static-musl artifact)
         run: |
           rustup target add aarch64-unknown-linux-musl
-          cargo install cargo-zigbuild --locked
-          HIAWAN_QEMU_AARCH64=/usr/bin/qemu-aarch64-static HIAWAN_ZIG=$(command -v zig) ./tools/emu-check.sh
+          HIAWAN_QEMU_AARCH64=/usr/bin/qemu-aarch64-static \
+            HIAWAN_ZIG="$(command -v zig)" ./tools/emu-check.sh
+      - name: QEMU system-mode (real OpenWrt 25.12.6 kernel + initramfs)
+        run: |
+          PATH="$(dirname "$(command -v zig)"):$PATH" \
+            RUSTFLAGS="-D warnings" cargo zigbuild --release \
+              --target aarch64-unknown-linux-musl \
+              -p hiawan-ctl -p hiawan-masque --bins
+          HIAWAN_QEMU_SYSTEM="$(command -v qemu-system-aarch64)" \
+            HIAWAN_CPIO="$(command -v cpio)" \
+            ./tools/emu-system-check.sh
 
   packages:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        arch: [aarch64_cortex-a53, aarch64_generic, mipsel_24kc, x86_64]
+        include:
+          - arch: aarch64_cortex-a53
+            target: mediatek/filogic
+            rust_target: aarch64-unknown-linux-musl
+            cross: aarch64-openwrt-linux-musl-
+            linux_arch: arm64
+          - arch: aarch64_generic
+            target: armsr/armv8
+            rust_target: aarch64-unknown-linux-musl
+            cross: aarch64-openwrt-linux-musl-
+            linux_arch: arm64
+          - arch: mipsel_24kc
+            target: ramips/mt7621
+            # Rust std для mipsel-unknown-linux-musl — tier 3: честно только
+            # kmod; userspace собирается под aarch64/x86_64.
+            rust_target: ""
+            cross: mipsel-openwrt-linux-musl-
+            linux_arch: mips
+          - arch: x86_64
+            target: x86/64
+            rust_target: x86_64-unknown-linux-musl
+            cross: x86_64-openwrt-linux-musl-
+            linux_arch: x86_64
     steps:
       - uses: actions/checkout@v4
-      - name: Build .apk (OpenWrt 25.12 SDK / apk) and .ipk (24.10 / opkg)
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.14.1
+      - name: Install cargo-zigbuild
+        run: cargo install cargo-zigbuild --locked
+      - name: Build userspace (.apk) and kmod against OpenWrt 25.12.6 SDK
+        env:
+          SDK_TARGET: ${{ matrix.target }}
+          CI_ARCH: ${{ matrix.arch }}
+          CI_RUST_TARGET: ${{ matrix.rust_target }}
+          CI_CROSS: ${{ matrix.cross }}
+          CI_LINUX_ARCH: ${{ matrix.linux_arch }}
         run: |
-          echo "SDK build for ${{ matrix.arch }}: feeds/hiawan/hiawan/Makefile"
-          echo "Static musl userspace binaries are arch-independent in ABI;"
-          echo "kmod-hiawan is built against 6.12 headers for 25.12 only."
-          test -f feeds/hiawan/hiawan/Makefile
-          sh -n feeds/hiawan/hiawan/files/install.sh
-          sh -n feeds/hiawan/hiawan/files/hiawan.init
+          SDK_NAME=$(printf '%s' "$SDK_TARGET" | tr / -)
+          HIAWAN_CI_ARCH="$CI_ARCH" \
+          HIAWAN_CI_SDK_URL="https://downloads.openwrt.org/releases/25.12.6/targets/$SDK_TARGET/openwrt-sdk-25.12.6-${SDK_NAME}_gcc-14.3.0_musl.Linux-x86_64.tar.zst" \
+          HIAWAN_CI_RUST_TARGET="$CI_RUST_TARGET" \
+          HIAWAN_CI_CROSS="$CI_CROSS" \
+          HIAWAN_CI_LINUX_ARCH="$CI_LINUX_ARCH" \
+          HIAWAN_CI_ZIG="$(command -v zig)" \
+          HIAWAN_CI_OUT="ci-artifacts/$CI_ARCH" \
+          HIAWAN_CI_JOBS=2 \
+            sh tools/ci-sdk-build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hiawan-${{ matrix.arch }}
+          path: ci-artifacts/${{ matrix.arch }}/*
+          if-no-files-found: error
 
   fuzz-smoke:
     runs-on: ubuntu-latest

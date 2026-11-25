@@ -1,0 +1,16 @@
+{
+  "id": "aarch64-armvirt-system",
+  "backend": "qemu-system",
+  "target": "aarch64_generic",
+  "machine": "virt",
+  "cpu": "cortex-a53",
+  "kernel": "emu/images/aarch64-armvirt-kernel.bin",
+  "rootfs": "emu/images/aarch64-armvirt-rootfs.cpio.gz",
+  "serial": "stdio",
+  "timeout_s": 180,
+  "expected_uart": [
+    "HIAWAN_SMOKE: ctl ok",
+    "HIAWAN_SMOKE: nft ok",
+    "HIAWAN_SMOKE: PASS"
+  ]
+}

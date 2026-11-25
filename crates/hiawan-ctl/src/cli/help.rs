@@ -1,0 +1,5 @@
+//! Справка CLI (вынесена из `cli.rs` по лимиту 500 строк на файл).
+
+pub fn usage() -> &'static str {
+    "hiawan-ctl <emit-nft|emit-ip-rules|logs|apply|upstream|warp|emu|help|version> [options]\n  emit-nft [--route ID] [--check]    сгенерировать nftables (--check: nft -c -f -)\n  emit-ip-rules [--v4-table N] [--v6-table N]\n  logs [--min-level 0..3] [--limit N]\n  apply                               перечитать и применить спеку плагинов\n  upstream add <uri> [--spec P] [--detour ID] [--bootstrap IP] [--sni H] [--ipv4-only|--ipv6-only]\n  upstream refresh [--spec P] [--bootstrap IP] [--ipv4-only|--ipv6-only]\n  warp <register|up|down|status|scan|watchdog> [--profile P] [--license-file F] [--obfuscation] [--apply] [--once] [--interval SEC] [--endpoint-ip IP]\n  warp masque <register|up|down|probe|status|watchdog> [--profile W.json] [--config MQ.json] [--apply] [--once] [--interval SEC] [--endpoint-ip IP] [--port N] [--timeout SEC]\n  emu <list|check|run|trace> [--profile ID] [--json] [-- <QEMU args>]\n  --json                              JSON в stdout (CI)\n  -s -S для QEMU передаются после `--` в `emu run`"
+}

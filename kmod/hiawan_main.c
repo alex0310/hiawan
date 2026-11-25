@@ -299,6 +299,32 @@ static u16 hiawan_payload(const struct sk_buff *skb, u8 proto, u8 *out)
 
 /* --- Netfilter-хуки ---------------------------------------------------- */
 
+/* 1500 байт инспектируемого payload на стеке дают кадр >1 КБ на mipsel
+ * (-Wframe-larger-than); держим буфер в куче и явно освобождаем. При ошибке
+ * выделения честно fail-open, без изменения ct->mark. */
+static unsigned int hiawan_inspect(struct nf_conn *ct, u32 mark,
+                                   struct sk_buff *skb, u8 proto,
+                                   u32 ct_id, u8 counter)
+{
+    u8 *payload;
+    u16 plen;
+    u32 new;
+
+    payload = kmalloc(HIAWAN_MAX_INSPECT_BYTES, GFP_ATOMIC);
+    if (!payload)
+        return NF_ACCEPT;
+    plen = hiawan_payload(skb, proto, payload);
+    if (plen)
+        hiawan_send_event(ct, ct_id, counter + 1,
+                          &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
+                          payload, plen);
+    kfree(payload);
+    new = (mark & ~HIAWAN_INSPECT_MASK)
+        | (((u32)(counter + 1) << HIAWAN_INSPECT_SHIFT) & HIAWAN_INSPECT_MASK);
+    WRITE_ONCE(ct->mark, new);
+    return NF_ACCEPT;
+}
+
 static unsigned int hiawan_hook(void *priv, struct sk_buff *skb,
                                 const struct nf_hook_state *state)
 {
@@ -306,9 +332,6 @@ static unsigned int hiawan_hook(void *priv, struct sk_buff *skb,
     struct nf_conn *ct;
     u32 mark, new;
     u8 counter, proto;
-    u8 payload[HIAWAN_MAX_INSPECT_BYTES];
-    u16 plen;
-    u32 ct_id;
 
     ct = nf_ct_get(skb, &ctinfo);
     if (!ct || ctinfo == IP_CT_UNTRACKED)
@@ -334,17 +357,8 @@ static unsigned int hiawan_hook(void *priv, struct sk_buff *skb,
     proto = state->pf == NFPROTO_IPV4
         ? ip_hdr(skb)->protocol
         : ipv6_hdr(skb)->nexthdr;
-    plen = hiawan_payload(skb, proto, payload);
-    if (!plen)
-        return NF_ACCEPT;
-
-    ct_id = nf_ct_get_id(ct);
-    hiawan_send_event(ct, ct_id, counter + 1,
-                      &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple, payload, plen);
-    new = (mark & ~HIAWAN_INSPECT_MASK)
-        | (((u32)(counter + 1) << HIAWAN_INSPECT_SHIFT) & HIAWAN_INSPECT_MASK);
-    WRITE_ONCE(ct->mark, new);
-    return NF_ACCEPT;
+    return hiawan_inspect(ct, mark, skb, proto,
+                          nf_ct_get_id(ct), counter);
 }
 
 static const struct nf_hook_ops hiawan_hooks[] = {
