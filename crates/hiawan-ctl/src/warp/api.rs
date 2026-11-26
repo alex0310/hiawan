@@ -14,6 +14,8 @@ pub enum WarpError {
     MissingField(&'static str),
     BadEndpoint(String),
     BadKey,
+    /// Ответ Cloudflare на PUT /account не подтвердил WAR+.
+    LicenseNotActive,
 }
 
 impl std::fmt::Display for WarpError {
@@ -24,6 +26,9 @@ impl std::fmt::Display for WarpError {
             WarpError::MissingField(s) => write!(f, "нет поля {s} в ответе Cloudflare"),
             WarpError::BadEndpoint(s) => write!(f, "некорректный endpoint: {s}"),
             WarpError::BadKey => write!(f, "не удалось сгенерировать X25519-ключи"),
+            WarpError::LicenseNotActive => {
+                write!(f, "Cloudflare не подтвердил WAR+ (account_type/warp_plus)")
+            }
         }
     }
 }
@@ -272,6 +277,8 @@ pub fn parse_register_response(text: &str) -> Result<WarpProfile, WarpError> {
         license: field(root, &["account", "license"])
             .and_then(|x| x.as_str())
             .map(|s| s.to_string()),
+        account_type: None,
+        warp_plus: false,
     })
 }
 

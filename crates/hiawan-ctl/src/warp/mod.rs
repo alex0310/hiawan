@@ -9,6 +9,8 @@ use std::vec::Vec;
 
 pub mod api;
 pub mod awg;
+pub mod license;
+pub use license::*;
 pub mod masque;
 pub mod masque_route;
 pub mod masque_tun;
@@ -108,6 +110,11 @@ pub struct WarpProfile {
     pub endpoints: Vec<Endpoint>,
     pub awg: Option<AwgParams>,
     pub license: Option<String>,
+    /// `account_type` из ответа PUT /account (`unlimited` у WAR+).
+    #[serde(default)]
+    pub account_type: Option<String>,
+    #[serde(default)]
+    pub warp_plus: bool,
 }
 
 /// Команды создания/настройки `wg_warp`. Реальный genl-драйвер вызывается

@@ -85,6 +85,7 @@ fn parse_register_response_rejects_bad_payloads() {
         WarpError::MissingField("x"),
         WarpError::BadKey,
         WarpError::BadEndpoint("x".into()),
+        WarpError::LicenseNotActive,
     ] {
         assert!(!e.to_string().is_empty());
     }

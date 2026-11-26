@@ -285,7 +285,7 @@ pub(super) fn warp_cmd(action: WarpAction, profile_path: &str, opts: WarpOptions
                 }
             }
 
-            let Some(p) = profile else {
+            let Some(mut p) = profile else {
                 eprintln!(
                     "hiawan-ctl: register failed after all prefixes; last_status={:?}; {last_err}",
                     last_status
@@ -295,17 +295,29 @@ pub(super) fn warp_cmd(action: WarpAction, profile_path: &str, opts: WarpOptions
 
             if let Some(lic) = license.as_deref() {
                 let prefix = used_prefix.as_deref().unwrap_or(warp::WARP_REG_PATH);
-                let r = warp::build_license_request_for_prefix(prefix, &p, lic, &p.access_token);
-                let c = match super::secure_curl_request(&r, endpoint_ip, &mut secrets) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        eprintln!("hiawan-ctl: {e}");
-                        return 1;
-                    }
-                };
-                add_bypass();
-                let _ = Process::new("sh").arg("-c").arg(c).status();
-                del_bypass();
+                let token = p.access_token.clone();
+                let mut send =
+                    |req: &warp::HttpRequest| -> Result<warp::HttpReply, warp::WarpError> {
+                        let curl = super::secure_curl_request(req, endpoint_ip, &mut secrets)
+                            .map_err(|_| warp::WarpError::Io("license curl"))?;
+                        add_bypass();
+                        let out = Process::new("sh").arg("-c").arg(&curl).output();
+                        del_bypass();
+                        let out = out.map_err(|_| warp::WarpError::Io("license exec"))?;
+                        let stdout = String::from_utf8_lossy(&out.stdout);
+                        let (body, status) = cli::parse_curl_http_output(&stdout);
+                        Ok(warp::HttpReply {
+                            status: status.unwrap_or(0),
+                            body: body.to_string(),
+                        })
+                    };
+                match warp::activate_license(&mut p, prefix, lic, &token, &mut send) {
+                    Ok(s) => println!(
+                        "OK: WAR+ account_type={} warp_plus={}",
+                        s.account_type, s.warp_plus
+                    ),
+                    Err(e) => eprintln!("hiawan-ctl: WAR+ license: {e}"),
+                }
             }
             match warp::save_profile(profile_path, &p) {
                 Ok(()) => {
