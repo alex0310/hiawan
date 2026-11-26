@@ -27,7 +27,7 @@ OUT=${HIAWAN_CI_OUT:-$REPO/ci-artifacts/ipk-$ARCH}
 PREBUILT=${HIAWAN_CI_PREBUILT:-0}
 
 if [ "$PREBUILT" = 1 ]; then
-    for bin in hiawan-steerd hiawan-ctl hiawan-masque plugin-dnsd plugin-fptn; do
+    for bin in hiawan-steerd hiawan-ctl hiawan-masque plugin-dnsd plugin-fptn plugin-awg; do
         [ -x "$REPO/target/$RUST_TARGET/release/$bin" ] ||
             fail "нет готового бинарника $bin (HIAWAN_CI_PREBUILT=1)"
     done
@@ -41,7 +41,7 @@ else
     rustup target add "$RUST_TARGET"
     RUSTFLAGS="-D warnings" cargo zigbuild --release --target "$RUST_TARGET" \
         -p hiawan-steerd -p hiawan-ctl -p hiawan-masque \
-        -p hiawan-plugin-dnsd -p hiawan-plugin-fptn --bins
+        -p hiawan-plugin-dnsd -p hiawan-plugin-fptn -p hiawan-plugin-awg --bins
 fi
 
 mkdir -p "$OUT"

@@ -349,3 +349,98 @@ fn extract_fptn_configs_route_ids_and_vpn_dns() {
     assert_eq!(cfg.table(), 101);
     assert_eq!(cfg.rule_priority(), 5101);
 }
+
+const AWG_KEY: &str = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=";
+const AWG_PEER: &str = "gI6EdUSYvn8ugXOt8QQD6Yc+JyiZxIhp3GInSWRfWGE=";
+
+fn awg_spec() -> String {
+    format!(
+        r#"{{
+  "version":2,"lan":{{"devices":["br-lan"]}},
+  "outputs":{{
+    "direct":{{"kind":"direct"}},
+    "awg":{{
+      "kind":"plugin","plugin":"awg","iface":"awg0","driver":"amneziawg",
+      "private_key":"{AWG_KEY}","peer_public_key":"{AWG_PEER}",
+      "endpoint":"example.org:51820","address":["10.7.0.2/32"],
+      "allowed_ips":["0.0.0.0/0"],"dns":["1.1.1.1"],"mtu":1280,
+      "listen_port":51820,"fwmark":65536,"jc":4,"jmin":50,"h1":123456,"s1":0
+    }}
+  }},
+  "rules":[{{"name":"all","out":"direct"}}],
+  "plugins":{{"allow":["awg"]}}
+}}"#
+    )
+}
+
+#[test]
+fn awg_config_is_extracted_without_resident_slot() {
+    let prepared = prepare_spec_text(&awg_spec()).unwrap();
+    assert!(!prepared.plugin_names.iter().any(|n| n == "awg"));
+    let cfg = prepared.awg_config.unwrap();
+    assert_eq!(cfg.output_name, "awg");
+    assert_eq!(cfg.iface, "awg0");
+    assert_eq!(cfg.driver, "amneziawg");
+    assert_eq!(cfg.private_key, AWG_KEY);
+    assert_eq!(cfg.peer_public_key, AWG_PEER);
+    assert_eq!(cfg.endpoint, "example.org:51820");
+    assert_eq!(cfg.address, vec!["10.7.0.2/32".to_string()]);
+    assert_eq!(cfg.allowed_ips, vec!["0.0.0.0/0".to_string()]);
+    assert_eq!(cfg.dns, vec!["1.1.1.1".to_string()]);
+    assert_eq!(cfg.mtu, 1280);
+    assert_eq!(cfg.listen_port, Some(51820));
+    assert_eq!(cfg.fwmark, Some(65536));
+    assert_eq!(cfg.jc, Some(4));
+    assert_eq!(cfg.jmin, Some(50));
+    assert_eq!(cfg.h1, Some(123456));
+    assert_eq!(cfg.s1, Some(0));
+    assert_eq!(cfg.h4, None);
+}
+
+#[test]
+fn awg_runtime_config_is_0600_and_matches_plugin_contract() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = tmpdir("awg-config");
+    let cfg = prepare_spec_text(&awg_spec()).unwrap().awg_config.unwrap();
+    prepare_awg_runtime_in(&base, &cfg).unwrap();
+    let path = base.join("awg").join("config.json");
+    let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    let text = fs::read_to_string(&path).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let obj = value.as_object().unwrap();
+    for key in [
+        "iface",
+        "driver",
+        "private_key",
+        "peer_public_key",
+        "endpoint",
+        "address",
+        "allowed_ips",
+        "dns",
+        "mtu",
+    ] {
+        assert!(obj.contains_key(key), "нет ключа {key}: {text}");
+    }
+    assert!(!obj.contains_key("output_name"));
+    assert!(!obj.contains_key("table"));
+    assert_eq!(obj["private_key"].as_str().unwrap(), AWG_KEY);
+    assert_eq!(obj["jc"].as_u64().unwrap(), 4);
+    assert_eq!(obj["s1"].as_u64().unwrap(), 0);
+    assert_eq!(obj["h1"].as_u64().unwrap(), 123456);
+    // Повторная запись идемпотентна и не оставляет temp-файлов.
+    prepare_awg_runtime_in(&base, &cfg).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    assert_eq!(
+        fs::read_dir(base.join("awg"))
+            .unwrap()
+            .filter(|e| e
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains("tmp"))
+            .count(),
+        0
+    );
+}

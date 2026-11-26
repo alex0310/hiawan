@@ -184,11 +184,107 @@ pub struct Output {
     pub endpoint: Option<String>,
     #[serde(default)]
     pub reserved: Option<String>,
+    // AWG/WG: конфигуратор `plugin-awg` (короткоживущий, только kmod).
+    #[serde(default)]
+    pub iface: Option<String>,
+    #[serde(default)]
+    pub driver: Option<String>,
+    #[serde(default)]
+    pub address: Vec<String>,
+    #[serde(default)]
+    pub allowed_ips: Vec<String>,
+    #[serde(default)]
+    pub dns: Vec<String>,
+    #[serde(default)]
+    pub mtu: Option<u16>,
+    #[serde(default)]
+    pub listen_port: Option<u16>,
+    #[serde(default)]
+    pub fwmark: Option<u32>,
+    #[serde(default)]
+    pub table: Option<u32>,
+    #[serde(default)]
+    pub persistent_keepalive: Option<u16>,
+    #[serde(default)]
+    pub jc: Option<u32>,
+    #[serde(default)]
+    pub jmin: Option<u32>,
+    #[serde(default)]
+    pub jmax: Option<u32>,
+    #[serde(default)]
+    pub s1: Option<u32>,
+    #[serde(default)]
+    pub s2: Option<u32>,
+    #[serde(default)]
+    pub h1: Option<u32>,
+    #[serde(default)]
+    pub h2: Option<u32>,
+    #[serde(default)]
+    pub h3: Option<u32>,
+    #[serde(default)]
+    pub h4: Option<u32>,
 }
+
+/// Ключи конфигуратора AWG: допустимы только для `kind=plugin, plugin=awg`.
+pub const AWG_FIELDS: &[&str] = &[
+    "iface",
+    "driver",
+    "address",
+    "allowed_ips",
+    "dns",
+    "mtu",
+    "listen_port",
+    "fwmark",
+    "table",
+    "persistent_keepalive",
+    "jc",
+    "jmin",
+    "jmax",
+    "s1",
+    "s2",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+];
 
 /// Поля, допустимые для каждого вида выхода. Возвращает имена чужих ключей,
 /// найденных в структуре (используется `spec.rs` для отказа с позицией).
 impl Output {
+    pub fn awg_field_present(&self, name: &str) -> bool {
+        match name {
+            "iface" => self.iface.is_some(),
+            "driver" => self.driver.is_some(),
+            "address" => !self.address.is_empty(),
+            "allowed_ips" => !self.allowed_ips.is_empty(),
+            "dns" => !self.dns.is_empty(),
+            "mtu" => self.mtu.is_some(),
+            "listen_port" => self.listen_port.is_some(),
+            "fwmark" => self.fwmark.is_some(),
+            "table" => self.table.is_some(),
+            "persistent_keepalive" => self.persistent_keepalive.is_some(),
+            "jc" => self.jc.is_some(),
+            "jmin" => self.jmin.is_some(),
+            "jmax" => self.jmax.is_some(),
+            "s1" => self.s1.is_some(),
+            "s2" => self.s2.is_some(),
+            "h1" => self.h1.is_some(),
+            "h2" => self.h2.is_some(),
+            "h3" => self.h3.is_some(),
+            "h4" => self.h4.is_some(),
+            _ => false,
+        }
+    }
+
+    /// Присутствующие AWG-ключи (для запрета чужих plugin-ов и родов вывода).
+    pub fn awg_fields_present(&self) -> Vec<&'static str> {
+        AWG_FIELDS
+            .iter()
+            .copied()
+            .filter(|name| self.awg_field_present(name))
+            .collect()
+    }
+
     pub fn unexpected_fields(&self) -> Vec<&'static str> {
         let per_kind: &[(&str, bool)] = match self.kind {
             OutputKind::Direct => &[
@@ -232,6 +328,9 @@ impl Output {
             if *present {
                 out.push(*name);
             }
+        }
+        if self.kind != OutputKind::Plugin {
+            out.extend(self.awg_fields_present());
         }
         out
     }

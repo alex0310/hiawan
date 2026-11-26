@@ -8,6 +8,7 @@ members = [
   "crates/hiawan-plugin-sdk",
   "plugins/plugin-dnsd",
   "plugins/plugin-fptn",
+  "plugins/awg",
 ]
 
 [workspace.package]

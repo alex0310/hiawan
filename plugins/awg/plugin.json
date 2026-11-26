@@ -1,0 +1,25 @@
+{
+  "id": "awg",
+  "version": "0.1.0",
+  "compat": { "hiawan-api": "^1.0" },
+  "provides": { "kinds": ["awg"] },
+  "caps": ["device", "mark", "ipv6"],
+  "class": "configurator",
+  "helper": { "prog": "/usr/libexec/hiawan/plugin-awg" },
+  "health": { "mode": "one-shot", "timeout_ms": 2000 },
+  "limits": { "max_rss_mb": 5 },
+  "license": "GPL-3.0-only",
+  "arch": [
+    "aarch64_cortex-a53",
+    "aarch64_cortex-a72",
+    "aarch64_cortex-a76",
+    "aarch64_generic",
+    "arm_cortex-a7_neon-vfpv4",
+    "arm_cortex-a9_vfpv3-d16",
+    "arm_cortex-a15_neon-vfpv4",
+    "mipsel_24kc",
+    "x86_64",
+    "i386_pentium4",
+    "riscv64_generic"
+  ]
+}

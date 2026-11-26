@@ -3,6 +3,7 @@
 
 pub mod env;
 pub mod json;
+pub mod manifest;
 pub mod ready;
 pub mod signal;
 pub mod uds;

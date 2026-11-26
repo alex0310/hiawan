@@ -33,10 +33,10 @@ PATH="$(dirname "$ZIG"):$PATH"
 export PATH
 RUSTFLAGS="-D warnings" cargo zigbuild --target "$TARGET" --bins \
     -p hiawan-steerd -p hiawan-ctl -p hiawan-masque \
-    -p hiawan-plugin-dnsd -p hiawan-plugin-fptn >/dev/null
+    -p hiawan-plugin-dnsd -p hiawan-plugin-fptn -p hiawan-plugin-awg >/dev/null
 
 BIN_DIR="$REPO/target/$TARGET/debug"
-for b in hiawan-steerd hiawan-ctl hiawan-masque plugin-dnsd plugin-fptn; do
+for b in hiawan-steerd hiawan-ctl hiawan-masque plugin-dnsd plugin-fptn plugin-awg; do
     [ -x "$BIN_DIR/$b" ] || fail "нет бинарника $b в $BIN_DIR"
 done
 
@@ -80,6 +80,8 @@ run_case plugin_dnsd_no_env 1 'missing env' \
     "$QEMU" "$BIN_DIR/plugin-dnsd"
 run_case plugin_fptn_no_env 1 'missing env' \
     "$QEMU" "$BIN_DIR/plugin-fptn"
+run_case plugin_awg_no_env 1 'missing env' \
+    "$QEMU" "$BIN_DIR/plugin-awg"
 run_case masque_help 0 '' \
     "$QEMU" "$BIN_DIR/hiawan-masque" --help
 run_case masque_no_config 2 '' \
@@ -93,6 +95,6 @@ run_case ctl_emit_nft 0 '' \
 run_case ctl_emu_list 0 '' \
     "$QEMU" "$BIN_DIR/hiawan-ctl" emu list
 
-printf '{"check":"no-outbound-qemu","target":"%s","backend":"qemu-user","cases":9,"network_syscalls":0,"ok":true,"log_path":"%s"}\n' \
+printf '{"check":"no-outbound-qemu","target":"%s","backend":"qemu-user","cases":10,"network_syscalls":0,"ok":true,"log_path":"%s"}\n' \
     "$TARGET" "$LOGDIR"
-echo "OK: 9 early-exit/офлайн-кейсов в QEMU без сетевых syscalls (не живой демон)" >&2
+echo "OK: 10 early-exit/офлайн-кейсов в QEMU без сетевых syscalls (не живой демон)" >&2

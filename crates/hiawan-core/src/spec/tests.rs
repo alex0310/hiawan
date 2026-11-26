@@ -293,3 +293,134 @@ fn referenced_outputs_collects_members_and_over() {
     let d: crate::model::Output = serde_json::from_str(r#"{"kind":"direct"}"#).unwrap();
     assert!(referenced_outputs(&d).is_empty());
 }
+
+const AWG_KEY: &str = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=";
+const AWG_PEER: &str = "gI6EdUSYvn8ugXOt8QQD6Yc+JyiZxIhp3GInSWRfWGE=";
+
+fn awg_spec() -> String {
+    format!(
+        r#"{{
+  "version": 2,
+  "lan": {{ "devices": ["br-lan"] }},
+  "outputs": {{
+    "awg": {{
+      "kind": "plugin", "plugin": "awg", "iface": "awg0", "driver": "amneziawg",
+      "private_key": "{AWG_KEY}", "peer_public_key": "{AWG_PEER}",
+      "endpoint": "example.org:51820", "address": ["10.7.0.2/32"],
+      "allowed_ips": ["0.0.0.0/0"], "dns": ["1.1.1.1"], "mtu": 1280,
+      "jc": 4, "jmin": 50, "h1": 123456, "s1": 0
+    }},
+    "direct": {{ "kind": "direct" }}
+  }},
+  "rules": [ {{ "name": "r", "out": "direct" }} ]
+}}"#
+    )
+}
+
+#[test]
+fn awg_output_is_parsed_and_changes_generation() {
+    let text = awg_spec();
+    let spec = parse_spec(&text).unwrap();
+    let out = &spec.outputs["awg"];
+    assert_eq!(out.iface.as_deref(), Some("awg0"));
+    assert_eq!(out.driver.as_deref(), Some("amneziawg"));
+    assert_eq!(out.jc, Some(4));
+    assert_eq!(out.h1, Some(123456));
+    assert_eq!(out.s1, Some(0));
+    let before = crate::compile::generation_for(&spec);
+    let changed = parse_spec(&text.replace("\"jc\": 4", "\"jc\": 5")).unwrap();
+    assert_ne!(before, crate::compile::generation_for(&changed));
+}
+
+#[test]
+fn awg_key_and_iface_validators() {
+    assert!(valid_wg_key(AWG_KEY));
+    assert!(!valid_wg_key("short"));
+    assert!(!valid_wg_key(&AWG_KEY.replace("A", "!")));
+    assert!(!valid_wg_key(&AWG_KEY.replace("Bmk=", "Bml=")));
+    assert!(valid_iface_name("awg0"));
+    assert!(!valid_iface_name("a b"));
+    assert!(!valid_iface_name(""));
+    assert!(!valid_iface_name(&"x".repeat(16)));
+}
+
+#[test]
+fn awg_output_rejects_bad_values() {
+    let base = awg_spec();
+    for (old, new, fragment) in [
+        ("\"iface\": \"awg0\", ", "", "iface"),
+        (
+            "\"address\": [\"10.7.0.2/32\"]",
+            "\"address\": []",
+            "address",
+        ),
+        ("\"dns\": [\"1.1.1.1\"]", "\"dns\": []", "dns"),
+        (
+            "\"driver\": \"amneziawg\"",
+            "\"driver\": \"openvpn\"",
+            "driver",
+        ),
+        ("\"iface\": \"awg0\"", "\"iface\": \"a b\"", "некорректное"),
+        (
+            &format!("\"private_key\": \"{AWG_KEY}\""),
+            "\"private_key\": \"short\"",
+            "private_key",
+        ),
+        (
+            "\"endpoint\": \"example.org:51820\"",
+            "\"endpoint\": \"\"",
+            "endpoint",
+        ),
+        ("\"mtu\": 1280", "\"mtu\": 1279", "mtu"),
+        ("\"jc\": 4", "\"jc\": 65536", "jc"),
+    ] {
+        let text = base.replace(old, new);
+        let err = parse_spec(&text).unwrap_err();
+        assert!(err.message.contains(fragment), "{old} -> {err}");
+    }
+    let no_port = base.replace("\"mtu\": 1280", "\"mtu\": 1280,\"listen_port\":0");
+    assert!(parse_spec(&no_port)
+        .unwrap_err()
+        .message
+        .contains("listen_port"));
+    let wg = base.replace("\"driver\": \"amneziawg\"", "\"driver\": \"wireguard\"");
+    assert!(parse_spec(&wg).unwrap_err().message.contains("wireguard"));
+}
+
+#[test]
+fn awg_fields_are_rejected_for_foreign_kinds_and_plugins() {
+    let base = awg_spec();
+    let foreign = base
+        .replace(
+            "\"kind\": \"direct\"",
+            "\"kind\": \"direct\", \"iface\": \"awg0\"",
+        )
+        .replace(
+            "\"plugin\": \"awg\"",
+            "\"plugin\": \"fptn\", \"access_token\": \"x\"",
+        )
+        .replace("\"iface\": \"awg0\", \"driver\"", "\"driver\"");
+    assert!(parse_spec(&foreign)
+        .unwrap_err()
+        .message
+        .contains("plugin=awg"));
+    let direct = awg_spec().replace(
+        "\"kind\": \"direct\"",
+        "\"kind\": \"direct\", \"address\": [\"10.0.0.1/32\"]",
+    );
+    assert!(parse_spec(&direct).unwrap_err().message.contains("address"));
+}
+
+#[test]
+fn only_one_awg_output_is_allowed() {
+    let second = format!(
+        "\"direct\": {{ \"kind\": \"direct\" }}, \"awg2\": {{ \"kind\": \"plugin\", \"plugin\": \"awg\", \"iface\": \"awg1\", \"driver\": \"amneziawg\", \"private_key\": \"{AWG_KEY}\", \"peer_public_key\": \"{AWG_PEER}\", \"endpoint\": \"example.org:51820\", \"address\": [\"10.7.0.3/32\"], \"allowed_ips\": [\"0.0.0.0/0\"], \"dns\": [\"1.1.1.1\"], \"mtu\": 1280 }}"
+    );
+    let text = awg_spec().replace("\"direct\": { \"kind\": \"direct\" }", &second);
+    let err = parse_spec(&text).unwrap_err();
+    assert!(
+        err.message.contains("только один awg-output"),
+        "{}",
+        err.message
+    );
+}

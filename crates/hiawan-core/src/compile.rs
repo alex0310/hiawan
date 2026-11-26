@@ -79,7 +79,9 @@ pub fn detect_cycle(spec: &Spec) -> Option<Vec<String>> {
 pub fn generation_for(spec: &Spec) -> u32 {
     let mut hash: u32 = 0x811c_9dc5;
     for (name, output) in &spec.outputs {
-        let text = format!("{}:{:?}:{}", name, output.kind, output.members.len());
+        // Любое изменение(output) — включая AWG-ключи — меняет generation.
+        // Хэш не логируется и не содержит секрет в открытом виде.
+        let text = format!("{name}:{output:?}");
         for b in text.bytes() {
             hash ^= b as u32;
             hash = hash.wrapping_mul(0x0100_0193);
@@ -98,6 +100,15 @@ pub fn required_plugins(spec: &Spec) -> Vec<String> {
         }
     }
     set.into_iter().collect()
+}
+
+/// Плагины, занимающие резидентный слот. `awg` — короткоживущий конфигуратор:
+/// он получает `config.json`, но не входит в `PluginStart` и не получает backoff.
+pub fn resident_plugins(spec: &Spec) -> Vec<String> {
+    required_plugins(spec)
+        .into_iter()
+        .filter(|p| p != "awg")
+        .collect()
 }
 
 pub fn compile(spec: &Spec) -> Result<CompilePlan, CompileError> {
@@ -164,7 +175,7 @@ pub fn compile(spec: &Spec) -> Result<CompilePlan, CompileError> {
             to: "dns".to_string(),
         });
     }
-    for p in plugins {
+    for p in resident_plugins(spec) {
         plan.push(PlanAction::PluginStart { name: p });
     }
     plan.push(PlanAction::NftBatchCommit { generation });

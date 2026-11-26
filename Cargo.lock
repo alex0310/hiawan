@@ -330,6 +330,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hiawan-plugin-awg"
+version = "0.1.0"
+dependencies = [
+ "hiawan-plugin-sdk",
+]
+
+[[package]]
 name = "hiawan-plugin-dnsd"
 version = "0.1.0"
 dependencies = [

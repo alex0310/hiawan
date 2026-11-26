@@ -107,6 +107,33 @@ fn required_plugins_is_sorted_and_unique() {
 }
 
 #[test]
+fn resident_plugins_excludes_one_shot_awg() {
+    let s = spec(
+        r#"{"version":2,"lan":{"devices":["br-lan"]},
+        "outputs":{
+          "awg":{"kind":"plugin","plugin":"awg","iface":"awg0","driver":"amneziawg","private_key":"yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=","peer_public_key":"gI6EdUSYvn8ugXOt8QQD6Yc+JyiZxIhp3GInSWRfWGE=","endpoint":"example.org:51820","address":["10.7.0.2/32"],"allowed_ips":["0.0.0.0/0"],"dns":["1.1.1.1"],"mtu":1280},
+          "dnsd":{"kind":"plugin","plugin":"dnsd"},
+          "fptn":{"kind":"plugin","plugin":"fptn","access_token":"x"}
+        },
+        "plugins":{"allow":["awg","dnsd","fptn"]},
+        "rules":[{"name":"r","out":"dnsd"}]}"#,
+    );
+    assert_eq!(
+        required_plugins(&s),
+        vec!["awg".to_string(), "dnsd".to_string(), "fptn".to_string()]
+    );
+    assert_eq!(
+        resident_plugins(&s),
+        vec!["dnsd".to_string(), "fptn".to_string()]
+    );
+    let plan = compile(&s).unwrap();
+    assert!(!plan
+        .actions
+        .iter()
+        .any(|a| matches!(a, PlanAction::PluginStart { name } if name == "awg")));
+}
+
+#[test]
 fn compile_produces_deterministic_plan() {
     let a = compile(&base()).unwrap();
     let b = compile(&base()).unwrap();

@@ -22,6 +22,7 @@ PREBUILT_CTL:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/hiawan-ctl
 PREBUILT_MASQUE:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/hiawan-masque
 PREBUILT_PLUGIN_DNSD:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/plugin-dnsd
 PREBUILT_PLUGIN_FPTN:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/plugin-fptn
+PREBUILT_PLUGIN_AWG:=$(HIAWAN_SRC)/target/$(RUST_TARGET)/release/plugin-awg
 PREBUILT_KMOD:=$(HIAWAN_SRC)/kmod/hiawan.ko
 
 include $(INCLUDE_DIR)/package.mk
@@ -35,7 +36,7 @@ define Package/hiawan-steerd
   # Статический musl-бинарник: libnetfilter-queue/libmnl/zlib/ca-bundle не нужны как .so.
   # hiawan-ctl нужен init-скрипту для emit-nft/warp down; зависимость в эту
   # сторону (а не ctl->steerd) исключает цикл и гарантирует порядок установки.
-  DEPENDS:=+hiawan-ctl +hiawan-plugin-dnsd +hiawan-plugin-fptn +nftables +kmod-nft-queue +kmod-nft-netdev +ip-full
+  DEPENDS:=+hiawan-ctl +hiawan-plugin-dnsd +hiawan-plugin-fptn +hiawan-plugin-awg +nftables +kmod-nft-queue +kmod-nft-netdev +ip-full
 endef
 
 define Package/hiawan-steerd/description
@@ -93,6 +94,19 @@ define Package/hiawan-plugin-fptn/description
   Использует системный CA bundle для TLS к VPN-шлюзу.
 endef
 
+define Package/hiawan-plugin-awg
+  SECTION:=net
+  CATEGORY:=Network
+  TITLE:=Hiawan AWG/WireGuard kmod configurator
+  DEPENDS:=+ip-full +kmod-wireguard
+endef
+
+define Package/hiawan-plugin-awg/description
+  Короткоживущий конфигуратор (≤2 с) строго над kmod-wireguard/kmod-amneziawg.
+  userspace-fallback отсутствует; kmod-amneziawg ставится из внешнего feed
+  2Grey/awg-openwrt и включается опцией CONFIG_PACKAGE_kmod-amneziawg.
+endef
+
 define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)
 	$(CP) $(HIAWAN_SRC)/kmod $(PKG_BUILD_DIR)/kmod
@@ -140,13 +154,22 @@ endef
 define Package/hiawan-plugin-dnsd/install
 	$(INSTALL_DIR) $(1)/usr/libexec/hiawan
 	$(INSTALL_BIN) $(PREBUILT_PLUGIN_DNSD) $(1)/usr/libexec/hiawan/plugin-dnsd
+	$(INSTALL_DATA) $(HIAWAN_SRC)/plugins/plugin-dnsd/plugin.json $(1)/usr/libexec/hiawan/plugin-dnsd.json
 	[ ! -f $(PREBUILT_PLUGIN_DNSD).minisig ] || $(INSTALL_DATA) $(PREBUILT_PLUGIN_DNSD).minisig $(1)/usr/libexec/hiawan/plugin-dnsd.minisig
 endef
 
 define Package/hiawan-plugin-fptn/install
 	$(INSTALL_DIR) $(1)/usr/libexec/hiawan
 	$(INSTALL_BIN) $(PREBUILT_PLUGIN_FPTN) $(1)/usr/libexec/hiawan/plugin-fptn
+	$(INSTALL_DATA) $(HIAWAN_SRC)/plugins/plugin-fptn/plugin.json $(1)/usr/libexec/hiawan/plugin-fptn.json
 	[ ! -f $(PREBUILT_PLUGIN_FPTN).minisig ] || $(INSTALL_DATA) $(PREBUILT_PLUGIN_FPTN).minisig $(1)/usr/libexec/hiawan/plugin-fptn.minisig
+endef
+
+define Package/hiawan-plugin-awg/install
+	$(INSTALL_DIR) $(1)/usr/libexec/hiawan
+	$(INSTALL_BIN) $(PREBUILT_PLUGIN_AWG) $(1)/usr/libexec/hiawan/plugin-awg
+	$(INSTALL_DATA) $(HIAWAN_SRC)/plugins/awg/plugin.json $(1)/usr/libexec/hiawan/plugin-awg.json
+	[ ! -f $(PREBUILT_PLUGIN_AWG).minisig ] || $(INSTALL_DATA) $(PREBUILT_PLUGIN_AWG).minisig $(1)/usr/libexec/hiawan/plugin-awg.minisig
 endef
 
 define Package/hiawan-steerd/conffiles
@@ -190,4 +213,5 @@ $(eval $(call BuildPackage,hiawan-ctl))
 $(eval $(call BuildPackage,hiawan-masque))
 $(eval $(call BuildPackage,hiawan-plugin-dnsd))
 $(eval $(call BuildPackage,hiawan-plugin-fptn))
+$(eval $(call BuildPackage,hiawan-plugin-awg))
 $(eval $(call KernelPackage,hiawan))

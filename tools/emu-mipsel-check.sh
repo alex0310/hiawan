@@ -48,7 +48,7 @@ cargo +"$NIGHTLY" test --no-run $BUILD_FLAGS -p hiawan-core >/dev/null
 # shellcheck disable=SC2086
 cargo +"$NIGHTLY" build --release $BUILD_FLAGS \
     -p hiawan-steerd -p hiawan-ctl -p hiawan-masque \
-    -p hiawan-plugin-dnsd -p hiawan-plugin-fptn --bins >/dev/null
+    -p hiawan-plugin-dnsd -p hiawan-plugin-fptn -p hiawan-plugin-awg --bins >/dev/null
 
 TEST_BIN=$(find "$REPO/target/$TARGET/debug" -type f -name 'hiawan_core-*' -perm -u+x \
     ! -name '*.d' 2>/dev/null | head -n 1)
@@ -63,7 +63,7 @@ printf '%s\n' "$RESULT" | grep -qE 'test result: ok\. [0-9]+ passed; 0 failed; 0
 
 COUNT=$(printf '%s\n' "$RESULT" | awk '{print $4}')
 BINS=0
-for b in hiawan-steerd hiawan-ctl hiawan-masque plugin-dnsd plugin-fptn; do
+for b in hiawan-steerd hiawan-ctl hiawan-masque plugin-dnsd plugin-fptn plugin-awg; do
     [ -x "$REPO/target/$TARGET/release/$b" ] || fail "нет бинарника $b"
     file "$REPO/target/$TARGET/release/$b" | grep -q 'ELF 32-bit.*MIPS' ||
         fail "$b не является mipsel ELF"

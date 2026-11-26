@@ -6,6 +6,7 @@
 use hiawan_core::compile::{self, CompileError};
 use hiawan_core::plan::{CompilePlan, PlanAction};
 use hiawan_core::spec::{self, SpecError};
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -71,6 +72,49 @@ pub struct FptnPluginConfig {
     pub exclude_tunnel_networks: Vec<String>,
 }
 
+/// Конфиг короткоживущего конфигуратора `plugin-awg`. Ключи совпадают с
+/// `ROOT_KEYS` плагина: лишние поля он отвергает, секреты идут только в файл 0600.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AwgPluginConfig {
+    #[serde(skip_serializing)]
+    pub output_name: String,
+    pub iface: String,
+    pub driver: String,
+    pub private_key: String,
+    pub peer_public_key: String,
+    pub endpoint: String,
+    pub address: Vec<String>,
+    pub allowed_ips: Vec<String>,
+    pub dns: Vec<String>,
+    pub mtu: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub listen_port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fwmark: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persistent_keepalive: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jc: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jmin: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jmax: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub s1: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub s2: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub h1: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub h2: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub h3: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub h4: Option<u32>,
+}
+
 impl FptnPluginConfig {
     pub fn fwmark(&self) -> u32 {
         (self.route_id as u32) << 16
@@ -95,6 +139,8 @@ pub struct PreparedPlan {
     pub dns_config: Option<Value>,
     /// Конфиги fptn-плагинов (по output-ам в порядке BTreeMap).
     pub fptn_configs: Vec<FptnPluginConfig>,
+    /// Конфиг awg-конфигуратора (не резидентный плагин).
+    pub awg_config: Option<AwgPluginConfig>,
 }
 
 /// Прочитать, разобрать и скомпилировать спеку. Ошибка не меняет состояние.
@@ -111,12 +157,14 @@ pub fn prepare_spec_text(text: &str) -> Result<PreparedPlan, ApplyError> {
     let plugin_names = plugin_names_from_plan(&plan);
     let dns_config = extract_dns_config(text);
     let fptn_configs = extract_fptn_configs(&spec);
+    let awg_config = extract_awg_config(&spec);
     Ok(PreparedPlan {
         generation: plan.generation,
         plan,
         plugin_names,
         dns_config,
         fptn_configs,
+        awg_config,
     })
 }
 
@@ -183,6 +231,38 @@ pub fn extract_fptn_configs(spec: &hiawan_core::model::Spec) -> Vec<FptnPluginCo
     out
 }
 
+/// Извлечь единственный awg-output в конфиг конфигуратора.
+pub fn extract_awg_config(spec: &hiawan_core::model::Spec) -> Option<AwgPluginConfig> {
+    let (name, output) = spec.outputs.iter().find(|(_, o)| {
+        o.kind == hiawan_core::model::OutputKind::Plugin && o.plugin.as_deref() == Some("awg")
+    })?;
+    Some(AwgPluginConfig {
+        output_name: name.clone(),
+        iface: output.iface.clone().unwrap_or_default(),
+        driver: output.driver.clone().unwrap_or_default(),
+        private_key: output.private_key.clone().unwrap_or_default(),
+        peer_public_key: output.peer_public_key.clone().unwrap_or_default(),
+        endpoint: output.endpoint.clone().unwrap_or_default(),
+        address: output.address.clone(),
+        allowed_ips: output.allowed_ips.clone(),
+        dns: output.dns.clone(),
+        mtu: output.mtu.unwrap_or(1280),
+        listen_port: output.listen_port,
+        fwmark: output.fwmark,
+        table: output.table,
+        persistent_keepalive: output.persistent_keepalive,
+        jc: output.jc,
+        jmin: output.jmin,
+        jmax: output.jmax,
+        s1: output.s1,
+        s2: output.s2,
+        h1: output.h1,
+        h2: output.h2,
+        h3: output.h3,
+        h4: output.h4,
+    })
+}
+
 /// Путь к исполняемому файлу плагина по строгому соглашению.
 pub fn plugin_exec_path(name: &str) -> PathBuf {
     PathBuf::from(format!("{PLUGIN_EXEC_PREFIX}{name}"))
@@ -231,6 +311,45 @@ fn config_json_text(cfg: &Value) -> String {
         Ok(text) => text,
         Err(_) => "{}".to_string(),
     }
+}
+
+/// Записать `config.json` для awg в указанном base-каталоге. Секретный файл
+/// создаётся с режимом 0600 до появления имени и atomic rename.
+pub fn prepare_awg_runtime_in(base: &Path, cfg: &AwgPluginConfig) -> io::Result<()> {
+    let dir = base.join("awg");
+    fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o750))?;
+    }
+    let text = match serde_json::to_string(cfg) {
+        Ok(text) => text,
+        Err(_) => "{}".to_string(),
+    };
+    write_secret_config(&dir.join("config.json"), &text)
+}
+
+fn write_secret_config(path: &Path, text: &str) -> io::Result<()> {
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = path.with_file_name(format!("config.json.tmp.{}", std::process::id()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    io::Write::write_all(&mut file, text.as_bytes())?;
+    io::Write::flush(&mut file)?;
+    drop(file);
+    fs::rename(&tmp, path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
 }
 
 /// Удалить сокет плагина после остановки (best-effort).

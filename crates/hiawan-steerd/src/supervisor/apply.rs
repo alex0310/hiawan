@@ -38,20 +38,28 @@ impl PluginSupervisor {
         now_ms: u64,
         log: &mut dyn FnMut(&str),
     ) -> ApplyOutcome {
-        let (desired_all, generation, dns_config, fptn_configs) = match prepared {
+        let (desired_all, generation, dns_config, fptn_configs, awg_config) = match prepared {
             Some(p) => (
                 p.plugin_names,
                 Some(p.generation),
                 p.dns_config,
                 p.fptn_configs,
+                p.awg_config,
             ),
-            None => (Vec::new(), None, None, Vec::new()),
+            None => (Vec::new(), None, None, Vec::new(), None),
         };
         let old_dns_config = self.last_dns_config.clone();
         self.last_dns_config = dns_config.clone();
         let dns_changed = old_dns_config != self.last_dns_config;
         self.last_fptn_configs = fptn_configs;
         self.fptn.configure(self.last_fptn_configs.first().cloned());
+        // AWG — короткоживущий конфигуратор: только 0600-файл, без слота/backoff.
+        if let Some(awg) = &awg_config {
+            match prepare_awg_runtime_in(Path::new(PLUGIN_RUN_BASE), awg) {
+                Ok(()) => log("plugin awg: конфиг 0600 записан"),
+                Err(e) => log(&format!("plugin awg: config.json: {e}")),
+            }
+        }
         if !desired_all.iter().any(|n| n == "fptn") {
             self.fptn_cleanup_routes(log);
             self.fptn.client.close();

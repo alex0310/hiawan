@@ -101,7 +101,24 @@ const SCHEMA: &str = r##"{
         "exclude_tunnel_networks": { "type": "array", "items": { "type": "string" } },
         "vpn_dns": { "type": "string" }, "private_key": { "type": "string", "writeOnly": true },
         "peer_public_key": { "type": "string" }, "endpoint": { "type": "string" },
-        "reserved": { "type": "string" }
+        "reserved": { "type": "string" },
+        "iface": { "type": "string" }, "driver": { "enum": ["amneziawg", "wireguard"] },
+        "address": { "type": "array", "items": { "type": "string" } },
+        "allowed_ips": { "type": "array", "items": { "type": "string" } },
+        "dns": { "type": "array", "items": { "type": "string" } },
+        "mtu": { "type": "integer", "minimum": 1280, "maximum": 1500 },
+        "listen_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "fwmark": { "type": "integer", "minimum": 0 }, "table": { "type": "integer", "minimum": 0 },
+        "persistent_keepalive": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "jc": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "jmin": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "jmax": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "s1": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "s2": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "h1": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "h2": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "h3": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "h4": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
       }
     }
   }
@@ -126,6 +143,15 @@ mod tests {
         assert_eq!(
             v["$defs"]["output"]["properties"]["access_token"]["writeOnly"],
             true
+        );
+        assert_eq!(
+            v["$defs"]["output"]["properties"]["driver"]["enum"][1],
+            "wireguard"
+        );
+        assert_eq!(v["$defs"]["output"]["properties"]["mtu"]["minimum"], 1280);
+        assert_eq!(
+            v["$defs"]["output"]["properties"]["h4"]["maximum"],
+            4_294_967_295u64
         );
     }
 

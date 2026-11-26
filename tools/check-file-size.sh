@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 MAX=500
 TARGET_MIN=300
 fail=0
-for f in $(find crates -type f -name '*.rs' | sort); do
+for f in $(find crates plugins -type f -name '*.rs' | sort); do
     n=$(wc -l < "$f" | tr -d ' ')
     if [ "$n" -gt "$MAX" ]; then
         echo "FAIL $f: $n строк > $MAX — требуется декомпозиция по ответственности"

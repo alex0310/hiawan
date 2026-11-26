@@ -1,0 +1,17 @@
+[package]
+name = "hiawan-plugin-awg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Hiawan short-lived WireGuard/AmneziaWG kmod configurator"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "plugin-awg"
+path = "src/main.rs"
+
+[dependencies]
+hiawan-plugin-sdk = { version = "0.1.0", path = "../../crates/hiawan-plugin-sdk" }

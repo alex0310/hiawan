@@ -18,7 +18,7 @@ BIN="$HIAWAN_SRC/target/$TARGET/release"
 FILES="$HIAWAN_SRC/feeds/hiawan/hiawan/files"
 
 for d in "$BIN/hiawan-steerd" "$BIN/hiawan-ctl" "$BIN/hiawan-masque" \
-         "$BIN/plugin-dnsd" "$BIN/plugin-fptn"; do
+         "$BIN/plugin-dnsd" "$BIN/plugin-fptn" "$BIN/plugin-awg"; do
     [ -e "$d" ] || { echo "нет $d" >&2; exit 1; }
 done
 rm -rf "$WORK" "$OUT"
@@ -92,7 +92,7 @@ printf '/etc/config/hiawan\n/etc/hiawan/spec.json\n' >"$D/CONTROL/conffiles"
 chmod 0755 "$D/etc/init.d/hiawan" "$D/etc/hotplug.d/iface/95-hiawan"
 chmod 0600 "$D/etc/hiawan/spec.json"
 mkpkg hiawan-steerd "Hiawan steerd daemon" \
-    "hiawan-ctl hiawan-plugin-dnsd hiawan-plugin-fptn ip-full kmod-nft-netdev kmod-nft-queue nftables" \
+    "hiawan-ctl hiawan-plugin-dnsd hiawan-plugin-fptn hiawan-plugin-awg ip-full kmod-nft-netdev kmod-nft-queue nftables" \
     '[ -n "${IPKG_INSTROOT}" ] || /etc/init.d/hiawan enable'
 
 # hiawan-ctl: CLI и утилита установки (без секретов).
@@ -113,15 +113,24 @@ chmod 0755 "$D/usr/sbin/hiawan-masque" "$D/etc/init.d/hiawan-masque"
 mkpkg hiawan-masque "Hiawan MASQUE tunnel" \
     "ip-full kmod-tun nftables"
 
-# Резидентные плагины: только бинарники (+ подписи, если есть).
-for plugin in dnsd fptn; do
+# Плагины: бинарник + plugin.json (+ подписи, если есть).
+for plugin in dnsd fptn awg; do
     D="$WORK/hiawan-plugin-$plugin"
     mkdir -p "$D/usr/libexec/hiawan"
     src="$BIN/plugin-$plugin"
     cp "$src" "$D/usr/libexec/hiawan/plugin-$plugin"
+    manifest_src="$HIAWAN_SRC/plugins/plugin-$plugin/plugin.json"
+    [ -f "$manifest_src" ] || manifest_src="$HIAWAN_SRC/plugins/awg/plugin.json"
+    [ -f "$manifest_src" ] || { echo "нет $manifest_src" >&2; exit 1; }
+    cp "$manifest_src" "$D/usr/libexec/hiawan/plugin-$plugin.json"
     [ ! -f "$src.minisig" ] || cp "$src.minisig" "$D/usr/libexec/hiawan/plugin-$plugin.minisig"
     chmod 0755 "$D/usr/libexec/hiawan/plugin-$plugin"
-    mkpkg "hiawan-plugin-$plugin" "Hiawan $plugin plugin" "ca-bundle"
+    if [ "$plugin" = awg ]; then
+        deps="ip-full kmod-wireguard"
+    else
+        deps="ca-bundle"
+    fi
+    mkpkg "hiawan-plugin-$plugin" "Hiawan $plugin plugin" "$deps"
 done
 
 (cd "$OUT" && sha256sum ./*.ipk >SHA256SUMS)
