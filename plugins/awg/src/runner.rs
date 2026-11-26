@@ -41,12 +41,30 @@ pub trait CmdRunner {
 #[derive(Debug, Default)]
 pub struct SystemRunner;
 
+impl SystemRunner {
+    /// `steerd` запускает плагины с минимальным окружением без `PATH`.
+    /// `execvp` в этом случае ищет только `/bin:/usr/bin`, а `ip` и `awg`
+    /// в OpenWrt лежат в `/sbin` и `/usr/sbin`. Разрешаем абсолютные пути заранее.
+    pub fn resolve(prog: &str) -> String {
+        if prog.contains('/') {
+            return prog.to_string();
+        }
+        for dir in ["/sbin", "/usr/sbin", "/bin", "/usr/bin"] {
+            let candidate = format!("{dir}/{prog}");
+            if Path::new(&candidate).is_file() {
+                return candidate;
+            }
+        }
+        prog.to_string()
+    }
+}
+
 impl CmdRunner for SystemRunner {
     fn run(&self, argv: &[String]) -> io::Result<CmdOutput> {
         let (prog, args) = argv
             .split_first()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty command"))?;
-        let out = Command::new(prog).args(args).output()?;
+        let out = Command::new(Self::resolve(prog)).args(args).output()?;
         Ok(CmdOutput {
             status: out.status.code().unwrap_or(-1),
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -143,7 +161,14 @@ pub fn up<R: CmdRunner>(runner: &R, cfg: &AwgConfig, dir: &Path) -> Result<PathB
     let path_str = cfg_path.to_string_lossy();
     let setconf = argv(&[cfg.driver.tool(), "setconf", &cfg.iface, &path_str]);
     match runner.run(&setconf) {
-        Ok(out) if out.success() => Ok(cfg_path),
+        Ok(out) if out.success() => match configure_link(runner, cfg) {
+            Ok(()) => Ok(cfg_path),
+            Err(e) => {
+                rollback(runner, &cfg.iface);
+                let _ = fs::remove_file(&cfg_path);
+                Err(e)
+            }
+        },
         Ok(out) => {
             rollback(runner, &cfg.iface);
             let _ = fs::remove_file(&cfg_path);
@@ -155,6 +180,37 @@ pub fn up<R: CmdRunner>(runner: &R, cfg: &AwgConfig, dir: &Path) -> Result<PathB
             Err(format!("setconf: {e}"))
         }
     }
+}
+
+/// `awg setconf` не принимает Address/DNS/MTU/Table — адреса и MTU задаём
+/// отдельными командами `ip`. Порядок важен: сначала device, затем адреса,
+/// затем поднятие интерфейса.
+fn configure_link<R: CmdRunner>(runner: &R, cfg: &AwgConfig) -> Result<(), String> {
+    let mtu = cfg.mtu.to_string();
+    let commands = std::iter::once(argv(&["ip", "link", "set", "dev", &cfg.iface, "mtu", &mtu]))
+        .chain(
+            cfg.address
+                .iter()
+                .map(|addr| argv(&["ip", "addr", "add", addr, "dev", &cfg.iface])),
+        )
+        .chain(std::iter::once(argv(&[
+            "ip", "link", "set", "dev", &cfg.iface, "up",
+        ])));
+    for cmd in commands {
+        match runner.run(&cmd) {
+            Ok(out) if out.success() => {}
+            Ok(out) => {
+                return Err(format!(
+                    "{}: {} {}",
+                    cmd.join(" "),
+                    out.status,
+                    out.stderr.trim()
+                ))
+            }
+            Err(e) => return Err(format!("{}: {e}", cmd.join(" "))),
+        }
+    }
+    Ok(())
 }
 
 /// Снять интерфейс и удалить секретный конфиг.

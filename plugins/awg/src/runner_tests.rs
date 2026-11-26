@@ -10,6 +10,17 @@ fn tmpdir(name: &str) -> PathBuf {
 }
 
 #[test]
+fn system_runner_resolves_sbin_without_path() {
+    assert_eq!(SystemRunner::resolve("/custom/ip"), "/custom/ip");
+    assert_eq!(
+        SystemRunner::resolve("no-such-hiawan-binary"),
+        "no-such-hiawan-binary"
+    );
+    let resolved = SystemRunner::resolve("sh");
+    assert!(resolved.starts_with('/'), "{resolved}");
+}
+
+#[test]
 fn output_helpers() {
     assert!(CmdOutput::ok().success());
     assert_eq!(CmdOutput::ok().status, 0);
@@ -45,12 +56,12 @@ fn system_runner_executes_command() {
 #[test]
 fn up_uses_kmod_and_never_puts_secrets_in_argv() {
     let dir = tmpdir("up");
-    let runner = MockRunner::with_results(vec![CmdOutput::ok(), CmdOutput::ok(), CmdOutput::ok()]);
+    let runner = MockRunner::with_results(vec![CmdOutput::ok(); 7]);
     let cfg = parse(&base()).unwrap();
     let path = up(&runner, &cfg, &dir).unwrap();
     assert_eq!(path, dir.join("awg0.conf"));
     let calls = runner.calls();
-    assert_eq!(calls.len(), 3);
+    assert_eq!(calls.len(), 7);
     assert_eq!(calls[0], argv(&["ip", "link", "del", "dev", "awg0"]));
     assert_eq!(
         calls[1],
@@ -59,6 +70,19 @@ fn up_uses_kmod_and_never_puts_secrets_in_argv() {
     assert_eq!(calls[2][0], "awg");
     assert_eq!(calls[2][1], "setconf");
     assert_eq!(calls[2][2], "awg0");
+    assert_eq!(
+        calls[3],
+        argv(&["ip", "link", "set", "dev", "awg0", "mtu", "1280"])
+    );
+    assert_eq!(
+        calls[4],
+        argv(&["ip", "addr", "add", "10.7.0.2/32", "dev", "awg0"])
+    );
+    assert_eq!(
+        calls[5],
+        argv(&["ip", "addr", "add", "fd00::2/128", "dev", "awg0"])
+    );
+    assert_eq!(calls[6], argv(&["ip", "link", "set", "dev", "awg0", "up"]));
     assert!(!calls.iter().flatten().any(|a| a.contains(&cfg.private_key)));
     let body = fs::read_to_string(&path).unwrap();
     assert!(body.contains(&cfg.private_key));
@@ -86,6 +110,31 @@ fn up_rolls_back_on_setconf_failure() {
     );
     assert_eq!(
         runner.calls()[3],
+        argv(&["ip", "link", "del", "dev", "awg0"])
+    );
+    assert!(!dir.join("awg0.conf").exists());
+}
+
+#[test]
+fn up_rolls_back_on_link_configuration_failure() {
+    let dir = tmpdir("linkfail");
+    let runner = MockRunner::with_results(vec![
+        CmdOutput::ok(),
+        CmdOutput::ok(),
+        CmdOutput::ok(),
+        CmdOutput::ok(),
+        CmdOutput {
+            status: 1,
+            stdout: String::new(),
+            stderr: "RTNETLINK answers: File exists".into(),
+        },
+        CmdOutput::ok(),
+    ]);
+    let err = up(&runner, &parse(&base()).unwrap(), &dir).unwrap_err();
+    assert!(err.contains("File exists"), "{err}");
+    assert_eq!(runner.calls().len(), 6);
+    assert_eq!(
+        runner.calls()[5],
         argv(&["ip", "link", "del", "dev", "awg0"])
     );
     assert!(!dir.join("awg0.conf").exists());

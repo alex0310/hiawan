@@ -68,7 +68,7 @@ fn rejects_bad_envelope() {
 
 #[test]
 fn up_success_and_failure() {
-    let mut s = server(vec![CmdOutput::ok(), CmdOutput::ok(), CmdOutput::ok()]);
+    let mut s = server(vec![CmdOutput::ok(); 7]);
     let reply = s.handle_line(&up_request()).unwrap();
     let (id, code, text) = parse_reply(&reply);
     assert_eq!(id, Some(7));
@@ -99,12 +99,7 @@ fn up_success_and_failure() {
 
 #[test]
 fn down_uses_saved_or_explicit_iface() {
-    let mut s = server(vec![
-        CmdOutput::ok(),
-        CmdOutput::ok(),
-        CmdOutput::ok(),
-        CmdOutput::ok(),
-    ]);
+    let mut s = server(vec![CmdOutput::ok(); 8]);
     assert!(s.handle_line(&up_request()).unwrap().contains("\"result\""));
     let reply = s
         .handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"awg.down","params":{}}"#)
@@ -203,7 +198,7 @@ fn serve_answers_rpc_and_clears_ready() {
         line
     });
     let mut s = AwgServer::with_timeout(
-        MockRunner::with_results(vec![CmdOutput::ok(), CmdOutput::ok(), CmdOutput::ok()]),
+        MockRunner::with_results(vec![CmdOutput::ok(); 7]),
         dir.clone(),
         Duration::from_millis(400),
     );

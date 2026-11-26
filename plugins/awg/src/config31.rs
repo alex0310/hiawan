@@ -195,17 +195,13 @@ pub fn render_config(c: &AwgConfig) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "[Interface]");
     let _ = writeln!(out, "PrivateKey = {}", c.private_key);
-    let _ = writeln!(out, "Address = {}", c.address.join(", "));
-    let _ = writeln!(out, "DNS = {}", c.dns.join(", "));
-    let _ = writeln!(out, "MTU = {}", c.mtu);
+    // `awg setconf` принимает только ключи netlink-устройства: Address/DNS/MTU
+    // и Table там не распознаются. Адреса и MTU выставляет runner через `ip`.
     if let Some(p) = c.listen_port {
         let _ = writeln!(out, "ListenPort = {p}");
     }
     if let Some(m) = c.fwmark {
         let _ = writeln!(out, "FwMark = {m}");
-    }
-    if let Some(t) = c.table {
-        let _ = writeln!(out, "Table = {t}");
     }
     if c.driver == Driver::AmneziaWG {
         for (name, value) in [

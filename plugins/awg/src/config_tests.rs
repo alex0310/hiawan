@@ -179,8 +179,11 @@ fn renders_interface_and_peer_sections() {
     let text = render_config(&wg);
     assert!(!text.contains("Jc"));
     assert!(!text.contains("H1"));
-    assert!(text.contains("MTU = 1280\n"));
-    assert!(text.contains("DNS = 1.1.1.1\n"));
+    // Address/DNS/MTU/Table не распознаются `awg setconf`; их не должно быть
+    // в файле для setconf (адреса и MTU выставляет runner через `ip`).
+    assert!(!text.contains("Address ="));
+    assert!(!text.contains("DNS ="));
+    assert!(!text.contains("MTU ="));
 }
 
 #[test]
@@ -192,7 +195,7 @@ fn renders_optional_fields() {
     let out = render_config(&parse(&text).unwrap());
     assert!(out.contains("ListenPort = 51820\n"));
     assert!(out.contains("FwMark = 65536\n"));
-    assert!(out.contains("Table = 101\n"));
+    assert!(!out.contains("Table ="));
     assert!(out.contains("PersistentKeepalive = 25\n"));
 }
 
