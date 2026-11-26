@@ -330,6 +330,20 @@ pub fn prepare_awg_runtime_in(base: &Path, cfg: &AwgPluginConfig) -> io::Result<
     write_secret_config(&dir.join("config.json"), &text)
 }
 
+/// Записать одноразовый `down`-конфиг для `plugin-awg` (удалить старый iface).
+pub fn prepare_awg_down_runtime_in(base: &Path, iface: &str) -> io::Result<()> {
+    let dir = base.join("awg");
+    fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o750))?;
+    }
+    let quoted = serde_json::to_string(iface)?;
+    let text = format!("{{\"down\":{quoted}}}");
+    write_secret_config(&dir.join("config.json"), &text)
+}
+
 fn write_secret_config(path: &Path, text: &str) -> io::Result<()> {
     #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;

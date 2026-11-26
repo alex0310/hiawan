@@ -15,6 +15,7 @@ pub mod fptn_runtime;
 pub mod genl;
 pub mod keys;
 pub mod minisig;
+pub mod oneshot;
 pub mod plugins;
 pub mod route_policy;
 pub mod rss_budget;

@@ -45,6 +45,29 @@ fn bootstrap_reads_config_or_wrapper() {
 }
 
 #[test]
+fn bootstrap_request_supports_up_and_down() {
+    let dir = tmp("request");
+    let cfg = crate::config::config_tests::base();
+
+    let up = dir.join("up.json");
+    std::fs::write(&up, &cfg).unwrap();
+    let request = read_bootstrap_request(&up).unwrap();
+    assert!(request.contains("\"method\":\"awg.up\""));
+    assert!(request.contains("\"iface\":\"awg0\""));
+
+    let down = dir.join("down.json");
+    std::fs::write(&down, r#"{"down":"awg0"}"#).unwrap();
+    let request = read_bootstrap_request(&down).unwrap();
+    assert!(request.contains("\"method\":\"awg.down\""));
+    assert!(request.contains("\"iface\":\"awg0\""));
+
+    let bad = dir.join("bad.json");
+    std::fs::write(&bad, "not json").unwrap();
+    assert!(read_bootstrap_request(&bad).is_none());
+    assert!(read_bootstrap_request(&dir.join("missing.json")).is_none());
+}
+
+#[test]
 fn run_returns_error_without_environment() {
     for key in [
         "HIAWAN_CTL_SOCK",

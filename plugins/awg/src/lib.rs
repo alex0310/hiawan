@@ -28,9 +28,7 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
     let env = PluginEnv::from_env()?;
     let dir = PathBuf::from(".");
     let mut server = AwgServer::new(SystemRunner, dir);
-    if let Some(params) = read_bootstrap_config(&PluginEnv::config_path()) {
-        let request =
-            format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"awg.up\",\"params\":{params}}}");
+    if let Some(request) = read_bootstrap_request(&PluginEnv::config_path()) {
         if let Some(reply) = server.handle_line(&request) {
             if reply.contains("\"error\"") {
                 eprintln!("plugin-awg: bootstrap failed: {reply}");
@@ -39,6 +37,23 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(server.serve(std::path::Path::new(&env.plugin_sock))?)
+}
+
+/// Одноразовый запрос из `config.json`: `up` по полному конфигу или `down`
+/// по обёртке `{"down":"iface"}`, которую пишет steerd при удалении output.
+fn read_bootstrap_request(path: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let value = hiawan_plugin_sdk::json::parse(&text).ok()?;
+    if let Some(iface) = value.get("down").and_then(|x| x.as_str()) {
+        return Some(format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"awg.down\",\"params\":{{\"iface\":\"{}\"}}}}",
+            crate::rpc::escape(iface)
+        ));
+    }
+    let params = read_bootstrap_config(path)?;
+    Some(format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"awg.up\",\"params\":{params}}}"
+    ))
 }
 
 /// Спека может передать конфиг через `config.json` рабочего каталога.

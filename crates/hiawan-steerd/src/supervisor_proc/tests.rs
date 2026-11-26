@@ -117,3 +117,40 @@ fn supervisor_config_accessible() {
     assert_eq!(c.dns_socket, "/run/hiawan/dns.sock");
     assert!(c.allow_unsigned_plugins);
 }
+
+#[test]
+fn wait_one_shot_accepts_clean_exit() {
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0);
+    if pid == 0 {
+        unsafe { libc::_exit(0) };
+    }
+    assert_eq!(wait_one_shot(pid, 1000).unwrap(), "exit 0");
+}
+
+#[test]
+fn wait_one_shot_reports_nonzero_exit() {
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0);
+    if pid == 0 {
+        unsafe { libc::_exit(7) };
+    }
+    assert_eq!(wait_one_shot(pid, 1000).unwrap_err(), "exit 7");
+}
+
+#[test]
+fn wait_one_shot_kills_on_timeout() {
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0);
+    if pid == 0 {
+        unsafe {
+            let _ = libc::setsid();
+            libc::usleep(300_000);
+            libc::_exit(0);
+        }
+    }
+    let started = std::time::Instant::now();
+    let err = wait_one_shot(pid, 20).unwrap_err();
+    assert!(err.contains("таймаут"), "{err}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+}

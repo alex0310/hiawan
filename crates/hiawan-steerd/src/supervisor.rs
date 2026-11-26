@@ -4,11 +4,12 @@
 
 use crate::fptn_runtime::FptnRuntime;
 use crate::minisig::ArtifactType;
+use crate::oneshot::{awg_actions, run_bootstrap, AwgBootstrap, SystemOneShotExecutor};
 use crate::plugins::{
     backoff_ms, cleanup_plugin_socket, diff_plugins, limit_plugins, plugin_exec_path,
     plugin_sig_path, prepare_awg_runtime_in, prepare_plugin_runtime, prepare_spec, read_vmrss_kb,
-    rss_over_limit, FptnPluginConfig, PluginEntry, PluginState, PreparedPlan, PLUGIN_RUN_BASE,
-    READY_TIMEOUT_MS, STOP_TIMEOUT_MS,
+    rss_over_limit, AwgPluginConfig, FptnPluginConfig, PluginEntry, PluginState, PreparedPlan,
+    PLUGIN_RUN_BASE, READY_TIMEOUT_MS, STOP_TIMEOUT_MS,
 };
 use crate::rtnetlink::Rtnetlink;
 use crate::supervisor_proc::{exit_code, kill_process_group, spawn_plugin, wait_ready};
@@ -67,6 +68,8 @@ pub struct PluginSupervisor {
     pub degraded: bool,
     pub last_dns_config: Option<serde_json::Value>,
     pub last_fptn_configs: Vec<FptnPluginConfig>,
+    /// Последний применённый конфиг awg: при изменении запускается one-shot.
+    pub last_awg_config: Option<AwgPluginConfig>,
     /// Сколько раз запуск/тик был отклонён общим бюджетом 15,9 МБ.
     pub rss_budget_rejections: u64,
     pub fptn: FptnRuntime,

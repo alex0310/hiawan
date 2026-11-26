@@ -78,6 +78,45 @@ fn three_plugin_spec() -> &'static str {
 }"#
 }
 
+fn awg_spec() -> String {
+    r#"{
+  "version":2,"lan":{"devices":["br-lan"]},
+  "outputs":{
+    "direct":{"kind":"direct"},
+    "awg":{
+      "kind":"plugin","plugin":"awg","iface":"awg0","driver":"amneziawg",
+      "private_key":"yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=",
+      "peer_public_key":"gI6EdUSYvn8ugXOt8QQD6Yc+JyiZxIhp3GInSWRfWGE=",
+      "endpoint":"example.org:51820","address":["10.7.0.2/32"],
+      "allowed_ips":["0.0.0.0/0"],"dns":["1.1.1.1"],"mtu":1280
+    }
+  },
+  "rules":[{"name":"all","out":"direct"}],
+  "plugins":{"allow":["awg"]}
+}"#
+    .to_string()
+}
+
+#[test]
+fn apply_awg_never_occupies_resident_slot() {
+    let mut s = PluginSupervisor::new();
+    let dir = tmpdir("awg-apply");
+    let path = dir.join("spec.json");
+    fs::write(&path, awg_spec()).unwrap();
+    let c = cfg(path.to_str().unwrap(), true);
+    let _ = take_log();
+    let out = s.apply_spec_path(&c, 1000, &mut log);
+    assert!(out.ok, "{}", out.message);
+    assert!(!out.degraded);
+    assert!(s.last_awg_config.is_some());
+    assert!(!s.plugins.contains_key("awg"));
+    // Повторное применение той же спеки не запускает one-shot повторно.
+    let out2 = s.apply_spec_path(&c, 2000, &mut log);
+    assert!(out2.ok);
+    assert!(!s.plugins.contains_key("awg"));
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn runtime_plugin_new_and_supervisor_new() {
     let rp = RuntimePlugin::new("dnsd".into(), 7);

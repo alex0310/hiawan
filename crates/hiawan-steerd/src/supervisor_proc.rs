@@ -103,5 +103,32 @@ pub fn spawn_plugin(name: &str, cfg: &SupervisorConfig) -> io::Result<i32> {
     Ok(pid)
 }
 
+/// Дождаться завершения короткоживущего плагина. `Ok` только при чистом
+/// `exit 0`; при истечении таймаута процесс убивается и одновременно репится.
+pub fn wait_one_shot(pid: i32, timeout_ms: u64) -> Result<String, String> {
+    let started = Instant::now();
+    loop {
+        let mut status = 0i32;
+        let rc = unsafe { libc::waitpid(pid, &mut status as *mut i32, libc::WNOHANG) };
+        if rc == pid {
+            return if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 {
+                Ok(exit_code(status))
+            } else {
+                Err(exit_code(status))
+            };
+        }
+        if rc < 0 {
+            return Err(io::Error::last_os_error().to_string());
+        }
+        if started.elapsed().as_millis() >= timeout_ms as u128 {
+            let _ = kill_process_group(pid, libc::SIGKILL);
+            let mut status = 0i32;
+            let _ = unsafe { libc::waitpid(pid, &mut status as *mut i32, 0) };
+            return Err(format!("таймаут {timeout_ms} мс"));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[cfg(test)]
 mod tests;
