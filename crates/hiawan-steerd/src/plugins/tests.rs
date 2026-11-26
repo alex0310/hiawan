@@ -392,7 +392,7 @@ fn awg_config_is_extracted_without_resident_slot() {
     assert_eq!(cfg.fwmark, Some(65536));
     assert_eq!(cfg.jc, Some(4));
     assert_eq!(cfg.jmin, Some(50));
-    assert_eq!(cfg.h1, Some(123456));
+    assert_eq!(cfg.h1.as_deref(), Some("123456"));
     assert_eq!(cfg.s1, Some(0));
     assert_eq!(cfg.h4, None);
 }
@@ -427,7 +427,7 @@ fn awg_runtime_config_is_0600_and_matches_plugin_contract() {
     assert_eq!(obj["private_key"].as_str().unwrap(), AWG_KEY);
     assert_eq!(obj["jc"].as_u64().unwrap(), 4);
     assert_eq!(obj["s1"].as_u64().unwrap(), 0);
-    assert_eq!(obj["h1"].as_u64().unwrap(), 123456);
+    assert_eq!(obj["h1"].as_str().unwrap(), "123456");
     // Повторная запись идемпотентна и не оставляет temp-файлов.
     prepare_awg_runtime_in(&base, &cfg).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), text);

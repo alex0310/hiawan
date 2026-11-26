@@ -7,6 +7,9 @@
 use std::io;
 use std::vec::Vec;
 
+mod limiter;
+pub use limiter::{DenyLimiter, DEFAULT_MAX_EVENTS, DEFAULT_MAX_KEYS, DEFAULT_WINDOW_MS};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PeerCred {
     pub pid: i32,
@@ -79,8 +82,14 @@ pub fn peer_cred(fd: i32) -> io::Result<PeerCred> {
 }
 
 /// Проверка группы до того, как клиент передаст хотя бы один байт.
+/// Возвращает учётные данные, чтобы glue-код мог учесть отказ с rate-limit.
+pub fn authorize(fd: i32, policy: &PeerPolicy) -> Option<PeerCred> {
+    peer_cred(fd).ok().filter(|cred| policy.allows(cred))
+}
+
+/// Булева обёртка для вызывающих, которым не нужны данные клиента.
 pub fn authorized(fd: i32, policy: &PeerPolicy) -> bool {
-    peer_cred(fd).is_ok_and(|cred| policy.allows(&cred))
+    authorize(fd, policy).is_some()
 }
 
 #[cfg(test)]

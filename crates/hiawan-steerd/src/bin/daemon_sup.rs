@@ -320,6 +320,7 @@ pub struct CtlContext<'a> {
     pub genl_ready: bool,
     pub metrics_listen: &'a str,
     pub peer_policy: &'a hiawan_steerd::peercred::PeerPolicy,
+    pub deny_limiter: &'a mut hiawan_steerd::peercred::DenyLimiter,
     pub supervisor: &'a mut PluginSupervisor,
     pub scfg: &'a SupervisorConfig,
     pub warp: &'a mut WarpRuntime,
@@ -327,7 +328,7 @@ pub struct CtlContext<'a> {
 
 pub fn handle_ctl(ctx: &mut CtlContext<'_>) {
     use hiawan_steerd::control::{self, ControlRequest};
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::Write;
     let CtlContext {
         listener,
         engine,
@@ -335,24 +336,54 @@ pub fn handle_ctl(ctx: &mut CtlContext<'_>) {
         genl_ready,
         metrics_listen,
         peer_policy,
+        deny_limiter,
         supervisor,
         scfg,
         warp,
     } = ctx;
     while let Ok((mut stream, _)) = listener.accept() {
-        // SO_PEERCRED до чтения запроса: чужие uid/gid не получают ответа.
+        // SO_PEERCRED до чтения запроса: чужие uid/gid не получают ответа,
+        // тело отклонённого запроса не дочитывается (§6/§13 ТЗ).
         use std::os::fd::AsRawFd;
-        if !hiawan_steerd::peercred::authorized(stream.as_raw_fd(), peer_policy) {
-            continue;
-        }
-        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-        let mut line = String::new();
-        {
-            let mut reader = BufReader::new(&mut stream);
-            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+        let now = super::now_ms();
+        let cred = match hiawan_steerd::peercred::authorize(stream.as_raw_fd(), peer_policy) {
+            Some(cred) => cred,
+            None => {
+                if let Ok(cred) = hiawan_steerd::peercred::peer_cred(stream.as_raw_fd()) {
+                    if deny_limiter.should_log(&cred) {
+                        log_warn(
+                            ring,
+                            now,
+                            &format!(
+                                "ctl denied pid={} uid={} gid={}; body not read",
+                                cred.pid, cred.uid, cred.gid
+                            ),
+                        );
+                    }
+                }
                 continue;
             }
-        }
+        };
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+        let line = match control::read_bounded_line(&mut stream, control::MAX_CONTROL_FRAME) {
+            Ok(Some(line)) => line,
+            Ok(None) => continue,
+            Err(e) => {
+                if deny_limiter.should_log(&cred) {
+                    log_warn(
+                        ring,
+                        now,
+                        &format!(
+                            "ctl frame rejected for uid={} gid={}: {e}",
+                            cred.uid, cred.gid
+                        ),
+                    );
+                }
+                let response = control::render_error(e);
+                let _ = stream.write_all(response.as_bytes());
+                continue;
+            }
+        };
         let response = match control::parse_request(line.trim_end()) {
             Ok(ControlRequest::GetLogs { min_level, limit }) => {
                 control::render_logs_response(ring, min_level, limit)

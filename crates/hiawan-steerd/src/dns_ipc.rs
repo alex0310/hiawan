@@ -3,7 +3,7 @@
 //! прямых syscalls. Протокол — NDJSON, по одному сообщению на строку.
 
 use crate::dns_cache::{parse_ip, DnsRecord, IpAddr};
-use crate::peercred::PeerPolicy;
+use crate::peercred::{DenyLimiter, PeerCred, PeerPolicy};
 use core::fmt;
 use std::ffi::CString;
 use std::string::{String, ToString};
@@ -97,6 +97,8 @@ pub struct DnsListener {
     epfd: i32,
     pending: Vec<PendingConn>,
     policy: PeerPolicy,
+    deny_limiter: DenyLimiter,
+    denied: Vec<PeerCred>,
 }
 
 impl DnsListener {
@@ -156,6 +158,8 @@ impl DnsListener {
             epfd: -1,
             pending: Vec::new(),
             policy,
+            deny_limiter: DenyLimiter::default(),
+            denied: Vec::new(),
         })
     }
 
@@ -206,6 +210,12 @@ impl DnsListener {
         fd == self.fd || self.pending.iter().any(|c| c.fd == fd)
     }
 
+    /// Отказы, которые разрешено записать в лог в этом цикле. Тело запроса
+    /// отклонённым соединениям не дочитывается (§6 ТЗ).
+    pub fn take_denied(&mut self) -> Vec<PeerCred> {
+        std::mem::take(&mut self.denied)
+    }
+
     fn accept_pending(&mut self) {
         loop {
             let cfd = unsafe {
@@ -223,7 +233,12 @@ impl DnsListener {
                 break; // EAGAIN: больше ожидающих соединений нет.
             }
             // Отказ до чтения первого байта: чужие uid/gid не попадают в epoll.
-            if !crate::peercred::authorized(cfd, &self.policy) {
+            if crate::peercred::authorize(cfd, &self.policy).is_none() {
+                if let Ok(cred) = crate::peercred::peer_cred(cfd) {
+                    if self.deny_limiter.should_log(&cred) {
+                        self.denied.push(cred);
+                    }
+                }
                 unsafe { libc::close(cfd) };
                 continue;
             }

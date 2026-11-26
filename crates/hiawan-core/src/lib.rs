@@ -9,6 +9,8 @@
 extern crate alloc;
 
 pub mod awg_conf;
+pub mod awg_range;
+pub mod awg_validate;
 pub mod compile;
 pub mod dns_cache;
 pub mod dpi;

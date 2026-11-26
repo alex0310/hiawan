@@ -46,6 +46,10 @@ fn peer_cred_comes_from_real_socket() {
 
     let policy = PeerPolicy::new(vec![expected_uid], vec![]);
     assert!(authorized(left.as_raw_fd(), &policy));
+    let granted = authorize(left.as_raw_fd(), &policy).unwrap();
+    assert_eq!(granted.uid, expected_uid);
+    assert_eq!(granted.gid, expected_gid);
+    assert_eq!(authorize(left.as_raw_fd(), &PeerPolicy::root_only()), None);
     assert!(!authorized(left.as_raw_fd(), &PeerPolicy::root_only()) && expected_uid != 0);
     let file = std::fs::File::open("/dev/null").unwrap();
     assert!(peer_cred(file.as_raw_fd()).is_err());

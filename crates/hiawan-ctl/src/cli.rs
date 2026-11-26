@@ -454,6 +454,10 @@ pub use curl::*;
 mod tests;
 
 #[cfg(test)]
+#[path = "cli/tests_warp.rs"]
+mod tests_warp;
+
+#[cfg(test)]
 #[path = "cli/tests_masque.rs"]
 mod tests_masque;
 

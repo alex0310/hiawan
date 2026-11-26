@@ -109,16 +109,65 @@ const SCHEMA: &str = r##"{
         "mtu": { "type": "integer", "minimum": 1280, "maximum": 1500 },
         "listen_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "fwmark": { "type": "integer", "minimum": 0 }, "table": { "type": "integer", "minimum": 0 },
-        "persistent_keepalive": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "persistent_keepalive": { "anyOf": [
+          { "type": "integer", "minimum": 0, "maximum": 65535 },
+          { "type": "string", "pattern": "^([0-9]+(-[0-9]+)?|off)$", "maxLength": 11 }
+        ] },
         "jc": { "type": "integer", "minimum": 0, "maximum": 65535 },
         "jmin": { "type": "integer", "minimum": 0, "maximum": 65535 },
         "jmax": { "type": "integer", "minimum": 0, "maximum": 65535 },
         "s1": { "type": "integer", "minimum": 0, "maximum": 65535 },
         "s2": { "type": "integer", "minimum": 0, "maximum": 65535 },
-        "h1": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
-        "h2": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
-        "h3": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
-        "h4": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+        "h1": { "anyOf": [
+          { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+          { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$", "maxLength": 22 }
+        ] },
+        "h2": { "anyOf": [
+          { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+          { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$", "maxLength": 22 }
+        ] },
+        "h3": { "anyOf": [
+          { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+          { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$", "maxLength": 22 }
+        ] },
+        "h4": { "anyOf": [
+          { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+          { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$", "maxLength": 22 }
+        ] },
+        "s3": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "s4": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "i1": { "type": "string", "maxLength": 4096, "pattern": "^<b 0x[0-9a-fA-F]+>$" },
+        "i2": { "type": "string", "maxLength": 4096, "pattern": "^<b 0x[0-9a-fA-F]+>$" },
+        "i3": { "type": "string", "maxLength": 4096, "pattern": "^<b 0x[0-9a-fA-F]+>$" },
+        "i4": { "type": "string", "maxLength": 4096, "pattern": "^<b 0x[0-9a-fA-F]+>$" },
+        "i5": { "type": "string", "maxLength": 4096, "pattern": "^<b 0x[0-9a-fA-F]+>$" },
+        "header_protection_key": { "type": "string", "writeOnly": true, "pattern": "^[A-Za-z0-9+/]{43}=$" },
+        "content_padding_addition": { "anyOf": [
+          { "type": "integer", "minimum": 0, "maximum": 65535 },
+          { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$", "maxLength": 11 }
+        ] },
+        "rekey_after_time": { "anyOf": [
+          { "type": "integer", "minimum": 0, "maximum": 65535 },
+          { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$", "maxLength": 11 }
+        ] },
+        "rekey_timeout": { "anyOf": [
+          { "type": "integer", "minimum": 0, "maximum": 65535 },
+          { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$", "maxLength": 11 }
+        ] },
+        "reject_after_time": { "anyOf": [
+          { "type": "integer", "minimum": 0, "maximum": 65535 },
+          { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$", "maxLength": 11 }
+        ] },
+        "keepalive_timeout": { "anyOf": [
+          { "type": "integer", "minimum": 0, "maximum": 65535 },
+          { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$", "maxLength": 11 }
+        ] },
+        "max_handshake_attempts": { "anyOf": [
+          { "type": "integer", "minimum": 0, "maximum": 65535 },
+          { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$", "maxLength": 11 }
+        ] },
+        "random_trailers": { "type": "string", "pattern": "^(on|off|[0-9]+)$" },
+        "disable_cookies": { "type": "string", "pattern": "^(on|off|[0-9]+)$" }
       }
     }
   }
@@ -150,8 +199,22 @@ mod tests {
         );
         assert_eq!(v["$defs"]["output"]["properties"]["mtu"]["minimum"], 1280);
         assert_eq!(
-            v["$defs"]["output"]["properties"]["h4"]["maximum"],
+            v["$defs"]["output"]["properties"]["h4"]["anyOf"][0]["maximum"],
             4_294_967_295u64
+        );
+        assert_eq!(
+            v["$defs"]["output"]["properties"]["h4"]["anyOf"][1]["pattern"],
+            "^[0-9]+(-[0-9]+)?$"
+        );
+        assert_eq!(v["$defs"]["output"]["properties"]["i1"]["maxLength"], 4096);
+        assert_eq!(v["$defs"]["output"]["properties"]["s4"]["maximum"], 65535);
+        assert_eq!(
+            v["$defs"]["output"]["properties"]["header_protection_key"]["writeOnly"],
+            true
+        );
+        assert_eq!(
+            v["$defs"]["output"]["properties"]["random_trailers"]["pattern"],
+            "^(on|off|[0-9]+)$"
         );
     }
 

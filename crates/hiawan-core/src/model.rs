@@ -203,8 +203,8 @@ pub struct Output {
     pub fwmark: Option<u32>,
     #[serde(default)]
     pub table: Option<u32>,
-    #[serde(default)]
-    pub persistent_keepalive: Option<u16>,
+    #[serde(default, deserialize_with = "crate::awg_range::de_opt")]
+    pub persistent_keepalive: Option<String>,
     #[serde(default)]
     pub jc: Option<u32>,
     #[serde(default)]
@@ -215,14 +215,50 @@ pub struct Output {
     pub s1: Option<u32>,
     #[serde(default)]
     pub s2: Option<u32>,
+    // AWG 3.x: одиночное число или range `lower-upper` (десериализатор
+    // приводит число к строке, сохраняя совместимость со старыми спеками).
+    #[serde(default, deserialize_with = "crate::awg_range::de_opt")]
+    pub h1: Option<String>,
+    #[serde(default, deserialize_with = "crate::awg_range::de_opt")]
+    pub h2: Option<String>,
+    #[serde(default, deserialize_with = "crate::awg_range::de_opt")]
+    pub h3: Option<String>,
+    #[serde(default, deserialize_with = "crate::awg_range::de_opt")]
+    pub h4: Option<String>,
     #[serde(default)]
-    pub h1: Option<u32>,
+    pub s3: Option<u32>,
     #[serde(default)]
-    pub h2: Option<u32>,
+    pub s4: Option<u32>,
     #[serde(default)]
-    pub h3: Option<u32>,
+    pub i1: Option<String>,
     #[serde(default)]
-    pub h4: Option<u32>,
+    pub i2: Option<String>,
+    #[serde(default)]
+    pub i3: Option<String>,
+    #[serde(default)]
+    pub i4: Option<String>,
+    #[serde(default)]
+    pub i5: Option<String>,
+    // AWG 3.1: заголовки/тайминги/булевы флаги (значения — строкой, как в
+    // `awg setconf`; range допустимы для всех числовых полей).
+    #[serde(default)]
+    pub header_protection_key: Option<String>,
+    #[serde(default, deserialize_with = "crate::awg_range::de_opt")]
+    pub content_padding_addition: Option<String>,
+    #[serde(default, deserialize_with = "crate::awg_range::de_opt")]
+    pub rekey_after_time: Option<String>,
+    #[serde(default, deserialize_with = "crate::awg_range::de_opt")]
+    pub rekey_timeout: Option<String>,
+    #[serde(default, deserialize_with = "crate::awg_range::de_opt")]
+    pub reject_after_time: Option<String>,
+    #[serde(default, deserialize_with = "crate::awg_range::de_opt")]
+    pub keepalive_timeout: Option<String>,
+    #[serde(default, deserialize_with = "crate::awg_range::de_opt")]
+    pub max_handshake_attempts: Option<String>,
+    #[serde(default, deserialize_with = "crate::awg_range::de_opt")]
+    pub random_trailers: Option<String>,
+    #[serde(default, deserialize_with = "crate::awg_range::de_opt")]
+    pub disable_cookies: Option<String>,
 }
 
 /// Ключи конфигуратора AWG: допустимы только для `kind=plugin, plugin=awg`.
@@ -246,6 +282,22 @@ pub const AWG_FIELDS: &[&str] = &[
     "h2",
     "h3",
     "h4",
+    "s3",
+    "s4",
+    "i1",
+    "i2",
+    "i3",
+    "i4",
+    "i5",
+    "header_protection_key",
+    "content_padding_addition",
+    "rekey_after_time",
+    "rekey_timeout",
+    "reject_after_time",
+    "keepalive_timeout",
+    "max_handshake_attempts",
+    "random_trailers",
+    "disable_cookies",
 ];
 
 /// Поля, допустимые для каждого вида выхода. Возвращает имена чужих ключей,
@@ -272,6 +324,22 @@ impl Output {
             "h2" => self.h2.is_some(),
             "h3" => self.h3.is_some(),
             "h4" => self.h4.is_some(),
+            "s3" => self.s3.is_some(),
+            "s4" => self.s4.is_some(),
+            "i1" => self.i1.is_some(),
+            "i2" => self.i2.is_some(),
+            "i3" => self.i3.is_some(),
+            "i4" => self.i4.is_some(),
+            "i5" => self.i5.is_some(),
+            "header_protection_key" => self.header_protection_key.is_some(),
+            "content_padding_addition" => self.content_padding_addition.is_some(),
+            "rekey_after_time" => self.rekey_after_time.is_some(),
+            "rekey_timeout" => self.rekey_timeout.is_some(),
+            "reject_after_time" => self.reject_after_time.is_some(),
+            "keepalive_timeout" => self.keepalive_timeout.is_some(),
+            "max_handshake_attempts" => self.max_handshake_attempts.is_some(),
+            "random_trailers" => self.random_trailers.is_some(),
+            "disable_cookies" => self.disable_cookies.is_some(),
             _ => false,
         }
     }

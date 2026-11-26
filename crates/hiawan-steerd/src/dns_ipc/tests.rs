@@ -77,6 +77,7 @@ fn bind_accept_and_poll_once() {
 
     // Нет соединений — пустой результат, без блокировки.
     assert!(listener.poll_once().unwrap().is_empty());
+    assert!(listener.take_denied().is_empty());
 
     let mut client = UnixStream::connect(&path).unwrap();
     client.write_all(LINE.as_bytes()).unwrap();
@@ -202,6 +203,16 @@ fn unauthorized_peer_is_closed_before_reading() {
     client.write_all(format!("{LINE}\n").as_bytes()).unwrap();
     assert!(listener.poll_once().unwrap().is_empty());
     assert!(listener.pending.is_empty());
+    assert_eq!(listener.take_denied().len(), 1);
+    // После DEFAULT_MAX_EVENTS отказов от одного uid/gid логи затихают.
+    for _ in 1..crate::peercred::DEFAULT_MAX_EVENTS {
+        let _client = UnixStream::connect(&path).unwrap();
+        assert!(listener.poll_once().unwrap().is_empty());
+        assert_eq!(listener.take_denied().len(), 1);
+    }
+    let _last = UnixStream::connect(&path).unwrap();
+    assert!(listener.poll_once().unwrap().is_empty());
+    assert!(listener.take_denied().is_empty());
 }
 
 #[test]

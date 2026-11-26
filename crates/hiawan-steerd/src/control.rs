@@ -6,6 +6,7 @@
 use hiawan_core::logbuf::{LogLevel, LogRing};
 use serde_json::{json, Value};
 use std::fmt;
+use std::io::Read;
 use std::string::String;
 use std::vec::Vec;
 
@@ -50,6 +51,41 @@ impl std::error::Error for ControlError {}
 
 fn u64_field(v: &Value, key: &str) -> Option<u64> {
     v.get("params")?.get(key)?.as_u64()
+}
+
+/// Прочитать одну строку, не дочитывая тело сверх `limit` байт (§6/§13 ТЗ).
+/// При превышении лимита сокет не читается дальше: вызывающий обязан закрыть
+/// соединение. Символ перевода строки в длину кадра не входит.
+pub fn read_bounded_line<R: Read>(
+    reader: &mut R,
+    limit: usize,
+) -> Result<Option<String>, ControlError> {
+    let mut buf = Vec::with_capacity(limit.min(128));
+    let mut byte = [0u8; 1];
+    loop {
+        let left = limit.saturating_add(1).saturating_sub(buf.len());
+        if left == 0 {
+            return Err(ControlError::TooLong(buf.len()));
+        }
+        let n = reader.read(&mut byte).map_err(|_| ControlError::BadJson)?;
+        if n == 0 {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            return String::from_utf8(buf)
+                .map(Some)
+                .map_err(|_| ControlError::BadJson);
+        }
+        if byte[0] == b'\n' {
+            return String::from_utf8(buf)
+                .map(Some)
+                .map_err(|_| ControlError::BadJson);
+        }
+        buf.push(byte[0]);
+        if buf.len() > limit {
+            return Err(ControlError::TooLong(buf.len()));
+        }
+    }
 }
 
 /// Разбор одного кадра. Пустой/слишком длинный кадр — ошибка, не «OK».

@@ -7,10 +7,13 @@
 
 use crate::dns_cache::parse_ip;
 use crate::spec::valid_wg_key;
+use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 use serde_json::{json, Map, Value};
+
+mod v31;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfError {
@@ -49,25 +52,65 @@ pub struct AwgConf {
     pub listen_port: Option<u16>,
     pub fwmark: Option<u32>,
     pub table: Option<u32>,
-    pub persistent_keepalive: Option<u16>,
+    pub persistent_keepalive: Option<String>,
     pub jc: Option<u32>,
     pub jmin: Option<u32>,
     pub jmax: Option<u32>,
     pub s1: Option<u32>,
     pub s2: Option<u32>,
-    pub h1: Option<u32>,
-    pub h2: Option<u32>,
-    pub h3: Option<u32>,
-    pub h4: Option<u32>,
+    pub h1: Option<String>,
+    pub h2: Option<String>,
+    pub h3: Option<String>,
+    pub h4: Option<String>,
+    /// AmneziaWG 3.1: S3/S4 и long-padding I1..I5 (строка вида `<b 0x...>`).
+    pub s3: Option<u32>,
+    pub s4: Option<u32>,
+    pub i1: Option<String>,
+    pub i2: Option<String>,
+    pub i3: Option<String>,
+    pub i4: Option<String>,
+    pub i5: Option<String>,
+    /// AWG 3.1: header protection, padding, тайминги и булевы флаги.
+    pub header_protection_key: Option<String>,
+    pub content_padding_addition: Option<String>,
+    pub rekey_after_time: Option<String>,
+    pub rekey_timeout: Option<String>,
+    pub reject_after_time: Option<String>,
+    pub keepalive_timeout: Option<String>,
+    pub max_handshake_attempts: Option<String>,
+    pub random_trailers: Option<String>,
+    pub disable_cookies: Option<String>,
 }
 
 impl AwgConf {
     pub fn has_obfuscation(&self) -> bool {
         [
-            self.jc, self.jmin, self.jmax, self.s1, self.s2, self.h1, self.h2, self.h3, self.h4,
+            self.jc, self.jmin, self.jmax, self.s1, self.s2, self.s3, self.s4,
         ]
         .iter()
         .any(Option::is_some)
+            || [
+                &self.i1,
+                &self.i2,
+                &self.i3,
+                &self.i4,
+                &self.i5,
+                &self.h1,
+                &self.h2,
+                &self.h3,
+                &self.h4,
+                &self.header_protection_key,
+                &self.content_padding_addition,
+                &self.rekey_after_time,
+                &self.rekey_timeout,
+                &self.reject_after_time,
+                &self.keepalive_timeout,
+                &self.max_handshake_attempts,
+                &self.random_trailers,
+                &self.disable_cookies,
+            ]
+            .iter()
+            .any(|v| v.is_some())
     }
 }
 
@@ -81,6 +124,31 @@ enum Section {
 fn set_once(slot: &mut Option<String>, key: &str, value: &str) -> Result<(), ConfError> {
     if slot.is_some() {
         return Err(ConfError::DuplicateKey(key.to_string()));
+    }
+    *slot = Some(value.to_string());
+    Ok(())
+}
+
+/// Long-padding AWG (`I1`..`I5`): `<b 0x…>` с hex-байтами.
+///
+/// Значение не секретное, но попадает в spec.json и в `awg setconf`, поэтому
+/// принимаем только строгий синтаксис и ограничиваем длину.
+fn valid_padding(s: &str) -> bool {
+    if s.len() > 4096 {
+        return false;
+    }
+    match s.strip_prefix("<b 0x").and_then(|v| v.strip_suffix('>')) {
+        Some(hex) => !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => false,
+    }
+}
+
+fn set_text(slot: &mut Option<String>, key: &'static str, value: &str) -> Result<(), ConfError> {
+    if slot.is_some() {
+        return Err(ConfError::DuplicateKey(key.to_string()));
+    }
+    if !valid_padding(value) {
+        return Err(ConfError::BadValue(key));
     }
     *slot = Some(value.to_string());
     Ok(())
@@ -122,6 +190,18 @@ fn valid_cidr(s: &str) -> bool {
         Some(crate::dns_cache::IpAddr::V4(_)) => bits <= 32,
         Some(crate::dns_cache::IpAddr::V6(_)) => bits <= 128,
         None => false,
+    }
+}
+
+/// WG-конфиги часто пишут адрес без префикса; спецификация требует CIDR.
+fn normalize_cidr(s: &str) -> Option<String> {
+    if valid_cidr(s) {
+        return Some(s.to_string());
+    }
+    match parse_ip(s) {
+        Some(crate::dns_cache::IpAddr::V4(_)) => Some(format!("{s}/32")),
+        Some(crate::dns_cache::IpAddr::V6(_)) => Some(format!("{s}/128")),
+        None => None,
     }
 }
 
@@ -173,10 +253,50 @@ pub fn parse(text: &str) -> Result<AwgConf, ConfError> {
                 "Jmax" => set_num(&mut out.jmax, "Jmax", value)?,
                 "S1" => set_num(&mut out.s1, "S1", value)?,
                 "S2" => set_num(&mut out.s2, "S2", value)?,
-                "H1" => set_num(&mut out.h1, "H1", value)?,
-                "H2" => set_num(&mut out.h2, "H2", value)?,
-                "H3" => set_num(&mut out.h3, "H3", value)?,
-                "H4" => set_num(&mut out.h4, "H4", value)?,
+                "S3" => set_num(&mut out.s3, "S3", value)?,
+                "S4" => set_num(&mut out.s4, "S4", value)?,
+                "I1" => set_text(&mut out.i1, "I1", value)?,
+                "I2" => set_text(&mut out.i2, "I2", value)?,
+                "I3" => set_text(&mut out.i3, "I3", value)?,
+                "I4" => set_text(&mut out.i4, "I4", value)?,
+                "I5" => set_text(&mut out.i5, "I5", value)?,
+                "H1" => v31::set_range(&mut out.h1, "H1", value, u64::from(u32::MAX))?,
+                "H2" => v31::set_range(&mut out.h2, "H2", value, u64::from(u32::MAX))?,
+                "H3" => v31::set_range(&mut out.h3, "H3", value, u64::from(u32::MAX))?,
+                "H4" => v31::set_range(&mut out.h4, "H4", value, u64::from(u32::MAX))?,
+                "HeaderProtectionKey" => {
+                    v31::set_key(&mut out.header_protection_key, "HeaderProtectionKey", value)?
+                }
+                "ContentPaddingAddition" => v31::set_range(
+                    &mut out.content_padding_addition,
+                    "ContentPaddingAddition",
+                    value,
+                    65535,
+                )?,
+                "RekeyAfterTime" => {
+                    v31::set_range(&mut out.rekey_after_time, "RekeyAfterTime", value, 65535)?
+                }
+                "RekeyTimeout" => {
+                    v31::set_range(&mut out.rekey_timeout, "RekeyTimeout", value, 65535)?
+                }
+                "RejectAfterTime" => {
+                    v31::set_range(&mut out.reject_after_time, "RejectAfterTime", value, 65535)?
+                }
+                "KeepaliveTimeout" => {
+                    v31::set_range(&mut out.keepalive_timeout, "KeepaliveTimeout", value, 65535)?
+                }
+                "MaxHandshakeAttempts" => v31::set_range(
+                    &mut out.max_handshake_attempts,
+                    "MaxHandshakeAttempts",
+                    value,
+                    65535,
+                )?,
+                "RandomTrailers" => {
+                    v31::set_bool(&mut out.random_trailers, "RandomTrailers", value)?
+                }
+                "DisableCookies" => {
+                    v31::set_bool(&mut out.disable_cookies, "DisableCookies", value)?
+                }
                 other => return Err(ConfError::UnknownKey(other.to_string())),
             },
             Section::Peer => match key {
@@ -184,7 +304,7 @@ pub fn parse(text: &str) -> Result<AwgConf, ConfError> {
                 "Endpoint" => set_once(&mut out.endpoint, key, value)?,
                 "AllowedIPs" => split_list(&mut out.allowed_ips, "AllowedIPs", value)?,
                 "PersistentKeepalive" => {
-                    set_num(&mut out.persistent_keepalive, "PersistentKeepalive", value)?
+                    v31::set_keepalive(&mut out.persistent_keepalive, "PersistentKeepalive", value)?
                 }
                 other => return Err(ConfError::UnknownKey(other.to_string())),
             },
@@ -211,12 +331,22 @@ pub fn parse(text: &str) -> Result<AwgConf, ConfError> {
     if !valid_endpoint(endpoint) {
         return Err(ConfError::BadValue("Endpoint"));
     }
-    if out.address.is_empty() || out.address.iter().any(|s| !valid_cidr(s)) {
+    if out.address.is_empty() {
         return Err(ConfError::BadValue("Address"));
     }
-    if out.allowed_ips.is_empty() || out.allowed_ips.iter().any(|s| !valid_cidr(s)) {
+    out.address = out
+        .address
+        .iter()
+        .map(|s| normalize_cidr(s).ok_or(ConfError::BadValue("Address")))
+        .collect::<Result<Vec<_>, _>>()?;
+    if out.allowed_ips.is_empty() {
         return Err(ConfError::BadValue("AllowedIPs"));
     }
+    out.allowed_ips = out
+        .allowed_ips
+        .iter()
+        .map(|s| normalize_cidr(s).ok_or(ConfError::BadValue("AllowedIPs")))
+        .collect::<Result<Vec<_>, _>>()?;
     if out.dns.is_empty() || out.dns.iter().any(|s| parse_ip(s).is_none()) {
         return Err(ConfError::BadValue("DNS"));
     }
@@ -232,11 +362,14 @@ pub fn parse(text: &str) -> Result<AwgConf, ConfError> {
         ("Jmax", out.jmax),
         ("S1", out.s1),
         ("S2", out.s2),
+        ("S3", out.s3),
+        ("S4", out.s4),
     ] {
         if value.is_some_and(|v| v > 65535) {
             return Err(ConfError::BadValue(key));
         }
     }
+    v31::check(&out)?;
     Ok(out)
 }
 
@@ -272,22 +405,41 @@ pub fn render(conf: &AwgConf, iface: &str) -> Result<String, ConfError> {
         ("listen_port", conf.listen_port.map(|v| v as u32)),
         ("fwmark", conf.fwmark),
         ("table", conf.table),
-        (
-            "persistent_keepalive",
-            conf.persistent_keepalive.map(|v| v as u32),
-        ),
         ("jc", conf.jc),
         ("jmin", conf.jmin),
         ("jmax", conf.jmax),
         ("s1", conf.s1),
         ("s2", conf.s2),
-        ("h1", conf.h1),
-        ("h2", conf.h2),
-        ("h3", conf.h3),
-        ("h4", conf.h4),
+        ("s3", conf.s3),
+        ("s4", conf.s4),
     ] {
         if let Some(value) = value {
             out.insert(key.into(), Value::from(value));
+        }
+    }
+    for (key, value) in [
+        ("i1", &conf.i1),
+        ("i2", &conf.i2),
+        ("i3", &conf.i3),
+        ("i4", &conf.i4),
+        ("i5", &conf.i5),
+        ("persistent_keepalive", &conf.persistent_keepalive),
+        ("h1", &conf.h1),
+        ("h2", &conf.h2),
+        ("h3", &conf.h3),
+        ("h4", &conf.h4),
+        ("header_protection_key", &conf.header_protection_key),
+        ("content_padding_addition", &conf.content_padding_addition),
+        ("rekey_after_time", &conf.rekey_after_time),
+        ("rekey_timeout", &conf.rekey_timeout),
+        ("reject_after_time", &conf.reject_after_time),
+        ("keepalive_timeout", &conf.keepalive_timeout),
+        ("max_handshake_attempts", &conf.max_handshake_attempts),
+        ("random_trailers", &conf.random_trailers),
+        ("disable_cookies", &conf.disable_cookies),
+    ] {
+        if let Some(value) = value {
+            out.insert(key.into(), Value::String(value.clone()));
         }
     }
     serde_json::to_string(&out).map_err(|_| ConfError::BadValue("render"))

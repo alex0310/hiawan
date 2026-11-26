@@ -6,7 +6,6 @@
 use hiawan_core::compile::{self, CompileError};
 use hiawan_core::plan::{CompilePlan, PlanAction};
 use hiawan_core::spec::{self, SpecError};
-use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -72,48 +71,7 @@ pub struct FptnPluginConfig {
     pub exclude_tunnel_networks: Vec<String>,
 }
 
-/// Конфиг короткоживущего конфигуратора `plugin-awg`. Ключи совпадают с
-/// `ROOT_KEYS` плагина: лишние поля он отвергает, секреты идут только в файл 0600.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct AwgPluginConfig {
-    #[serde(skip_serializing)]
-    pub output_name: String,
-    pub iface: String,
-    pub driver: String,
-    pub private_key: String,
-    pub peer_public_key: String,
-    pub endpoint: String,
-    pub address: Vec<String>,
-    pub allowed_ips: Vec<String>,
-    pub dns: Vec<String>,
-    pub mtu: u16,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub listen_port: Option<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fwmark: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub table: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub persistent_keepalive: Option<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub jc: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub jmin: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub jmax: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub s1: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub s2: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub h1: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub h2: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub h3: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub h4: Option<u32>,
-}
+pub use crate::awg_config::{extract_awg_config, AwgPluginConfig};
 
 impl FptnPluginConfig {
     pub fn fwmark(&self) -> u32 {
@@ -229,38 +187,6 @@ pub fn extract_fptn_configs(spec: &hiawan_core::model::Spec) -> Vec<FptnPluginCo
         next_route_id = next_route_id.saturating_add(1);
     }
     out
-}
-
-/// Извлечь единственный awg-output в конфиг конфигуратора.
-pub fn extract_awg_config(spec: &hiawan_core::model::Spec) -> Option<AwgPluginConfig> {
-    let (name, output) = spec.outputs.iter().find(|(_, o)| {
-        o.kind == hiawan_core::model::OutputKind::Plugin && o.plugin.as_deref() == Some("awg")
-    })?;
-    Some(AwgPluginConfig {
-        output_name: name.clone(),
-        iface: output.iface.clone().unwrap_or_default(),
-        driver: output.driver.clone().unwrap_or_default(),
-        private_key: output.private_key.clone().unwrap_or_default(),
-        peer_public_key: output.peer_public_key.clone().unwrap_or_default(),
-        endpoint: output.endpoint.clone().unwrap_or_default(),
-        address: output.address.clone(),
-        allowed_ips: output.allowed_ips.clone(),
-        dns: output.dns.clone(),
-        mtu: output.mtu.unwrap_or(1280),
-        listen_port: output.listen_port,
-        fwmark: output.fwmark,
-        table: output.table,
-        persistent_keepalive: output.persistent_keepalive,
-        jc: output.jc,
-        jmin: output.jmin,
-        jmax: output.jmax,
-        s1: output.s1,
-        s2: output.s2,
-        h1: output.h1,
-        h2: output.h2,
-        h3: output.h3,
-        h4: output.h4,
-    })
 }
 
 /// Путь к исполняемому файлу плагина по строгому соглашению.

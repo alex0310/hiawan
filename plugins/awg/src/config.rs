@@ -8,6 +8,9 @@ use std::net::IpAddr;
 use std::string::{String, ToString};
 use std::vec::Vec;
 
+use crate::config31;
+pub(crate) use crate::config31::{opt_str, render_config, valid_padding};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Driver {
     AmneziaWG,
@@ -52,16 +55,32 @@ pub struct AwgConfig {
     pub listen_port: Option<u16>,
     pub fwmark: Option<u32>,
     pub table: Option<u32>,
-    pub persistent_keepalive: Option<u16>,
+    pub persistent_keepalive: Option<String>,
     pub jc: Option<i64>,
     pub jmin: Option<i64>,
     pub jmax: Option<i64>,
     pub s1: Option<i64>,
     pub s2: Option<i64>,
-    pub h1: Option<i64>,
-    pub h2: Option<i64>,
-    pub h3: Option<i64>,
-    pub h4: Option<i64>,
+    pub h1: Option<String>,
+    pub h2: Option<String>,
+    pub h3: Option<String>,
+    pub h4: Option<String>,
+    pub s3: Option<i64>,
+    pub s4: Option<i64>,
+    pub i1: Option<String>,
+    pub i2: Option<String>,
+    pub i3: Option<String>,
+    pub i4: Option<String>,
+    pub i5: Option<String>,
+    pub header_protection_key: Option<String>,
+    pub content_padding_addition: Option<String>,
+    pub rekey_after_time: Option<String>,
+    pub rekey_timeout: Option<String>,
+    pub reject_after_time: Option<String>,
+    pub keepalive_timeout: Option<String>,
+    pub max_handshake_attempts: Option<String>,
+    pub random_trailers: Option<String>,
+    pub disable_cookies: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,7 +127,16 @@ const ROOT_KEYS: &[&str] = &[
     "h2",
     "h3",
     "h4",
+    "s3",
+    "s4",
+    "i1",
+    "i2",
+    "i3",
+    "i4",
+    "i5",
 ];
+
+const ROOT_KEYS_31: &[&str] = crate::config31::KEYS;
 
 fn req_str(v: &JVal, key: &'static str) -> Result<String, ConfigError> {
     v.get(key)
@@ -154,7 +182,7 @@ fn valid_iface(s: &str) -> bool {
 }
 
 /// WG-ключ: ровно 32 байт в standard base64 (44 символа, один `=` в конце).
-fn valid_key(s: &str) -> bool {
+pub(crate) fn valid_key(s: &str) -> bool {
     let b = s.as_bytes();
     if b.len() != 44 || b[43] != b'=' {
         return false;
@@ -236,7 +264,7 @@ pub fn parse_config(v: &JVal) -> Result<AwgConfig, ConfigError> {
     }
     if let JVal::Obj(items) = v {
         for (key, _) in items {
-            if !ROOT_KEYS.contains(&key.as_str()) {
+            if !ROOT_KEYS.contains(&key.as_str()) && !ROOT_KEYS_31.contains(&key.as_str()) {
                 return Err(ConfigError::UnknownKey(key.clone()));
             }
         }
@@ -277,23 +305,42 @@ pub fn parse_config(v: &JVal) -> Result<AwgConfig, ConfigError> {
     let listen_port = opt_u16_in(v, "listen_port", 1, 65535)?;
     let fwmark = opt_u32(v, "fwmark")?;
     let table = opt_u32(v, "table")?;
-    let persistent_keepalive = opt_u16_in(v, "persistent_keepalive", 0, 65535)?;
+    let persistent_keepalive = config31::opt_keepalive(v, "persistent_keepalive")?;
 
     let jc = opt_i64(v, "jc")?;
     let jmin = opt_i64(v, "jmin")?;
     let jmax = opt_i64(v, "jmax")?;
     let s1 = opt_i64(v, "s1")?;
     let s2 = opt_i64(v, "s2")?;
-    let h1 = opt_i64(v, "h1")?;
-    let h2 = opt_i64(v, "h2")?;
-    let h3 = opt_i64(v, "h3")?;
-    let h4 = opt_i64(v, "h4")?;
+    let hmax = u64::from(u32::MAX);
+    let h1 = config31::opt_range(v, "h1", hmax)?;
+    let h2 = config31::opt_range(v, "h2", hmax)?;
+    let h3 = config31::opt_range(v, "h3", hmax)?;
+    let h4 = config31::opt_range(v, "h4", hmax)?;
+    let s3 = opt_i64(v, "s3")?;
+    let s4 = opt_i64(v, "s4")?;
+    let i1 = opt_str(v, "i1")?;
+    let i2 = opt_str(v, "i2")?;
+    let i3 = opt_str(v, "i3")?;
+    let i4 = opt_str(v, "i4")?;
+    let i5 = opt_str(v, "i5")?;
+    let header_protection_key = opt_str(v, "header_protection_key")?;
+    let content_padding_addition = config31::opt_range(v, "content_padding_addition", 65535)?;
+    let rekey_after_time = config31::opt_range(v, "rekey_after_time", 65535)?;
+    let rekey_timeout = config31::opt_range(v, "rekey_timeout", 65535)?;
+    let reject_after_time = config31::opt_range(v, "reject_after_time", 65535)?;
+    let keepalive_timeout = config31::opt_range(v, "keepalive_timeout", 65535)?;
+    let max_handshake_attempts = config31::opt_range(v, "max_handshake_attempts", 65535)?;
+    let random_trailers = config31::opt_bool(v, "random_trailers")?;
+    let disable_cookies = config31::opt_bool(v, "disable_cookies")?;
     for (key, value) in [
         ("jc", jc),
         ("jmin", jmin),
         ("jmax", jmax),
         ("s1", s1),
         ("s2", s2),
+        ("s3", s3),
+        ("s4", s4),
     ] {
         if let Some(n) = value {
             if !(0..=65535).contains(&n) {
@@ -301,23 +348,20 @@ pub fn parse_config(v: &JVal) -> Result<AwgConfig, ConfigError> {
             }
         }
     }
-    // H1..H4 в AmneziaWG — 32-битные хеш-константы, а не uint16.
-    for (key, value) in [("h1", h1), ("h2", h2), ("h3", h3), ("h4", h4)] {
-        if let Some(n) = value {
-            if !(0..=u32::MAX as i64).contains(&n) {
+    for (key, value) in [
+        ("i1", i1.as_deref()),
+        ("i2", i2.as_deref()),
+        ("i3", i3.as_deref()),
+        ("i4", i4.as_deref()),
+        ("i5", i5.as_deref()),
+    ] {
+        if let Some(value) = value {
+            if !valid_padding(value) {
                 return Err(ConfigError::BadValue(key));
             }
         }
     }
-    if driver == Driver::WireGuard
-        && [jc, jmin, jmax, s1, s2, h1, h2, h3, h4]
-            .iter()
-            .any(|x| x.is_some())
-    {
-        return Err(ConfigError::BadValue("driver"));
-    }
-
-    Ok(AwgConfig {
+    let cfg = AwgConfig {
         iface,
         driver,
         private_key,
@@ -340,55 +384,25 @@ pub fn parse_config(v: &JVal) -> Result<AwgConfig, ConfigError> {
         h2,
         h3,
         h4,
-    })
-}
-
-/// Формат, понятный `awg setconf`/`wg setconf`; H1..H4 — peer-level.
-pub fn render_config(c: &AwgConfig) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::new();
-    let _ = writeln!(out, "[Interface]");
-    let _ = writeln!(out, "PrivateKey = {}", c.private_key);
-    let _ = writeln!(out, "Address = {}", c.address.join(", "));
-    let _ = writeln!(out, "DNS = {}", c.dns.join(", "));
-    let _ = writeln!(out, "MTU = {}", c.mtu);
-    if let Some(p) = c.listen_port {
-        let _ = writeln!(out, "ListenPort = {p}");
-    }
-    if let Some(m) = c.fwmark {
-        let _ = writeln!(out, "FwMark = {m}");
-    }
-    if let Some(t) = c.table {
-        let _ = writeln!(out, "Table = {t}");
-    }
-    if c.driver == Driver::AmneziaWG {
-        for (name, value) in [
-            ("Jc", c.jc),
-            ("Jmin", c.jmin),
-            ("Jmax", c.jmax),
-            ("S1", c.s1),
-            ("S2", c.s2),
-        ] {
-            if let Some(n) = value {
-                let _ = writeln!(out, "{name} = {n}");
-            }
-        }
-    }
-    let _ = writeln!(out, "\n[Peer]");
-    let _ = writeln!(out, "PublicKey = {}", c.peer_public_key);
-    let _ = writeln!(out, "Endpoint = {}", c.endpoint);
-    let _ = writeln!(out, "AllowedIPs = {}", c.allowed_ips.join(", "));
-    if let Some(k) = c.persistent_keepalive {
-        let _ = writeln!(out, "PersistentKeepalive = {k}");
-    }
-    if c.driver == Driver::AmneziaWG {
-        for (name, value) in [("H1", c.h1), ("H2", c.h2), ("H3", c.h3), ("H4", c.h4)] {
-            if let Some(n) = value {
-                let _ = writeln!(out, "{name} = {n}");
-            }
-        }
-    }
-    out
+        s3,
+        s4,
+        i1,
+        i2,
+        i3,
+        i4,
+        i5,
+        header_protection_key,
+        content_padding_addition,
+        rekey_after_time,
+        rekey_timeout,
+        reject_after_time,
+        keepalive_timeout,
+        max_handshake_attempts,
+        random_trailers,
+        disable_cookies,
+    };
+    config31::check(&cfg)?;
+    Ok(cfg)
 }
 
 #[cfg(test)]

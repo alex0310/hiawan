@@ -4,6 +4,7 @@
 //! только std и hiawan-plugin-sdk; внешние команды — `ip`/`awg`/`wg` из OpenWrt.
 
 pub mod config;
+pub(crate) mod config31;
 pub mod rpc;
 pub mod runner;
 

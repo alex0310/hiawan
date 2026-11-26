@@ -1,7 +1,10 @@
 use super::*;
 use hiawan_core::dns_cache::IpAddr;
 use hiawan_core::engine::{EngineAction, EngineEvent, FiveTuple, SteerEngine};
+use hiawan_steerd::peercred::{DenyLimiter, PeerPolicy};
 use std::fs;
+use std::io::{Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
 
 fn tmp_scfg(name: &str, text: &str) -> (SupervisorConfig, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("hiawan-warp-{name}-{}", std::process::id()));
@@ -20,6 +23,59 @@ fn tmp_scfg(name: &str, text: &str) -> (SupervisorConfig, std::path::PathBuf) {
         },
         dir,
     )
+}
+
+#[test]
+fn ctl_rejects_oversized_frame_without_draining_body() {
+    let dir = std::env::temp_dir().join("hiawan-ctl-frame-test");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("ctl.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut client = UnixStream::connect(&path).unwrap();
+    client
+        .write_all(&vec![b'x'; hiawan_steerd::control::MAX_CONTROL_FRAME + 64])
+        .unwrap();
+    client
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .unwrap();
+
+    let mut sup = PluginSupervisor::new();
+    let mut ring = LogRing::new(4 * hiawan_core::logbuf::LOG_SLOT_SIZE).unwrap();
+    let mut engine = SteerEngine::new();
+    let mut warp = WarpRuntime::default();
+    let mut limiter = DenyLimiter::default();
+    let policy = PeerPolicy::new(vec![unsafe { libc::getuid() }], vec![]);
+    let scfg = SupervisorConfig {
+        spec_path: dir.join("spec.json").to_string_lossy().into_owned(),
+        ctl_socket: path.to_string_lossy().into_owned(),
+        dns_socket: String::new(),
+        allow_unsigned_plugins: false,
+        require_manifests: false,
+        require_manifest_signatures: false,
+    };
+    handle_ctl(&mut CtlContext {
+        listener: &listener,
+        engine: &mut engine,
+        ring: &mut ring,
+        genl_ready: false,
+        metrics_listen: "127.0.0.1:9842",
+        peer_policy: &policy,
+        deny_limiter: &mut limiter,
+        supervisor: &mut sup,
+        scfg: &scfg,
+        warp: &mut warp,
+    });
+
+    let mut reply = [0u8; 512];
+    let n = client.read(&mut reply).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&reply[..n]).unwrap();
+    assert!(value["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("слишком большой"));
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

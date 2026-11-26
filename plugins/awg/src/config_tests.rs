@@ -26,7 +26,7 @@ fn parses_full_awg_config() {
     assert_eq!(c.allowed_ips, vec!["0.0.0.0/0", "::/0"]);
     assert_eq!(c.mtu, 1280);
     assert_eq!(c.jc, Some(4));
-    assert_eq!(c.h1, Some(123456));
+    assert_eq!(c.h1.as_deref(), Some("123456"));
     assert_eq!(c.s1, Some(0));
     assert_eq!(c.listen_port, None);
     assert_eq!(c.fwmark, None);
@@ -194,6 +194,206 @@ fn renders_optional_fields() {
     assert!(out.contains("FwMark = 65536\n"));
     assert!(out.contains("Table = 101\n"));
     assert!(out.contains("PersistentKeepalive = 25\n"));
+}
+
+#[test]
+fn parses_and_renders_awg_3_1_padding() {
+    let text = base().replace(
+        "\"s1\":0",
+        "\"s1\":0,\"s3\":1,\"s4\":2,\"i1\":\"<b 0x00ff>\",\"i2\":\"<b 0xdeadbeef>\"",
+    );
+    let c = parse(&text).unwrap();
+    assert_eq!(c.s3, Some(1));
+    assert_eq!(c.s4, Some(2));
+    assert_eq!(c.i1.as_deref(), Some("<b 0x00ff>"));
+    assert_eq!(c.i2.as_deref(), Some("<b 0xdeadbeef>"));
+    assert_eq!(c.i3, None);
+
+    let rendered = render_config(&c);
+    assert!(rendered.contains("S3 = 1\n"));
+    assert!(rendered.contains("S4 = 2\n"));
+    assert!(rendered.contains("I1 = <b 0x00ff>\n"));
+    assert!(rendered.contains("I2 = <b 0xdeadbeef>\n"));
+    assert!(rendered.find("I1 =").unwrap() < rendered.find("[Peer]").unwrap());
+    assert!(!rendered.contains("I3 ="));
+    assert!(!rendered.contains("I4 ="));
+    assert!(!rendered.contains("I5 ="));
+}
+
+#[test]
+fn rejects_bad_padding_and_wireguard_3_x_fields() {
+    assert!(valid_padding("<b 0x00ff>"));
+    for bad in ["", "<b 0x>", "<i 0x00ff>", "<b 0x00gg>", "00ff"] {
+        assert!(!valid_padding(bad), "{bad}");
+    }
+    assert!(!valid_padding(&format!("<b 0x{}>", "ab".repeat(2049))));
+
+    for (old, new, expected) in [
+        (
+            "\"s1\":0",
+            "\"s1\":0,\"s3\":65536",
+            ConfigError::BadValue("s3"),
+        ),
+        (
+            "\"s1\":0",
+            "\"s1\":0,\"i1\":\"bad\"",
+            ConfigError::BadValue("i1"),
+        ),
+        ("\"s1\":0", "\"s1\":0,\"i2\":42", ConfigError::Type("i2")),
+    ] {
+        assert_eq!(parse(&base().replace(old, new)).unwrap_err(), expected);
+    }
+    let wg = base()
+        .replace("amneziawg", "wireguard")
+        .replace(",\"jc\":4,\"jmin\":50,\"h1\":123456,\"s1\":0", "");
+    for extra in ["\"s3\":1", "\"i1\":\"<b 0x00ff>\""] {
+        let text = wg.replace("\"mtu\":1280", &format!("\"mtu\":1280,{extra}"));
+        assert!(matches!(
+            parse(&text).unwrap_err(),
+            ConfigError::BadValue("driver")
+        ));
+    }
+}
+
+fn base31() -> String {
+    base()
+        .replace("\"h1\":123456,", "")
+        .replace(
+            "\"s1\":0",
+            "\"s1\":12,\"s2\":12,\"s3\":12,\"s4\":12,\"h1\":\"1-4\",\"h2\":\"5-8\",\
+         \"h3\":\"9-12\",\"h4\":\"13-16\",\"header_protection_key\":\"KEY31\",\
+         \"content_padding_addition\":\"1-2\",\"rekey_after_time\":30,\
+         \"rekey_timeout\":\"5-10\",\"reject_after_time\":300,\"keepalive_timeout\":20,\
+         \"max_handshake_attempts\":3,\"random_trailers\":\"ON\",\"disable_cookies\":0,\
+         \"persistent_keepalive\":\"20-30\"",
+        )
+        .replace("KEY31", KEY)
+}
+
+#[test]
+fn parses_and_renders_awg_31_fields() {
+    let c = parse(&base31()).unwrap();
+    assert_eq!(c.header_protection_key.as_deref(), Some(KEY));
+    assert_eq!(c.h1.as_deref(), Some("1-4"));
+    assert_eq!(c.h4.as_deref(), Some("13-16"));
+    assert_eq!(c.content_padding_addition.as_deref(), Some("1-2"));
+    assert_eq!(c.rekey_after_time.as_deref(), Some("30"));
+    assert_eq!(c.rekey_timeout.as_deref(), Some("5-10"));
+    assert_eq!(c.reject_after_time.as_deref(), Some("300"));
+    assert_eq!(c.keepalive_timeout.as_deref(), Some("20"));
+    assert_eq!(c.max_handshake_attempts.as_deref(), Some("3"));
+    assert_eq!(c.random_trailers.as_deref(), Some("on"));
+    assert_eq!(c.disable_cookies.as_deref(), Some("off"));
+    assert_eq!(c.persistent_keepalive.as_deref(), Some("20-30"));
+
+    let rendered = render_config(&c);
+    let peer = rendered.find("[Peer]").unwrap();
+    for line in [
+        "H1 = 1-4\n",
+        "H4 = 13-16\n",
+        &format!("HeaderProtectionKey = {KEY}\n"),
+        "ContentPaddingAddition = 1-2\n",
+        "RekeyAfterTime = 30\n",
+        "RekeyTimeout = 5-10\n",
+        "RejectAfterTime = 300\n",
+        "KeepaliveTimeout = 20\n",
+        "MaxHandshakeAttempts = 3\n",
+        "RandomTrailers = on\n",
+        "DisableCookies = off\n",
+    ] {
+        assert!(rendered.contains(line), "{line}");
+        assert!(rendered.find(line).unwrap() < peer, "{line}");
+    }
+    assert!(rendered[peer..].contains("PersistentKeepalive = 20-30\n"));
+}
+
+#[test]
+fn normalizes_keepalive_off_and_boolean_numbers() {
+    let relaxed = base31()
+        .replace(
+            "\"persistent_keepalive\":\"20-30\"",
+            "\"persistent_keepalive\":\"OFF\"",
+        )
+        .replace("\"random_trailers\":\"ON\"", "\"random_trailers\":2")
+        .replace("\"disable_cookies\":0", "\"disable_cookies\":\"off\"");
+    let c = parse(&relaxed).unwrap();
+    assert_eq!(c.persistent_keepalive.as_deref(), Some("off"));
+    assert_eq!(c.random_trailers.as_deref(), Some("on"));
+    assert_eq!(c.disable_cookies.as_deref(), Some("off"));
+    assert!(render_config(&c).contains("PersistentKeepalive = off\n"));
+
+    // Для обычного WireGuard `off` допустим, но не диапазон и не булевы 3.1.
+    let wg = base().replace("amneziawg", "wireguard").replace(
+        ",\"jc\":4,\"jmin\":50,\"h1\":123456,\"s1\":0",
+        ",\"persistent_keepalive\":\"off\"",
+    );
+    assert_eq!(
+        parse(&wg).unwrap().persistent_keepalive.as_deref(),
+        Some("off")
+    );
+    assert_eq!(
+        parse(&wg.replace("\"off\"", "\"20-30\"")).unwrap_err(),
+        ConfigError::BadValue("driver")
+    );
+    assert_eq!(
+        parse(&wg.replace("\"mtu\":1280", "\"mtu\":1280,\"disable_cookies\":0")).unwrap_err(),
+        ConfigError::BadValue("driver")
+    );
+}
+
+#[test]
+fn rejects_invalid_awg_31_fields() {
+    let cases: &[(&str, &str, ConfigError)] = &[
+        (
+            "\"h1\":\"1-4\"",
+            "\"h1\":\"7-9\"",
+            ConfigError::BadValue("h1"),
+        ),
+        (
+            "\"h1\":\"1-4\"",
+            "\"h1\":\"4294967296\"",
+            ConfigError::BadValue("h1"),
+        ),
+        (
+            &format!("\"header_protection_key\":\"{KEY}\""),
+            "\"header_protection_key\":\"short\"",
+            ConfigError::BadValue("header_protection_key"),
+        ),
+        ("\"s1\":12", "\"s1\":11", ConfigError::BadValue("s1")),
+        (
+            "\"content_padding_addition\":\"1-2\"",
+            "\"content_padding_addition\":\"65536\"",
+            ConfigError::BadValue("content_padding_addition"),
+        ),
+        (
+            "\"rekey_timeout\":\"5-10\"",
+            "\"rekey_timeout\":\"10-5\"",
+            ConfigError::BadValue("rekey_timeout"),
+        ),
+        (
+            "\"random_trailers\":\"ON\"",
+            "\"random_trailers\":\"maybe\"",
+            ConfigError::BadValue("random_trailers"),
+        ),
+        (
+            "\"persistent_keepalive\":\"20-30\"",
+            "\"persistent_keepalive\":\"bad\"",
+            ConfigError::BadValue("persistent_keepalive"),
+        ),
+        (
+            "\"persistent_keepalive\":\"20-30\"",
+            "\"persistent_keepalive\":-1",
+            ConfigError::Type("persistent_keepalive"),
+        ),
+        (
+            "\"mtu\":1280",
+            "\"mtu\":1280,\"unknown_31\":1",
+            ConfigError::UnknownKey("unknown_31".to_string()),
+        ),
+    ];
+    for (old, new, expected) in cases {
+        assert_eq!(parse(&base31().replace(old, new)).unwrap_err(), *expected);
+    }
 }
 
 #[test]

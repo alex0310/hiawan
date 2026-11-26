@@ -325,11 +325,17 @@ fn awg_output_is_parsed_and_changes_generation() {
     assert_eq!(out.iface.as_deref(), Some("awg0"));
     assert_eq!(out.driver.as_deref(), Some("amneziawg"));
     assert_eq!(out.jc, Some(4));
-    assert_eq!(out.h1, Some(123456));
+    assert_eq!(out.h1.as_deref(), Some("123456"));
     assert_eq!(out.s1, Some(0));
     let before = crate::compile::generation_for(&spec);
     let changed = parse_spec(&text.replace("\"jc\": 4", "\"jc\": 5")).unwrap();
     assert_ne!(before, crate::compile::generation_for(&changed));
+    let padded =
+        parse_spec(&text.replace("\"s1\": 0", "\"s1\": 0, \"s3\": 1, \"i1\": \"<b 0x00ff>\""))
+            .unwrap();
+    assert_eq!(padded.outputs["awg"].s3, Some(1));
+    assert_eq!(padded.outputs["awg"].i1.as_deref(), Some("<b 0x00ff>"));
+    assert_ne!(before, crate::compile::generation_for(&padded));
 }
 
 #[test]
@@ -373,6 +379,8 @@ fn awg_output_rejects_bad_values() {
         ),
         ("\"mtu\": 1280", "\"mtu\": 1279", "mtu"),
         ("\"jc\": 4", "\"jc\": 65536", "jc"),
+        ("\"s1\": 0", "\"s1\": 0, \"s3\": 65536", "s3"),
+        ("\"s1\": 0", "\"s1\": 0, \"i1\": \"<b 0xzz>\"", "i1"),
     ] {
         let text = base.replace(old, new);
         let err = parse_spec(&text).unwrap_err();
@@ -385,6 +393,14 @@ fn awg_output_rejects_bad_values() {
         .contains("listen_port"));
     let wg = base.replace("\"driver\": \"amneziawg\"", "\"driver\": \"wireguard\"");
     assert!(parse_spec(&wg).unwrap_err().message.contains("wireguard"));
+    let wg_clean = wg.replace(
+        "\"mtu\": 1280,\n      \"jc\": 4, \"jmin\": 50, \"h1\": 123456, \"s1\": 0",
+        "\"mtu\": 1280",
+    );
+    let wg31 = wg_clean.replace("\"mtu\": 1280", "\"mtu\": 1280, \"s3\": 1");
+    assert!(parse_spec(&wg31).unwrap_err().message.contains("s3"));
+    let wg_pad = wg_clean.replace("\"mtu\": 1280", "\"mtu\": 1280, \"i1\": \"<b 0x00ff>\"");
+    assert!(parse_spec(&wg_pad).unwrap_err().message.contains("i1"));
 }
 
 #[test]

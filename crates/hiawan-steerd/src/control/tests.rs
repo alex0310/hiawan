@@ -2,6 +2,7 @@
 
 use super::*;
 use hiawan_core::logbuf::{LogLevel, LogRing};
+use std::io::Cursor;
 
 fn ring() -> LogRing {
     let mut r = LogRing::new(4 * hiawan_core::logbuf::LOG_SLOT_SIZE).unwrap();
@@ -79,6 +80,46 @@ fn rejects_bad_frames() {
     ] {
         assert_eq!(parse_request(body), Err(ControlError::BadParams));
     }
+}
+
+#[test]
+fn bounded_line_read_stops_at_newline_and_limit() {
+    let mut cursor = Cursor::new(b"{\"method\":\"status\"}\nextra".to_vec());
+    let line = read_bounded_line(&mut cursor, 64).unwrap().unwrap();
+    assert_eq!(line, r#"{"method":"status"}"#);
+    assert_eq!(cursor.position(), 20);
+
+    let mut cursor = Cursor::new(vec![b'x'; 16]);
+    assert_eq!(
+        read_bounded_line(&mut cursor, 5),
+        Err(ControlError::TooLong(6))
+    );
+    // Ограничение reads: после отказа из сокета прочитано не больше limit+1 байт.
+    assert_eq!(cursor.position(), 6);
+}
+
+#[test]
+fn bounded_line_read_handles_eof_and_bad_utf8() {
+    let mut cursor = Cursor::new(Vec::new());
+    assert_eq!(read_bounded_line(&mut cursor, 8).unwrap(), None);
+
+    let mut cursor = Cursor::new(vec![b'x'; 4]);
+    assert_eq!(
+        read_bounded_line(&mut cursor, 8).unwrap().as_deref(),
+        Some("xxxx")
+    );
+
+    let mut cursor = Cursor::new(vec![0xff, b'\n']);
+    assert_eq!(
+        read_bounded_line(&mut cursor, 8),
+        Err(ControlError::BadJson)
+    );
+
+    let mut cursor = Cursor::new(vec![b'x'; 8]);
+    assert_eq!(
+        read_bounded_line(&mut cursor, 8).unwrap().as_deref(),
+        Some("xxxxxxxx")
+    );
 }
 
 #[test]

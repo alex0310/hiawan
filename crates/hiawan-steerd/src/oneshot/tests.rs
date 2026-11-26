@@ -53,10 +53,26 @@ fn awg_config(iface: &str, jc: u32) -> AwgPluginConfig {
         jmax: None,
         s1: None,
         s2: None,
+        s3: None,
+        s4: None,
         h1: None,
         h2: None,
         h3: None,
         h4: None,
+        i1: None,
+        i2: None,
+        i3: None,
+        i4: None,
+        i5: None,
+        header_protection_key: None,
+        content_padding_addition: None,
+        rekey_after_time: None,
+        rekey_timeout: None,
+        reject_after_time: None,
+        keepalive_timeout: None,
+        max_handshake_attempts: None,
+        random_trailers: None,
+        disable_cookies: None,
     }
 }
 
@@ -168,6 +184,74 @@ fn run_bootstrap_writes_0600_config_and_starts_once() {
     let text = fs::read_to_string(&config).unwrap();
     assert_eq!(text, r#"{"down":"awg0"}"#);
     assert!(logs.iter().any(|m| m.contains("one-shot down (exit 0)")));
+}
+
+#[test]
+fn awg_31_fields_reach_the_one_shot_config_file() {
+    let text = format!(
+        r#"{{
+      "version": 2,
+      "lan": {{ "devices": ["br-lan"] }},
+      "outputs": {{
+        "direct": {{ "kind": "direct" }},
+        "awg": {{
+          "kind": "plugin", "plugin": "awg", "iface": "awg0", "driver": "amneziawg",
+          "private_key": "{KEY}", "peer_public_key": "{PEER}",
+          "endpoint": "example.org:51820", "address": ["10.7.0.2/32"],
+          "allowed_ips": ["0.0.0.0/0"], "dns": ["1.1.1.1"], "mtu": 1280,
+          "jc": 4, "jmin": 50, "jmax": 100, "s1": 12, "s2": 12, "s3": 12, "s4": 12,
+          "h1": "1-4", "h2": "5-8", "h3": "9-12", "h4": "13-16",
+          "i1": "<b 0x00ff>", "i2": "<b 0xdeadbeef>",
+          "header_protection_key": "{PEER}", "content_padding_addition": "1-2",
+          "rekey_after_time": 30, "rekey_timeout": "5-10", "reject_after_time": 300,
+          "keepalive_timeout": 20, "max_handshake_attempts": 3,
+          "random_trailers": "on", "disable_cookies": "off",
+          "persistent_keepalive": "20-30"
+        }}
+      }},
+      "rules": [{{ "name": "r", "out": "direct" }}]
+    }}"#
+    );
+    let spec = hiawan_core::spec::parse_spec(&text).unwrap();
+    let awg = crate::plugins::extract_awg_config(&spec).unwrap();
+    assert_eq!(awg.output_name, "awg");
+    assert_eq!(awg.h1.as_deref(), Some("1-4"));
+    assert_eq!(awg.header_protection_key.as_deref(), Some(PEER));
+    assert_eq!(awg.content_padding_addition.as_deref(), Some("1-2"));
+    assert_eq!(awg.rekey_after_time.as_deref(), Some("30"));
+    assert_eq!(awg.rekey_timeout.as_deref(), Some("5-10"));
+    assert_eq!(awg.reject_after_time.as_deref(), Some("300"));
+    assert_eq!(awg.keepalive_timeout.as_deref(), Some("20"));
+    assert_eq!(awg.max_handshake_attempts.as_deref(), Some("3"));
+    assert_eq!(awg.random_trailers.as_deref(), Some("on"));
+    assert_eq!(awg.disable_cookies.as_deref(), Some("off"));
+    assert_eq!(awg.persistent_keepalive.as_deref(), Some("20-30"));
+
+    let dir = tmpdir("awg31");
+    let mut logs = Vec::new();
+    assert!(run_bootstrap(
+        &dir,
+        &AwgBootstrap::Up(Box::new(awg)),
+        &cfg(true),
+        &MockExecutor::ok(),
+        &mut |m| logs.push(m.to_string())
+    ));
+    let config = dir.join("awg").join("config.json");
+    assert_eq!(
+        fs::metadata(&config).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+    assert_eq!(value["h4"], "13-16");
+    assert_eq!(value["header_protection_key"], PEER);
+    assert_eq!(value["content_padding_addition"], "1-2");
+    assert_eq!(value["rekey_timeout"], "5-10");
+    assert_eq!(value["random_trailers"], "on");
+    assert_eq!(value["disable_cookies"], "off");
+    assert_eq!(value["persistent_keepalive"], "20-30");
+    assert!(value.get("output_name").is_none());
+    assert!(logs.iter().all(|m| !m.contains(KEY) && !m.contains(PEER)));
 }
 
 #[test]

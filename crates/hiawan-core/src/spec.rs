@@ -1,7 +1,7 @@
 //! Строгий разбор спеки: синтаксис (serde_json) + семантика (ссылки, имена,
 //! допустимость полей). Одна ответственность — превратить текст в валидный `Spec`.
 
-use crate::model::{Name, Output, OutputKind, Spec, AWG_FIELDS};
+use crate::model::{Name, Output, OutputKind, Spec};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -68,7 +68,7 @@ pub fn parse_spec(input: &str) -> Result<Spec, SpecError> {
     Ok(spec)
 }
 
-fn semantic(input: &str, key: &str, message: impl Into<String>) -> SpecError {
+pub(crate) fn semantic(input: &str, key: &str, message: impl Into<String>) -> SpecError {
     let (line, column) = position_of(input, key);
     SpecError::new(line, column, message)
 }
@@ -202,124 +202,6 @@ pub fn valid_iface_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
-fn check_awg_output(input: &str, name: &Name, output: &Output) -> Result<(), SpecError> {
-    for (key, present) in [
-        ("iface", output.iface.is_some()),
-        ("driver", output.driver.is_some()),
-        ("private_key", output.private_key.is_some()),
-        ("peer_public_key", output.peer_public_key.is_some()),
-        ("endpoint", output.endpoint.is_some()),
-        ("mtu", output.mtu.is_some()),
-    ] {
-        if !present {
-            return Err(semantic(
-                input,
-                key,
-                format!("output '{name}': awg требует '{key}'"),
-            ));
-        }
-    }
-    for (key, list) in [
-        ("address", &output.address),
-        ("allowed_ips", &output.allowed_ips),
-        ("dns", &output.dns),
-    ] {
-        if list.is_empty() {
-            return Err(semantic(
-                input,
-                key,
-                format!("output '{name}': awg требует непустой '{key}'"),
-            ));
-        }
-    }
-    let driver = output.driver.as_deref().unwrap_or("");
-    if driver != "amneziawg" && driver != "wireguard" {
-        return Err(semantic(
-            input,
-            "driver",
-            format!("output '{name}': awg driver должен быть amneziawg или wireguard"),
-        ));
-    }
-    let iface = output.iface.as_deref().unwrap_or("");
-    if !valid_iface_name(iface) {
-        return Err(semantic(
-            input,
-            "iface",
-            format!("output '{name}': некорректное имя интерфейса '{iface}'"),
-        ));
-    }
-    for (key, value) in [
-        ("private_key", output.private_key.as_deref()),
-        ("peer_public_key", output.peer_public_key.as_deref()),
-    ] {
-        if !value.is_some_and(valid_wg_key) {
-            return Err(semantic(
-                input,
-                key,
-                format!("output '{name}': '{key}' должен быть 32-байтовым base64-ключом"),
-            ));
-        }
-    }
-    if output.endpoint.as_deref().unwrap_or("").is_empty() {
-        return Err(semantic(
-            input,
-            "endpoint",
-            format!("output '{name}': endpoint не может быть пустым"),
-        ));
-    }
-    let mtu = output.mtu.unwrap_or(0);
-    if !(1280..=1500).contains(&mtu) {
-        return Err(semantic(
-            input,
-            "mtu",
-            format!("output '{name}': awg mtu должен быть 1280..1500"),
-        ));
-    }
-    for (key, value) in [
-        ("listen_port", output.listen_port),
-        ("persistent_keepalive", output.persistent_keepalive),
-    ] {
-        if value.is_some_and(|v| v == 0 && key == "listen_port") {
-            return Err(semantic(
-                input,
-                key,
-                format!("output '{name}': '{key}' должен быть 1..65535"),
-            ));
-        }
-    }
-    for (key, value) in [
-        ("jc", output.jc),
-        ("jmin", output.jmin),
-        ("jmax", output.jmax),
-        ("s1", output.s1),
-        ("s2", output.s2),
-    ] {
-        if value.is_some_and(|v| v > 65535) {
-            return Err(semantic(
-                input,
-                key,
-                format!("output '{name}': '{key}' должен быть 0..65535"),
-            ));
-        }
-    }
-    if driver == "wireguard" {
-        for field in AWG_FIELDS {
-            if matches!(
-                *field,
-                "jc" | "jmin" | "jmax" | "s1" | "s2" | "h1" | "h2" | "h3" | "h4"
-            ) && output.awg_field_present(field)
-            {
-                return Err(semantic(
-                    input,
-                    "driver",
-                    format!("output '{name}': wireguard не поддерживает обфускацию ({field})"),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
 fn check_output(input: &str, name: &Name, output: &Output, spec: &Spec) -> Result<(), SpecError> {
     if let Some(field) = output.unexpected_fields().into_iter().next() {
         return Err(semantic(
@@ -366,7 +248,7 @@ fn check_output(input: &str, name: &Name, output: &Output, spec: &Spec) -> Resul
                 ));
             }
             if plugin == "awg" {
-                check_awg_output(input, name, output)?;
+                crate::awg_validate::check_awg_output(input, name, output)?;
             } else if let Some(field) = output.awg_fields_present().into_iter().next() {
                 return Err(semantic(
                     input,

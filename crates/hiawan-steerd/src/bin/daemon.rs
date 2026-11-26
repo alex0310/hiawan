@@ -13,7 +13,7 @@ use hiawan_core::metrics;
 use hiawan_steerd::config::{parse_config, DaemonConfig};
 use hiawan_steerd::dns_ipc::DnsListener;
 use hiawan_steerd::genl::{GenlClient, PacketEvent, VerdictMsg};
-use hiawan_steerd::peercred::PeerPolicy;
+use hiawan_steerd::peercred::{DenyLimiter, PeerPolicy};
 use hiawan_steerd::supervisor::PluginSupervisor;
 use hiawan_steerd::warp_runtime::WarpRuntime;
 use std::fs;
@@ -307,6 +307,7 @@ pub fn run() -> i32 {
             return 1;
         }
     };
+    let mut ctl_deny = DenyLimiter::default();
     let ctl = match setup_ctl(&cfg.ctl_socket) {
         Ok(l) => l,
         Err(e) => {
@@ -399,6 +400,16 @@ pub fn run() -> i32 {
                     }
                     Err(e) => log(&mut ring, LogLevel::Warn, &format!("dns recv: {e}")),
                 }
+                for cred in dns.take_denied() {
+                    log(
+                        &mut ring,
+                        LogLevel::Warn,
+                        &format!(
+                            "dns denied pid={} uid={} gid={}; body not read",
+                            cred.pid, cred.uid, cred.gid
+                        ),
+                    );
+                }
             } else if fd == cfd {
                 daemon_sup::handle_ctl(&mut daemon_sup::CtlContext {
                     listener: &ctl,
@@ -407,6 +418,7 @@ pub fn run() -> i32 {
                     genl_ready,
                     metrics_listen: &cfg.metrics_listen,
                     peer_policy: &peer_policy,
+                    deny_limiter: &mut ctl_deny,
                     supervisor: &mut supervisor,
                     scfg: &scfg,
                     warp: &mut warp,
