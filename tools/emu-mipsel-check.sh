@@ -7,7 +7,8 @@
 # затем запускаем тесты под qemu-mipsel с сисрутом этого тулчейна.
 #
 #   HIAWAN_MIPSEL_SDK=/path/to/openwrt-sdk-24.10.5-ramips-... \
-#   HIAWAN_QEMU_MIPSEL=/path/to/qemu-mipsel sh tools/emu-mipsel-check.sh
+#   HIAWAN_QEMU_MIPSEL=/path/to/qemu-mipsel \
+#   HIAWAN_NIGHTLY=nightly-2026-10-11 sh tools/emu-mipsel-check.sh
 #
 # При отсутствии SDK/QEMU/nightly/rust-src скрипт честно возвращает FAIL.
 set -eu
@@ -30,8 +31,10 @@ QEMU=${HIAWAN_QEMU_MIPSEL:-}
 [ -n "$QEMU" ] && [ -x "$QEMU" ] || fail "qemu-mipsel не найден (HIAWAN_QEMU_MIPSEL=...)"
 
 command -v cargo >/dev/null 2>&1 || fail "cargo не найден"
-rustup component list --toolchain nightly --installed 2>/dev/null | grep -qx rust-src ||
-    fail "nightly rust-src не установлен (rustup component add rust-src --toolchain nightly)"
+command -v rustup >/dev/null 2>&1 || fail "rustup не найден"
+NIGHTLY=${HIAWAN_NIGHTLY:-nightly}
+rustup component list --toolchain "$NIGHTLY" --installed 2>/dev/null | grep -qx rust-src ||
+    fail "rust-src не установлен для $NIGHTLY (rustup component add rust-src --toolchain $NIGHTLY)"
 
 export CC_mipsel_unknown_linux_musl="$TC/mipsel-openwrt-linux-musl-gcc"
 export AR_mipsel_unknown_linux_musl="$TC/mipsel-openwrt-linux-musl-ar"
@@ -41,9 +44,9 @@ export STAGING_DIR="$TOOLCHAIN"
 TARGET=mipsel-unknown-linux-musl
 BUILD_FLAGS="--target $TARGET -Z build-std=std,panic_abort"
 # shellcheck disable=SC2086
-cargo +nightly test --no-run $BUILD_FLAGS -p hiawan-core >/dev/null
+cargo +"$NIGHTLY" test --no-run $BUILD_FLAGS -p hiawan-core >/dev/null
 # shellcheck disable=SC2086
-cargo +nightly build --release $BUILD_FLAGS \
+cargo +"$NIGHTLY" build --release $BUILD_FLAGS \
     -p hiawan-steerd -p hiawan-ctl -p hiawan-masque \
     -p hiawan-plugin-dnsd -p hiawan-plugin-fptn --bins >/dev/null
 
