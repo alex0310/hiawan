@@ -71,6 +71,13 @@ pub struct DaemonConfig {
     pub genl_family: String,
     pub spec_path: String,
     pub allow_unsigned_plugins: bool,
+    /// Требовать корректный `plugin.json` перед запуском плагина-процесса.
+    pub require_manifests: bool,
+    /// Требовать `.minisig` у `plugin-<id>.json` (подпись типа manifest).
+    pub require_manifest_signatures: bool,
+    /// Дополнительные uid/gid, которым разрешены ctl и DNS UDS (root — всегда).
+    pub allowed_uids: Vec<u32>,
+    pub allowed_gids: Vec<u32>,
     pub max_cache_entries: usize,
     pub min_ttl: u64,
     pub max_inspect_packets: u8,
@@ -88,6 +95,10 @@ impl Default for DaemonConfig {
             genl_family: String::from(DEFAULT_GENL_FAMILY),
             spec_path: String::from(DEFAULT_SPEC_PATH),
             allow_unsigned_plugins: false,
+            require_manifests: true,
+            require_manifest_signatures: false,
+            allowed_uids: vec![0],
+            allowed_gids: vec![0],
             max_cache_entries: DEFAULT_MAX_CACHE_ENTRIES,
             min_ttl: DEFAULT_MIN_TTL,
             max_inspect_packets: DEFAULT_MAX_INSPECT_PACKETS,
@@ -104,6 +115,17 @@ fn unquote(s: &str) -> &str {
     } else {
         s
     }
+}
+
+/// Список uid/gid через запятую (`0, 1000`); пустое значение = пустой список.
+fn parse_id_list(value: &str) -> Option<Vec<u32>> {
+    if value.is_empty() {
+        return Some(Vec::new());
+    }
+    value
+        .split(',')
+        .map(|s| s.trim().parse::<u32>().ok())
+        .collect()
 }
 
 /// Разбор содержимого `/etc/config/hiawan`. Пустой текст = значения по умолчанию.
@@ -161,6 +183,31 @@ pub fn parse_config(text: &str) -> Result<DaemonConfig, ConfigError> {
                         key: "allow_unsigned_plugins",
                         value: value.into(),
                     })?;
+            }
+            "require_manifests" => {
+                cfg.require_manifests = parse_bool(value).ok_or_else(|| ConfigError::BadValue {
+                    key: "require_manifests",
+                    value: value.into(),
+                })?;
+            }
+            "require_manifest_signatures" => {
+                cfg.require_manifest_signatures =
+                    parse_bool(value).ok_or_else(|| ConfigError::BadValue {
+                        key: "require_manifest_signatures",
+                        value: value.into(),
+                    })?;
+            }
+            "allowed_uids" => {
+                cfg.allowed_uids = parse_id_list(value).ok_or_else(|| ConfigError::BadValue {
+                    key: "allowed_uids",
+                    value: value.into(),
+                })?;
+            }
+            "allowed_gids" => {
+                cfg.allowed_gids = parse_id_list(value).ok_or_else(|| ConfigError::BadValue {
+                    key: "allowed_gids",
+                    value: value.into(),
+                })?;
             }
             "max_cache_entries" => {
                 cfg.max_cache_entries = value.parse().map_err(|_| ConfigError::BadValue {

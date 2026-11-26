@@ -38,6 +38,8 @@ fn cfg(spec_path: &str, allow_unsigned: bool) -> SupervisorConfig {
         ctl_socket: "/run/hiawan/ctl.sock".to_string(),
         dns_socket: "/run/hiawan/dns.sock".to_string(),
         allow_unsigned_plugins: allow_unsigned,
+        require_manifests: false,
+        require_manifest_signatures: false,
     }
 }
 
@@ -234,6 +236,25 @@ fn apply_prepared_stops_removed_plugin() {
 }
 
 #[test]
+fn apply_rejects_spec_without_manifests_when_required() {
+    let mut s = PluginSupervisor::new();
+    let dir = tmpdir("manifest-apply");
+    let path = dir.join("spec.json");
+    fs::write(&path, plugin_spec()).unwrap();
+    let mut c = cfg(path.to_str().unwrap(), true);
+    c.require_manifests = true;
+    let _ = take_log();
+    let out = s.apply_spec_path(&c, 1000, &mut log);
+    assert!(!out.ok);
+    assert!(out.message.contains("manifest"), "{}", out.message);
+    assert!(s.plugins.is_empty());
+    assert!(s.last_dns_config.is_none());
+    let logs = take_log();
+    assert!(logs.iter().any(|l| l.contains("манифест")), "{logs:?}");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn apply_rejects_over_limit() {
     let mut s = PluginSupervisor::new();
     let dir = tmpdir("limit");
@@ -288,6 +309,26 @@ fn try_start_unsigned_forbidden_goes_backoff() {
     assert_eq!(p.deadline_ms, Some(1000 + backoff_ms(0)));
     let logs = take_log();
     assert!(logs.iter().any(|l| l.contains("unsigned запрещён")));
+    assert!(s.status_degraded());
+}
+
+#[test]
+fn try_start_requires_manifest_when_enabled() {
+    let mut s = PluginSupervisor::new();
+    s.plugins
+        .insert("nosig".into(), RuntimePlugin::new("nosig".into(), 1));
+    let mut c = cfg("/nope", true);
+    c.require_manifests = true;
+    let _ = take_log();
+    s.try_start("nosig", &c, None, 1000, &mut log);
+    let p = &s.plugins["nosig"];
+    assert!(matches!(
+        p.entry.state,
+        PluginState::Backoff { failures: 1 }
+    ));
+    assert_eq!(p.deadline_ms, Some(1000 + backoff_ms(0)));
+    let logs = take_log();
+    assert!(logs.iter().any(|l| l.contains("manifest")), "{logs:?}");
     assert!(s.status_degraded());
 }
 

@@ -3,6 +3,7 @@
 //! прямых syscalls. Протокол — NDJSON, по одному сообщению на строку.
 
 use crate::dns_cache::{parse_ip, DnsRecord, IpAddr};
+use crate::peercred::PeerPolicy;
 use core::fmt;
 use std::ffi::CString;
 use std::string::{String, ToString};
@@ -95,11 +96,17 @@ pub struct DnsListener {
     path: String,
     epfd: i32,
     pending: Vec<PendingConn>,
+    policy: PeerPolicy,
 }
 
 impl DnsListener {
-    /// `bind` + `listen` + `chmod 0660`. Сокет неблокирующий.
+    /// `bind` + `listen` + `chmod 0660` с политикой «только root».
     pub fn bind(path: &str) -> Result<DnsListener, DnsError> {
+        Self::bind_with_policy(path, PeerPolicy::root_only())
+    }
+
+    /// `bind` + `listen` + `chmod 0660`, с проверкой `SO_PEERCRED` при accept.
+    pub fn bind_with_policy(path: &str, policy: PeerPolicy) -> Result<DnsListener, DnsError> {
         // Проверяем путь на отсутствие NUL до всех syscalls; сам CString нужен только для валидации.
         let _c_path = CString::new(path).map_err(|_| DnsError::BadPath)?;
         let fd = unsafe {
@@ -148,6 +155,7 @@ impl DnsListener {
             path: path.to_string(),
             epfd: -1,
             pending: Vec::new(),
+            policy,
         })
     }
 
@@ -213,6 +221,11 @@ impl DnsListener {
                     continue;
                 }
                 break; // EAGAIN: больше ожидающих соединений нет.
+            }
+            // Отказ до чтения первого байта: чужие uid/gid не попадают в epoll.
+            if !crate::peercred::authorized(cfd, &self.policy) {
+                unsafe { libc::close(cfd) };
+                continue;
             }
             if self.pending.len() >= MAX_PENDING_CONNS || self.epoll_add(cfd).is_err() {
                 unsafe { libc::close(cfd) };

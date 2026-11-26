@@ -3,6 +3,7 @@
 //! абстракция пакетного менеджера, определение релиза, генерация правил и
 //! менеджер Cloudflare WARP. Sans-I/O: ни одного системного вызова.
 
+pub mod awg_import;
 pub mod cli;
 pub mod emit;
 pub mod masque_spec;

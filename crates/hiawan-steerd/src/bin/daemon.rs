@@ -13,6 +13,7 @@ use hiawan_core::metrics;
 use hiawan_steerd::config::{parse_config, DaemonConfig};
 use hiawan_steerd::dns_ipc::DnsListener;
 use hiawan_steerd::genl::{GenlClient, PacketEvent, VerdictMsg};
+use hiawan_steerd::peercred::PeerPolicy;
 use hiawan_steerd::supervisor::PluginSupervisor;
 use hiawan_steerd::warp_runtime::WarpRuntime;
 use std::fs;
@@ -298,7 +299,8 @@ pub fn run() -> i32 {
     let _ = fs::set_permissions("/run/hiawan", fs::Permissions::from_mode(0o755));
 
     let _ = fs::remove_file(&cfg.dns_socket);
-    let mut dns = match DnsListener::bind(&cfg.dns_socket) {
+    let peer_policy = PeerPolicy::new(cfg.allowed_uids.clone(), cfg.allowed_gids.clone());
+    let mut dns = match DnsListener::bind_with_policy(&cfg.dns_socket, peer_policy.clone()) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("hiawan-steerd: DNS UDS: {e}");
@@ -404,6 +406,7 @@ pub fn run() -> i32 {
                     ring: &mut ring,
                     genl_ready,
                     metrics_listen: &cfg.metrics_listen,
+                    peer_policy: &peer_policy,
                     supervisor: &mut supervisor,
                     scfg: &scfg,
                     warp: &mut warp,

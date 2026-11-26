@@ -21,6 +21,8 @@ pub fn sup_config(cfg: &DaemonConfig) -> SupervisorConfig {
         ctl_socket: cfg.ctl_socket.clone(),
         dns_socket: cfg.dns_socket.clone(),
         allow_unsigned_plugins: cfg.allow_unsigned_plugins,
+        require_manifests: cfg.require_manifests,
+        require_manifest_signatures: cfg.require_manifest_signatures,
     }
 }
 
@@ -317,6 +319,7 @@ pub struct CtlContext<'a> {
     pub ring: &'a mut LogRing,
     pub genl_ready: bool,
     pub metrics_listen: &'a str,
+    pub peer_policy: &'a hiawan_steerd::peercred::PeerPolicy,
     pub supervisor: &'a mut PluginSupervisor,
     pub scfg: &'a SupervisorConfig,
     pub warp: &'a mut WarpRuntime,
@@ -331,11 +334,17 @@ pub fn handle_ctl(ctx: &mut CtlContext<'_>) {
         ring,
         genl_ready,
         metrics_listen,
+        peer_policy,
         supervisor,
         scfg,
         warp,
     } = ctx;
     while let Ok((mut stream, _)) = listener.accept() {
+        // SO_PEERCRED до чтения запроса: чужие uid/gid не получают ответа.
+        use std::os::fd::AsRawFd;
+        if !hiawan_steerd::peercred::authorized(stream.as_raw_fd(), peer_policy) {
+            continue;
+        }
         let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
         let mut line = String::new();
         {

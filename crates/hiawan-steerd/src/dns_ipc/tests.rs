@@ -1,7 +1,12 @@
 use super::*;
+use crate::peercred::PeerPolicy;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
+
+fn current_policy() -> PeerPolicy {
+    PeerPolicy::new(vec![unsafe { libc::getuid() }], vec![])
+}
 
 fn temp_socket(name: &str) -> String {
     let dir = std::env::temp_dir().join("hiawan-dns-tests");
@@ -64,7 +69,7 @@ fn encode_decode_roundtrip_v4() {
 #[test]
 fn bind_accept_and_poll_once() {
     let path = temp_socket("dns.sock");
-    let mut listener = DnsListener::bind(&path).unwrap();
+    let mut listener = DnsListener::bind_with_policy(&path, current_policy()).unwrap();
     assert_eq!(listener.path(), path);
     assert!(listener.fd() >= 0);
     let meta = std::fs::metadata(&path).unwrap();
@@ -93,7 +98,7 @@ fn bind_accept_and_poll_once() {
 #[test]
 fn data_sent_after_accept_is_not_lost() {
     let path = temp_socket("late-data.sock");
-    let mut listener = DnsListener::bind(&path).unwrap();
+    let mut listener = DnsListener::bind_with_policy(&path, current_policy()).unwrap();
     let mut client = UnixStream::connect(&path).unwrap();
 
     // Первый проход принимает соединение, но данных ещё нет: раньше здесь
@@ -112,7 +117,7 @@ fn data_sent_after_accept_is_not_lost() {
 #[test]
 fn partial_line_is_buffered_until_newline() {
     let path = temp_socket("partial.sock");
-    let mut listener = DnsListener::bind(&path).unwrap();
+    let mut listener = DnsListener::bind_with_policy(&path, current_policy()).unwrap();
     let mut client = UnixStream::connect(&path).unwrap();
 
     let (head, tail) = LINE.split_at(20);
@@ -129,7 +134,7 @@ fn partial_line_is_buffered_until_newline() {
 #[test]
 fn several_lines_in_one_write_are_all_decoded() {
     let path = temp_socket("multi.sock");
-    let mut listener = DnsListener::bind(&path).unwrap();
+    let mut listener = DnsListener::bind_with_policy(&path, current_policy()).unwrap();
     let mut client = UnixStream::connect(&path).unwrap();
     client
         .write_all(format!("{LINE}\n{LINE}\n").as_bytes())
@@ -142,7 +147,7 @@ fn several_lines_in_one_write_are_all_decoded() {
 #[test]
 fn bad_line_does_not_hide_valid_records() {
     let path = temp_socket("bad-line.sock");
-    let mut listener = DnsListener::bind(&path).unwrap();
+    let mut listener = DnsListener::bind_with_policy(&path, current_policy()).unwrap();
     let mut client = UnixStream::connect(&path).unwrap();
     client
         .write_all(format!("not json\n{LINE}\n").as_bytes())
@@ -155,7 +160,7 @@ fn bad_line_does_not_hide_valid_records() {
 #[test]
 fn oversized_frame_closes_connection_without_error() {
     let path = temp_socket("oversize.sock");
-    let mut listener = DnsListener::bind(&path).unwrap();
+    let mut listener = DnsListener::bind_with_policy(&path, current_policy()).unwrap();
     let mut client = UnixStream::connect(&path).unwrap();
     client.write_all(&vec![b'x'; MAX_FRAME_BYTES + 1]).unwrap();
     assert!(listener.poll_once().unwrap().is_empty());
@@ -172,7 +177,7 @@ fn bind_rejects_empty_and_long_path() {
 #[test]
 fn epoll_registration_tracks_accepted_connections() {
     let path = temp_socket("epoll.sock");
-    let mut listener = DnsListener::bind(&path).unwrap();
+    let mut listener = DnsListener::bind_with_policy(&path, current_policy()).unwrap();
     let epfd = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
     assert!(epfd >= 0);
     assert!(listener.register_epoll(epfd).is_ok());
@@ -184,6 +189,19 @@ fn epoll_registration_tracks_accepted_connections() {
     assert!(listener.owns_fd(listener.pending[0].fd));
     assert!(!listener.owns_fd(-123));
     unsafe { libc::close(epfd) };
+}
+
+#[test]
+fn unauthorized_peer_is_closed_before_reading() {
+    if unsafe { libc::getuid() } == 0 {
+        return; // root разрешён политикой по умолчанию — проверять нечего.
+    }
+    let path = temp_socket("peercred.sock");
+    let mut listener = DnsListener::bind(&path).unwrap();
+    let mut client = UnixStream::connect(&path).unwrap();
+    client.write_all(format!("{LINE}\n").as_bytes()).unwrap();
+    assert!(listener.poll_once().unwrap().is_empty());
+    assert!(listener.pending.is_empty());
 }
 
 #[test]

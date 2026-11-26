@@ -5,6 +5,7 @@ use hiawan_ctl::cli::{self, Command, EmuAction};
 use hiawan_ctl::emit;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command as Process, Stdio};
@@ -25,6 +26,7 @@ const AWG_MODULE: &str = "/lib/modules/amneziawg.ko";
 
 pub fn execute(cmd: Command) -> i32 {
     match cmd {
+        Command::AwgSpec { conf, iface, spec } => awg_spec_cmd(&conf, &iface, &spec),
         Command::EmitNft { route_id, check } => {
             let text = match route_id {
                 Some(id) => emit::emit_nft_with_sets(id),
@@ -391,6 +393,61 @@ fn upstream_refresh(spec: &str, bootstrap: Option<&str>, ipv4_only: bool, ipv6_o
             1
         }
     }
+}
+
+/// Импорт `.conf` (0600) в `outputs.<iface>` spec.json (тоже 0600).
+/// Секреты не печатаются и не попадают в argv: только путь к файлу.
+fn awg_spec_cmd(conf_path: &str, iface: &str, spec_path: &str) -> i32 {
+    let result = (|| -> Result<String, String> {
+        let conf = Path::new(conf_path);
+        let meta = fs::metadata(conf).map_err(|e| format!("{conf_path}: {e}"))?;
+        if !meta.is_file() {
+            return Err(format!("{conf_path}: не обычный файл"));
+        }
+        hiawan_ctl::awg_import::require_private_mode(meta.mode() & 0o7777)?;
+        let text = fs::read_to_string(conf).map_err(|e| format!("{conf_path}: {e}"))?;
+        let section = hiawan_ctl::awg_import::section(&text, iface)?;
+        let spec = Path::new(spec_path);
+        if let Ok(meta) = fs::metadata(spec) {
+            hiawan_ctl::awg_import::require_private_mode(meta.mode() & 0o7777)?;
+        }
+        let mut root = hiawan_ctl::upstream::spec::load_or_init_spec(spec)?;
+        hiawan_ctl::awg_import::merge(&mut root, iface, &section)?;
+        let out = serde_json::to_string_pretty(&root)
+            .map_err(|e| format!("ошибка сериализации spec.json: {e}"))?;
+        hiawan_core::spec::parse_spec(&out).map_err(|e| e.to_string())?;
+        write_secret_spec(spec, &out)?;
+        Ok(hiawan_ctl::awg_import::summary(iface, &section))
+    })();
+    match result {
+        Ok(line) => {
+            println!("{line}");
+            0
+        }
+        Err(e) => {
+            eprintln!("hiawan-ctl awg-spec: {e}");
+            1
+        }
+    }
+}
+
+/// tmp+rename с режимом 0600: секция содержит приватный ключ.
+fn write_secret_spec(path: &Path, text: &str) -> Result<(), String> {
+    let tmp = path.with_extension("json.tmp");
+    let _ = fs::remove_file(&tmp);
+    {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        file.write_all(text.as_bytes())
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        file.write_all(b"\n")
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    }
+    fs::rename(&tmp, path).map_err(|e| format!("{} -> {}: {e}", tmp.display(), path.display()))
 }
 
 fn sync_dns_uci(spec_path: &Path) -> Result<(), String> {

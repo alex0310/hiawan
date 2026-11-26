@@ -27,6 +27,8 @@ fn cfg(allow_unsigned: bool) -> SupervisorConfig {
         ctl_socket: "/run/hiawan/ctl.sock".to_string(),
         dns_socket: "/run/hiawan/dns.sock".to_string(),
         allow_unsigned_plugins: allow_unsigned,
+        require_manifests: false,
+        require_manifest_signatures: false,
     }
 }
 
@@ -197,6 +199,16 @@ fn run_bootstrap_reports_config_and_executor_errors() {
     ));
     assert!(logs.iter().any(|m| m.contains("one-shot down: exit 1")));
     assert_eq!(executor.calls.borrow().len(), 1);
+}
+
+#[test]
+fn system_executor_requires_manifest_when_enabled() {
+    let mut c = cfg(true);
+    c.require_manifests = true;
+    let err = SystemOneShotExecutor
+        .spawn_and_wait(ONE_SHOT_PLUGIN, &c)
+        .unwrap_err();
+    assert!(err.contains("manifest"), "{err}");
 }
 
 #[test]

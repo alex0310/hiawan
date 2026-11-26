@@ -49,6 +49,20 @@ fn c_char_ptr(s: &CString) -> *const libc::c_char {
     s.as_ptr()
 }
 
+/// Минимальная изоляция ребёнка до `execve`: без `no_new_privs` плагин не
+/// запускается. Остальные две меры best-effort не меняют контракт spawn.
+pub fn harden_child() -> io::Result<()> {
+    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Запрет ptrace теми же uid (кроме CAP_SYS_PTRACE) и защита от сирот.
+    unsafe {
+        let _ = libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+        let _ = libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0);
+    }
+    Ok(())
+}
+
 /// Дождаться маркера готовности плагина. Возвращает true, если плагин
 /// успел проинициализировать UDS/config за отведённое время.
 pub fn wait_ready(name: &str, timeout_ms: u64) -> bool {
@@ -95,6 +109,9 @@ pub fn spawn_plugin(name: &str, cfg: &SupervisorConfig) -> io::Result<i32> {
                 rlim_max: RLIMIT_AS_BYTES as libc::rlim_t,
             };
             let _ = libc::setrlimit(libc::RLIMIT_AS, &lim);
+            if harden_child().is_err() {
+                libc::_exit(127);
+            }
             let _ = libc::chdir(c_work.as_ptr());
             libc::execve(c_exec.as_ptr(), argv.as_mut_ptr(), env_ptrs.as_mut_ptr());
             libc::_exit(127);

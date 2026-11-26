@@ -2,6 +2,7 @@
 //! `argv` → `Command`, плюс детерминированный рендеринг текста/JSON.
 //! Никаких syscalls, файлов и процессов — всё это остаётся в `bin/hiawan-ctl.rs`.
 
+use crate::awg_import;
 use std::fmt;
 use std::string::{String, ToString};
 use std::vec::Vec;
@@ -86,6 +87,12 @@ impl EmuAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// Импортировать `.conf` WireGuard/AmneziaWG в `outputs.<iface>` спеки.
+    AwgSpec {
+        conf: String,
+        iface: String,
+        spec: String,
+    },
     EmitNft {
         route_id: Option<u8>,
         /// Dry-run: проверить сгенерированный ruleset через `nft -c -f -`
@@ -192,55 +199,6 @@ fn num<T: std::str::FromStr>(s: &str) -> Result<T, CliError> {
         .map_err(|_| CliError::BadNumber(s.to_string()))
 }
 
-/// Небольшой читатель флагов: флаги можно задавать в любом порядке.
-struct Args {
-    items: Vec<String>,
-}
-
-impl Args {
-    fn new(rest: &[String]) -> Args {
-        Args {
-            items: rest.to_vec(),
-        }
-    }
-    fn value(&mut self, name: &'static str) -> Result<Option<String>, CliError> {
-        let Some(pos) = self.items.iter().position(|a| a == name) else {
-            return Ok(None);
-        };
-        if pos + 1 >= self.items.len() {
-            return Err(CliError::MissingArg(name));
-        }
-        let value = self.items.remove(pos + 1);
-        self.items.remove(pos);
-        Ok(Some(value))
-    }
-    fn flag(&mut self, name: &'static str) -> bool {
-        let before = self.items.len();
-        self.items.retain(|a| a != name);
-        before != self.items.len()
-    }
-    fn take_first(&mut self) -> Option<String> {
-        if self.items.is_empty() {
-            None
-        } else {
-            Some(self.items.remove(0))
-        }
-    }
-    fn tail(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.items)
-    }
-    fn finish(self, command: &str) -> Result<(), CliError> {
-        if self.items.is_empty() {
-            Ok(())
-        } else {
-            Err(CliError::ExtraArgs(format!(
-                "{command} {}",
-                self.items.join(" ")
-            )))
-        }
-    }
-}
-
 /// Разбор `argv` без имени программы. `--json` — глобальный флаг (убирается
 /// откуда угодно), `--` в `emu` отделяет аргументы для QEMU (`-s -S` и т.п.).
 pub fn parse(argv: &[String]) -> Result<Command, CliError> {
@@ -253,6 +211,19 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
     let cmd = words.first().cloned().ok_or(CliError::NoCommand)?;
     let mut a = Args::new(&words[1..]);
     let command = match cmd.as_str() {
+        "awg-spec" => {
+            let conf = a
+                .take_first()
+                .ok_or(CliError::MissingArg("awg-spec <conf>"))?;
+            let iface = a
+                .value("--iface")?
+                .unwrap_or_else(|| awg_import::DEFAULT_IFACE.to_string());
+            let spec = a
+                .value("--spec")?
+                .unwrap_or_else(|| DEFAULT_SPEC_PATH.to_string());
+            a.finish("awg-spec")?;
+            Command::AwgSpec { conf, iface, spec }
+        }
         "emit-nft" => {
             let route = a.value("--route")?.map(|s| num::<u8>(&s)).transpose()?;
             let check = a.flag("--check");
@@ -467,9 +438,11 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
     Ok(command)
 }
 
+mod args;
 mod help;
 mod report;
 mod tunnel;
+use args::Args;
 pub use help::usage;
 pub use report::*;
 pub use tunnel::TunnelAction;

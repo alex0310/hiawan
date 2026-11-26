@@ -1,4 +1,5 @@
 use super::*;
+use crate::manifests::{check_spec_plugins_signed, host_arch};
 
 impl PluginSupervisor {
     /// Применить спеку из пути: parse+compile без мутации, затем diff/start/stop.
@@ -48,6 +49,23 @@ impl PluginSupervisor {
             ),
             None => (Vec::new(), None, None, Vec::new(), None),
         };
+        // Спека не применяется, пока для всех её плагинов нет подходящего
+        // манифеста: проверка id/provides.kinds/class/api/arch до spawn'ов.
+        if let Err(e) = check_spec_plugins_signed(
+            &desired_all,
+            awg_config.is_some(),
+            cfg.require_manifests,
+            cfg.require_manifest_signatures,
+            host_arch(),
+        ) {
+            log(&format!("apply: манифест плагина: {e}"));
+            return ApplyOutcome {
+                ok: false,
+                generation: self.generation,
+                degraded: self.status_degraded(),
+                message: e,
+            };
+        }
         let old_dns_config = self.last_dns_config.clone();
         self.last_dns_config = dns_config.clone();
         let dns_changed = old_dns_config != self.last_dns_config;

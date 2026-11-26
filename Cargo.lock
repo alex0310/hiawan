@@ -372,6 +372,7 @@ dependencies = [
  "blake2",
  "ed25519-dalek",
  "hiawan-core",
+ "hiawan-plugin-sdk",
  "libc",
  "serde",
  "serde_json",

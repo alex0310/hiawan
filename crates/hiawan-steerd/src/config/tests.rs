@@ -26,6 +26,10 @@ fn empty_config_is_default() {
     assert_eq!(cfg.genl_family, "HIAWAN_GENL");
     assert_eq!(cfg.spec_path, "/etc/hiawan/spec.json");
     assert!(!cfg.allow_unsigned_plugins);
+    assert!(cfg.require_manifests);
+    assert!(!cfg.require_manifest_signatures);
+    assert_eq!(cfg.allowed_uids, [0]);
+    assert_eq!(cfg.allowed_gids, [0]);
     assert_eq!(cfg.max_inspect_packets, 5);
 }
 
@@ -42,6 +46,10 @@ config hiawan 'main'
     option genl_family 'HIAWAN_GENL'
     option spec_path '/etc/hiawan/custom.json'
     option allow_unsigned_plugins '1'
+    option require_manifests '0'
+    option require_manifest_signatures '1'
+    option allowed_uids '0,1000'
+    option allowed_gids '0'
     option max_cache_entries '512'
     option min_ttl '30'
     option max_inspect_packets '3'
@@ -56,6 +64,10 @@ config hiawan 'main'
     assert_eq!(cfg.ctl_socket, "/tmp/hiawan-test/ctl.sock");
     assert_eq!(cfg.spec_path, "/etc/hiawan/custom.json");
     assert!(cfg.allow_unsigned_plugins);
+    assert!(!cfg.require_manifests);
+    assert!(cfg.require_manifest_signatures);
+    assert_eq!(cfg.allowed_uids, [0, 1000]);
+    assert_eq!(cfg.allowed_gids, [0]);
     assert_eq!(cfg.max_cache_entries, 512);
     assert_eq!(cfg.min_ttl, 30);
     assert_eq!(cfg.max_inspect_packets, 3);
@@ -104,6 +116,13 @@ fn bad_values_report_the_key() {
             "option allow_unsigned_plugins 'maybe'",
             "allow_unsigned_plugins",
         ),
+        ("option require_manifests 'maybe'", "require_manifests"),
+        (
+            "option require_manifest_signatures 'maybe'",
+            "require_manifest_signatures",
+        ),
+        ("option allowed_uids 'x,1'", "allowed_uids"),
+        ("option allowed_gids '-1'", "allowed_gids"),
         ("option max_cache_entries 'x'", "max_cache_entries"),
         ("option min_ttl 'x'", "min_ttl"),
         ("option max_inspect_packets 'x'", "max_inspect_packets"),

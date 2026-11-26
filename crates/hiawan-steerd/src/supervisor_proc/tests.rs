@@ -9,6 +9,8 @@ fn cfg() -> SupervisorConfig {
         ctl_socket: "/run/hiawan/ctl.sock".to_string(),
         dns_socket: "/run/hiawan/dns.sock".to_string(),
         allow_unsigned_plugins: true,
+        require_manifests: false,
+        require_manifest_signatures: false,
     }
 }
 
@@ -116,6 +118,13 @@ fn supervisor_config_accessible() {
     assert_eq!(c.ctl_socket, "/run/hiawan/ctl.sock");
     assert_eq!(c.dns_socket, "/run/hiawan/dns.sock");
     assert!(c.allow_unsigned_plugins);
+}
+
+#[test]
+fn harden_child_is_applicable() {
+    // Вызываем в самом тестовом процессе: `_exit` в fork-ребёнке не сбрасывает
+    // llvm-cov-профиль, из-за чего функция выглядела бы непокрытой.
+    assert!(harden_child().is_ok());
 }
 
 #[test]

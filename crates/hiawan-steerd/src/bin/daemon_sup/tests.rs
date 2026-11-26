@@ -15,6 +15,8 @@ fn tmp_scfg(name: &str, text: &str) -> (SupervisorConfig, std::path::PathBuf) {
             ctl_socket: String::new(),
             dns_socket: String::new(),
             allow_unsigned_plugins: false,
+            require_manifests: false,
+            require_manifest_signatures: false,
         },
         dir,
     )
@@ -88,6 +90,8 @@ fn degraded_apply_still_installs_route_policy() {
         ctl_socket: String::new(),
         dns_socket: String::new(),
         allow_unsigned_plugins: false, // плагин будет отклонён → degraded
+        require_manifests: false,
+        require_manifest_signatures: false,
     };
     let mut sup = PluginSupervisor::new();
     let mut ring = LogRing::new(4096).unwrap();

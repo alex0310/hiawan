@@ -25,6 +25,7 @@ pub const MAX_MINISIG_SIZE: usize = 2048;
 pub enum ArtifactType {
     Plugin,
     Rules,
+    Manifest,
 }
 
 impl ArtifactType {
@@ -32,6 +33,7 @@ impl ArtifactType {
         match s {
             "plugin" => Some(ArtifactType::Plugin),
             "rules" => Some(ArtifactType::Rules),
+            "manifest" => Some(ArtifactType::Manifest),
             _ => None,
         }
     }
@@ -39,6 +41,7 @@ impl ArtifactType {
         match self {
             ArtifactType::Plugin => "plugin",
             ArtifactType::Rules => "rules",
+            ArtifactType::Manifest => "manifest",
         }
     }
 }
@@ -212,9 +215,14 @@ mod tests {
     fn artifact_type_parse_and_str() {
         assert_eq!(ArtifactType::parse("plugin"), Some(ArtifactType::Plugin));
         assert_eq!(ArtifactType::parse("rules"), Some(ArtifactType::Rules));
+        assert_eq!(
+            ArtifactType::parse("manifest"),
+            Some(ArtifactType::Manifest)
+        );
         assert_eq!(ArtifactType::parse("other"), None);
         assert_eq!(ArtifactType::Plugin.as_str(), "plugin");
         assert_eq!(ArtifactType::Rules.as_str(), "rules");
+        assert_eq!(ArtifactType::Manifest.as_str(), "manifest");
     }
 
     #[test]

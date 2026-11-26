@@ -36,6 +36,8 @@ pub struct SupervisorConfig {
     pub ctl_socket: String,
     pub dns_socket: String,
     pub allow_unsigned_plugins: bool,
+    pub require_manifests: bool,
+    pub require_manifest_signatures: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +108,28 @@ impl PluginSupervisor {
         };
         if !p.want_running {
             return;
+        }
+        // Манифест проверяется до запуска: id/kind/class/api/arch/helper.prog.
+        // Подпись проверяется отдельно и не подменяет эту проверку.
+        if cfg.require_manifests {
+            use hiawan_plugin_sdk::manifest::PluginClass;
+            if let Err(e) = crate::manifests::check_plugin_signed(
+                name,
+                name,
+                PluginClass::Resident,
+                crate::manifests::host_arch(),
+                cfg.require_manifest_signatures,
+            ) {
+                p.failures = p.failures.saturating_add(1);
+                p.entry.state = PluginState::Backoff {
+                    failures: p.failures,
+                };
+                p.deadline_ms =
+                    Some(now_ms.saturating_add(backoff_ms(p.failures.saturating_sub(1))));
+                log(&format!("plugin {name}: {e}"));
+                self.degraded = self.status_degraded();
+                return;
+            }
         }
         // Проверка подписи (интерфейс обязателен; флаг позволяет отладку без .minisig).
         let exec = plugin_exec_path(name);

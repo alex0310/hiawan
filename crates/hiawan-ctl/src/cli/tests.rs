@@ -68,6 +68,47 @@ fn emits_nft_and_ip_rules() {
 }
 
 #[test]
+fn awg_spec_command_parses_paths() {
+    assert_eq!(
+        parse(&argv(&["awg-spec", "/etc/hiawan/awg.conf"])).unwrap(),
+        Command::AwgSpec {
+            conf: "/etc/hiawan/awg.conf".into(),
+            iface: "awg0".into(),
+            spec: DEFAULT_SPEC_PATH.into(),
+        }
+    );
+    assert_eq!(
+        parse(&argv(&[
+            "awg-spec",
+            "/tmp/awg.conf",
+            "--iface",
+            "awg1",
+            "--spec",
+            "/tmp/spec.json",
+            "--json"
+        ]))
+        .unwrap(),
+        Command::AwgSpec {
+            conf: "/tmp/awg.conf".into(),
+            iface: "awg1".into(),
+            spec: "/tmp/spec.json".into(),
+        }
+    );
+    assert_eq!(
+        parse(&argv(&["awg-spec"])),
+        Err(CliError::MissingArg("awg-spec <conf>"))
+    );
+    assert_eq!(
+        parse(&argv(&["awg-spec", "x", "--iface"])),
+        Err(CliError::MissingArg("--iface"))
+    );
+    assert!(matches!(
+        parse(&argv(&["awg-spec", "x", "extra"])),
+        Err(CliError::ExtraArgs(_))
+    ));
+}
+
+#[test]
 fn logs_defaults_and_validation() {
     assert_eq!(
         parse(&argv(&["logs"])).unwrap(),

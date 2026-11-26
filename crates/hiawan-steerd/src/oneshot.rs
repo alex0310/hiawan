@@ -2,6 +2,7 @@
 //! Процесс получает `config.json` (0600), живёт ≤2 с и не занимает слот,
 //! не участвует в backoff и не учитывается в бюджете RSS резидентных плагинов.
 
+use crate::manifests::{check_plugin_signed, host_arch};
 use crate::minisig::ArtifactType;
 use crate::plugins::{
     cleanup_plugin_socket, plugin_exec_path, plugin_sig_path, prepare_awg_down_runtime_in,
@@ -10,6 +11,7 @@ use crate::plugins::{
 use crate::supervisor::SupervisorConfig;
 use crate::supervisor_proc::{spawn_plugin, wait_one_shot};
 use crate::verifier::verify_artifact;
+use hiawan_plugin_sdk::manifest::PluginClass;
 use std::fs::File;
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
@@ -94,6 +96,15 @@ impl OneShotExecutor for SystemOneShotExecutor {
             &plugin_sig_path(name),
             cfg.allow_unsigned_plugins,
         )?;
+        if cfg.require_manifests {
+            check_plugin_signed(
+                name,
+                name,
+                PluginClass::Configurator,
+                host_arch(),
+                cfg.require_manifest_signatures,
+            )?;
+        }
         cleanup_plugin_socket(name);
         let pid = spawn_plugin(name, cfg).map_err(|e| format!("spawn: {e}"))?;
         wait_one_shot(pid, ONE_SHOT_TIMEOUT_MS)
