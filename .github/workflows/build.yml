@@ -41,6 +41,8 @@ jobs:
         run: ./tools/check-nft-syntax.sh
       - name: No outbound connections from offline ctl commands
         run: ./tools/check-no-outbound.sh
+      - name: No outbound connections in QEMU (early-exit smoke)
+        run: ./tools/check-no-outbound-qemu.sh
       - name: QEMU user-mode tests (static-musl artifact)
         run: |
           rustup target add aarch64-unknown-linux-musl
