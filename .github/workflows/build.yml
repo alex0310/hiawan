@@ -22,7 +22,7 @@ jobs:
           cargo install cargo-deny --locked
           cargo install cargo-zigbuild --locked
           sudo apt-get update && sudo apt-get install -y \
-            nftables gcc cpio zstd qemu-system-arm qemu-user-static
+            nftables gcc cpio zstd qemu-system-arm qemu-user-static strace
       - name: Format & lint
         run: |
           cargo fmt --check
@@ -31,12 +31,16 @@ jobs:
         run: RUSTFLAGS="-D warnings" cargo test --workspace
       - name: Coverage gates (100% functions + 85% lines for hiawan-core)
         run: ./tools/check-coverage.sh
+      - name: Reproducible build (two independent builds, same sha256)
+        run: ./tools/check-reproducible.sh
       - name: License & dependency policy
         run: cargo deny check
       - name: C UAPI/header consistency
         run: ./tools/check-c-header.sh
       - name: nftables ruleset syntax
         run: ./tools/check-nft-syntax.sh
+      - name: No outbound connections from offline ctl commands
+        run: ./tools/check-no-outbound.sh
       - name: QEMU user-mode tests (static-musl artifact)
         run: |
           rustup target add aarch64-unknown-linux-musl

@@ -66,6 +66,8 @@ pub struct PluginSupervisor {
     pub degraded: bool,
     pub last_dns_config: Option<serde_json::Value>,
     pub last_fptn_configs: Vec<FptnPluginConfig>,
+    /// Сколько раз запуск/тик был отклонён общим бюджетом 15,9 МБ.
+    pub rss_budget_rejections: u64,
     pub fptn: FptnRuntime,
     pub rt: Option<Rtnetlink>,
 }
@@ -93,6 +95,8 @@ impl PluginSupervisor {
         now_ms: u64,
         log: &mut dyn FnMut(&str),
     ) {
+        // Общий бюджет считаем до заимствования `p`: read_vmrss_kb ходит в /proc.
+        let budget = self.admit_plugin();
         let Some(p) = self.plugins.get_mut(name) else {
             return;
         };
@@ -154,6 +158,20 @@ impl PluginSupervisor {
             };
             p.deadline_ms = Some(now_ms.saturating_add(backoff_ms(p.failures.saturating_sub(1))));
             log(&format!("plugin {name}: runtime dir: {e}"));
+            return;
+        }
+        if let Err(e) = budget {
+            p.failures = p.failures.saturating_add(1);
+            p.entry.state = PluginState::Backoff {
+                failures: p.failures,
+            };
+            p.deadline_ms = Some(now_ms.saturating_add(backoff_ms(p.failures.saturating_sub(1))));
+            log(&format!(
+                "plugin {name}: общий RSS {} байт + слот {} байт > лимит {} байт, запуск отклонён",
+                e.current_bytes, e.candidate_bytes, e.limit_bytes
+            ));
+            self.rss_budget_rejections = self.rss_budget_rejections.saturating_add(1);
+            self.degraded = self.status_degraded();
             return;
         }
         // Очистка stale-сокета перед стартом (плагин создаёт его сам).
@@ -344,6 +362,56 @@ impl PluginSupervisor {
         }
         self.tick_fptn(now_ms, log);
         self.degraded = self.status_degraded();
+    }
+
+    /// Суммарный RSS работающих плагинов в байтах (best-effort: нет `/proc` → 0).
+    pub fn running_rss_bytes(&self) -> u64 {
+        use crate::rss_budget::total_bytes;
+        let samples: Vec<u64> = self
+            .plugins
+            .values()
+            .filter_map(|p| match &p.entry.state {
+                PluginState::Running { pid } => {
+                    read_vmrss_kb(*pid).map(|kb| kb.saturating_mul(1024))
+                }
+                _ => None,
+            })
+            .collect();
+        total_bytes(&samples)
+    }
+
+    /// Решение о запуске следующего плагина с учётом общего бюджета (§1/§14).
+    pub fn admit_plugin(&self) -> Result<(), crate::rss_budget::RssBudgetError> {
+        self.admit_plugin_with(self.running_rss_bytes())
+    }
+
+    /// То же решение на готовой сумме — тестируется без `/proc`.
+    pub fn admit_plugin_with(
+        &self,
+        current_bytes: u64,
+    ) -> Result<(), crate::rss_budget::RssBudgetError> {
+        crate::rss_budget::admit(current_bytes, crate::rss_budget::PLUGIN_SLOT_BYTES)
+    }
+
+    /// Периодическая проверка общего бюджета: при превышении — `degraded` + лог.
+    pub fn check_total_budget(&mut self, log: &mut dyn FnMut(&str)) -> bool {
+        let total = self.running_rss_bytes();
+        self.check_total_budget_with(total, log)
+    }
+
+    /// Та же проверка на готовой сумме — тестируется без `/proc`.
+    pub fn check_total_budget_with(&mut self, total: u64, log: &mut dyn FnMut(&str)) -> bool {
+        if crate::rss_budget::exceeded(total) {
+            log(&format!(
+                "общий RSS {total} байт > лимита {} байт",
+                crate::rss_budget::TOTAL_BUDGET_BYTES
+            ));
+            self.rss_budget_rejections = self.rss_budget_rejections.saturating_add(1);
+            self.degraded = true;
+            true
+        } else {
+            false
+        }
     }
 
     /// Проверить RSS работающих плагинов и перезапустить превысивших лимит.

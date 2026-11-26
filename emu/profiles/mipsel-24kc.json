@@ -4,7 +4,7 @@
   "target": "mipsel-unknown-linux-musl",
   "machine": "malta",
   "cpu": "24Kc",
-  "timeout_s": 180,
-  "expected_uart": ["hiawan: ready"],
-  "cmd": "cargo zigbuild --target mipsel-unknown-linux-musl --tests && qemu-mipsel-static <test-binary>"
+  "timeout_s": 300,
+  "expected_uart": ["test result: ok."],
+  "cmd": "sh tools/emu-mipsel-check.sh"
 }

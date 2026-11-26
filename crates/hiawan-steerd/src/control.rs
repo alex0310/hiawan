@@ -200,6 +200,7 @@ pub fn render_runtime_metrics(
     plugins: &[PluginStatusView],
     fptn: &FptnStatusView,
     warp: &WarpStatusView,
+    budget: &RssBudgetView,
 ) -> String {
     fn label(s: &str) -> String {
         s.chars()
@@ -238,7 +239,21 @@ pub fn render_runtime_metrics(
     out.push_str(&format!(
         "# TYPE hiawan_warp_enabled gauge\nhiawan_warp_enabled {warp_enabled}\n# TYPE hiawan_warp_up gauge\nhiawan_warp_up {warp_up}\n"
     ));
+    out.push_str(&format!(
+        "# TYPE hiawan_total_rss_bytes gauge\nhiawan_total_rss_bytes {}\n\
+         # TYPE hiawan_rss_budget_bytes gauge\nhiawan_rss_budget_bytes {}\n\
+         # TYPE hiawan_rss_budget_rejections_total counter\nhiawan_rss_budget_rejections_total {}\n",
+        budget.total_bytes, budget.limit_bytes, budget.rejections
+    ));
     out
+}
+
+/// Значения общего RSS-бюджета для метрик (§1/§9 ТЗ).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RssBudgetView {
+    pub total_bytes: u64,
+    pub limit_bytes: u64,
+    pub rejections: u64,
 }
 
 /// Ответ на `warp.up`/`warp.down`.

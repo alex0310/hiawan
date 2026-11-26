@@ -12,6 +12,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 REPO=$(pwd)
+# §12: детерминированная эпоха и отключение инкремента для всех таргетов.
+. "$REPO/tools/repro-env.sh"
 
 ARCH="${HIAWAN_CI_ARCH:?HIAWAN_CI_ARCH обязателен}"
 SDK_URL="${HIAWAN_CI_SDK_URL:?HIAWAN_CI_SDK_URL обязателен}"

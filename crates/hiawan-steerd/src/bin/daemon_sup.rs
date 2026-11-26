@@ -4,7 +4,7 @@
 use hiawan_core::logbuf::{LogLevel, LogRing};
 use hiawan_steerd::coexistence;
 use hiawan_steerd::config::DaemonConfig;
-use hiawan_steerd::control::{FptnStatusView, PluginStatusView, WarpStatusView};
+use hiawan_steerd::control::{FptnStatusView, PluginStatusView, RssBudgetView, WarpStatusView};
 use hiawan_steerd::fptn_runtime::FptnPhase;
 use hiawan_steerd::plugins::{plugin_ready_path, read_vmrss_kb, PluginState};
 use hiawan_steerd::route_policy;
@@ -51,7 +51,12 @@ fn fptn_phase_label(phase: FptnPhase) -> &'static str {
 pub fn status_views(
     sup: &PluginSupervisor,
     warp: &WarpRuntime,
-) -> (Vec<PluginStatusView>, FptnStatusView, WarpStatusView) {
+) -> (
+    Vec<PluginStatusView>,
+    FptnStatusView,
+    WarpStatusView,
+    RssBudgetView,
+) {
     let plugins = sup
         .plugins
         .values()
@@ -69,7 +74,12 @@ pub fn status_views(
         phase: fptn_phase_label(sup.fptn.phase).to_string(),
         tun: sup.fptn.tun.clone(),
     };
-    (plugins, fptn, warp.view())
+    let budget = RssBudgetView {
+        total_bytes: sup.running_rss_bytes(),
+        limit_bytes: hiawan_steerd::rss_budget::TOTAL_BUDGET_BYTES,
+        rejections: sup.rss_budget_rejections,
+    };
+    (plugins, fptn, warp.view(), budget)
 }
 
 /// Поднять/опустить WARP через демона. Секреты не принимаются и не логируются.
@@ -241,6 +251,7 @@ pub fn handle_tick(
     sup.tick(scfg, now_ms, &mut sink);
     if now_ms.saturating_sub(*last_rss_check_ms) >= RSS_CHECK_INTERVAL_MS {
         sup.check_rss(now_ms, &mut sink, hiawan_steerd::plugins::RSS_LIMIT_KB);
+        sup.check_total_budget(&mut sink);
         *last_rss_check_ms = now_ms;
     }
 }
@@ -338,7 +349,7 @@ pub fn handle_ctl(ctx: &mut CtlContext<'_>) {
                 control::render_logs_response(ring, min_level, limit)
             }
             Ok(ControlRequest::Status) => {
-                let (plugins, fptn, warp_view) = status_views(supervisor, warp);
+                let (plugins, fptn, warp_view, _budget) = status_views(supervisor, warp);
                 control::render_status_response(&control::StatusView {
                     genl_ready: *genl_ready,
                     dns_cache_len: engine.cache_len(),
@@ -382,10 +393,12 @@ pub fn handle_metrics(
         }
         for action in engine.handle(EngineEvent::MetricsScrapeRequested) {
             if let EngineAction::SendHttpMetricsResponse { mut body } = action {
-                let (plugins, fptn, warp_view) = status_views(sup, warp);
+                let (plugins, fptn, warp_view, budget) = status_views(sup, warp);
                 body.extend_from_slice(
-                    hiawan_steerd::control::render_runtime_metrics(&plugins, &fptn, &warp_view)
-                        .as_bytes(),
+                    hiawan_steerd::control::render_runtime_metrics(
+                        &plugins, &fptn, &warp_view, &budget,
+                    )
+                    .as_bytes(),
                 );
                 let response = metrics::render_response(&body);
                 let _ = stream.write_all(&response);

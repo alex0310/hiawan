@@ -207,13 +207,21 @@ fn runtime_metrics_expose_process_state_without_secrets() {
         error: "token=SECRET".into(),
         updated_ms: 1,
     };
-    let text = render_runtime_metrics(&plugins, &fptn, &warp);
+    let budget = RssBudgetView {
+        total_bytes: 2_876_000,
+        limit_bytes: 15_900_000,
+        rejections: 2,
+    };
+    let text = render_runtime_metrics(&plugins, &fptn, &warp, &budget);
     assert!(text.contains("hiawan_plugin_running{name=\"dnsd___x\"} 1"));
     assert!(text.contains("hiawan_plugin_ready{name=\"fptn\"} 0"));
     assert!(text.contains("hiawan_plugin_failures{name=\"fptn\"} 3"));
     assert!(text.contains("hiawan_fptn_running 0"));
     assert!(text.contains("hiawan_warp_enabled 1"));
     assert!(text.contains("hiawan_warp_up 1"));
+    assert!(text.contains("hiawan_total_rss_bytes 2876000"));
+    assert!(text.contains("hiawan_rss_budget_bytes 15900000"));
+    assert!(text.contains("hiawan_rss_budget_rejections_total 2"));
     assert!(text.contains("# TYPE hiawan_plugin_running gauge"));
     assert!(!text.contains("SECRET"));
     assert!(!text.contains("/run/private"));

@@ -1,5 +1,6 @@
 use super::{cfg, log, plugin_spec, take_log, tmpdir};
 use crate::plugins::{backoff_ms, PluginState, STOP_TIMEOUT_MS};
+use crate::rss_budget::{PLUGIN_SLOT_BYTES, TOTAL_BUDGET_BYTES};
 use crate::supervisor::*;
 use serde_json::json;
 use std::fs;
@@ -302,4 +303,61 @@ fn try_start_with_existing_sig_missing_exec_backoff() {
             }
         }
     }
+}
+
+#[test]
+fn total_budget_admits_within_limit_and_rejects_overfill() {
+    let s = PluginSupervisor::new();
+    assert_eq!(s.admit_plugin_with(0), Ok(()));
+    assert_eq!(
+        s.admit_plugin_with(TOTAL_BUDGET_BYTES - PLUGIN_SLOT_BYTES),
+        Ok(())
+    );
+    assert!(s
+        .admit_plugin_with(TOTAL_BUDGET_BYTES - PLUGIN_SLOT_BYTES + 1)
+        .is_err());
+}
+
+#[test]
+fn total_budget_check_marks_degraded_and_logs() {
+    let mut s = PluginSupervisor::new();
+    let _ = take_log();
+    assert!(!s.check_total_budget_with(TOTAL_BUDGET_BYTES, &mut log));
+    assert!(!s.degraded);
+    assert_eq!(s.rss_budget_rejections, 0);
+    assert!(s.check_total_budget_with(TOTAL_BUDGET_BYTES + 1, &mut log));
+    assert!(s.degraded);
+    assert_eq!(s.rss_budget_rejections, 1);
+    assert!(take_log().iter().any(|m| m.contains("общий RSS")));
+}
+
+#[test]
+fn budget_wrappers_use_live_samples() {
+    let mut s = PluginSupervisor::new();
+    let _ = take_log();
+    assert_eq!(s.admit_plugin(), Ok(()));
+    assert!(!s.check_total_budget(&mut log));
+    assert_eq!(s.rss_budget_rejections, 0);
+}
+
+#[test]
+fn running_rss_ignores_not_running_plugins() {
+    let mut s = PluginSupervisor::new();
+    let mut p = RuntimePlugin::new("stopped".into(), 1);
+    p.pid = Some(std::process::id() as i32);
+    p.entry.state = PluginState::Backoff { failures: 1 };
+    s.plugins.insert("stopped".into(), p);
+    assert_eq!(s.running_rss_bytes(), 0);
+    assert_eq!(s.admit_plugin(), Ok(()));
+}
+
+#[test]
+fn running_rss_samples_live_process() {
+    let mut s = PluginSupervisor::new();
+    let pid = std::process::id() as i32;
+    let mut p = RuntimePlugin::new("live".into(), 1);
+    p.pid = Some(pid);
+    p.entry.state = PluginState::Running { pid };
+    s.plugins.insert("live".into(), p);
+    assert!(s.running_rss_bytes() > 0);
 }

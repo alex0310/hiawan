@@ -83,17 +83,13 @@ fn setup_timer() -> Result<i32, String> {
 }
 
 fn arm_timer(fd: i32, interval_ms: u64) {
-    let ms = interval_ms.max(1);
     let zero = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
     let spec = libc::itimerspec {
         it_interval: zero,
-        it_value: libc::timespec {
-            tv_sec: (ms / 1000) as i64,
-            tv_nsec: ((ms % 1000) * 1_000_000) as i64,
-        },
+        it_value: hiawan_steerd::timer::timer_value(interval_ms),
     };
     unsafe {
         libc::timerfd_settime(fd, 0, &spec, std::ptr::null_mut());

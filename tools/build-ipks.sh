@@ -24,9 +24,8 @@ done
 rm -rf "$WORK" "$OUT"
 mkdir -p "$WORK" "$OUT"
 
-SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$HIAWAN_SRC" log -1 --format=%ct 2>/dev/null || echo 0)}
+. "$HIAWAN_SRC/tools/repro-env.sh"
 MTIME="@$SOURCE_DATE_EPOCH"
-export SOURCE_DATE_EPOCH
 
 mkpkg() {
     name=$1 desc=$2 depends=$3 extra=${4:-}

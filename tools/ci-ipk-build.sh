@@ -12,6 +12,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 REPO=$(pwd)
+# §12: epoch/флаги репросборки одинаковы для cargo и упаковщика.
+. "$REPO/tools/repro-env.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
