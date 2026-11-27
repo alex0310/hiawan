@@ -176,6 +176,9 @@ fn worker_main(
     snap: Arc<Mutex<TunnelSnapshot>>,
     tx: std::sync::mpsc::Sender<Result<StartResult, String>>,
 ) {
+    // §10.1: часы роутера часто расходятся до DHCP/NTP; синхронизируем время
+    // до логина и DNS, иначе obfuscator отвергает корректный ответ сервера.
+    let _ = crate::time::sync_at_startup();
     match setup_tunnel(&params, &snap) {
         Ok((result, tun, ws, assigned)) => {
             let _ = tx.send(Ok(result));
