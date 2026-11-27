@@ -1,0 +1,146 @@
+use super::*;
+use hiawan_core::explain;
+use hiawan_core::logbuf::LogLevel;
+
+fn ring_with_events() -> LogRing {
+    let mut r = LogRing::new(8 * hiawan_core::logbuf::LOG_SLOT_SIZE).unwrap();
+    r.push(LogLevel::Info, 1, b"ordinary message").unwrap();
+    r.push(LogLevel::Warn, 2, b"event:apply.failed: bad key")
+        .unwrap();
+    r.push(LogLevel::Info, 3, b"event:spec.reloaded: ok")
+        .unwrap();
+    r
+}
+
+fn parse(body: &str) -> Option<ExtendedRequest> {
+    parse_request(&serde_json::from_str(body).unwrap())
+}
+
+#[test]
+fn parses_all_documented_methods() {
+    assert_eq!(
+        parse(r#"{"method":"apply.dryRun"}"#),
+        Some(ExtendedRequest::ApplyDryRun { spec: None })
+    );
+    assert_eq!(
+        parse(r#"{"method":"apply.dryRun","params":{"spec":"/tmp/s.json"}}"#),
+        Some(ExtendedRequest::ApplyDryRun {
+            spec: Some("/tmp/s.json".into())
+        })
+    );
+    assert_eq!(parse(r#"{"method":"diag"}"#), Some(ExtendedRequest::Diag));
+    assert_eq!(
+        parse(r#"{"method":"explain","params":{"query":" example.com "}}"#),
+        Some(ExtendedRequest::Explain {
+            query: "example.com".into()
+        })
+    );
+    assert_eq!(
+        parse(r#"{"method":"plugin.list"}"#),
+        Some(ExtendedRequest::PluginList)
+    );
+    assert_eq!(
+        parse(r#"{"method":"plugin.remove","params":{"name":"dnsd"}}"#),
+        Some(ExtendedRequest::PluginRemove {
+            name: "dnsd".into()
+        })
+    );
+    assert_eq!(
+        parse(r#"{"method":"metrics"}"#),
+        Some(ExtendedRequest::Metrics)
+    );
+    assert_eq!(
+        parse(r#"{"method":"snapshot.save"}"#),
+        Some(ExtendedRequest::SnapshotSave)
+    );
+    assert_eq!(
+        parse(r#"{"method":"snapshot.restore"}"#),
+        Some(ExtendedRequest::SnapshotRestore)
+    );
+    assert_eq!(
+        parse(r#"{"method":"rollback"}"#),
+        Some(ExtendedRequest::Rollback)
+    );
+    assert_eq!(
+        parse(r#"{"method":"shutdown"}"#),
+        Some(ExtendedRequest::Shutdown)
+    );
+    assert_eq!(
+        parse(r#"{"method":"events","params":{"limit":7}}"#),
+        Some(ExtendedRequest::Events { limit: 7 })
+    );
+}
+
+#[test]
+fn rejects_bad_params_without_falling_through() {
+    assert_eq!(parse(r#"{"method":"explain"}"#), None);
+    assert_eq!(parse(r#"{"method":"explain","params":{"query":""}}"#), None);
+    assert_eq!(
+        parse(r#"{"method":"plugin.remove","params":{"name":"../evil"}}"#),
+        None
+    );
+    assert_eq!(parse(r#"{"method":"events","params":{"limit":0}}"#), None);
+    assert_eq!(parse(r#"{"method":"unknown"}"#), None);
+    assert_eq!(
+        parse(r#"{"method":"apply.dryRun","params":{"spec":"../evil"}}"#),
+        Some(ExtendedRequest::ApplyDryRun { spec: None })
+    );
+}
+
+#[test]
+fn renders_diag_explain_and_operation() {
+    let diag = DiagView {
+        spec_path: "/etc/hiawan/spec.json",
+        spec_exists: true,
+        genl_ready: false,
+        plugins_managed: 2,
+        degraded: false,
+    };
+    let out: Value = serde_json::from_str(&render_diag_response(&diag)).unwrap();
+    assert_eq!(out["result"]["plugins_managed"], 2);
+    assert_eq!(out["result"]["spec_exists"], true);
+
+    let text = r#"{"version":2,"lan":{"devices":["br-lan"]},"outputs":{"direct":{"kind":"direct"}},"rules":[{"name":"all","out":"direct"}]}"#;
+    let e = explain::explain(text, "1.1.1.1").unwrap();
+    let out: Value = serde_json::from_str(&render_explain_response(&e)).unwrap();
+    assert_eq!(out["result"]["rule"], "all");
+    assert_eq!(out["result"]["output"], "direct");
+
+    let out: Value = serde_json::from_str(&render_operation_response(true, "ok")).unwrap();
+    assert_eq!(out["result"]["ok"], true);
+}
+
+#[test]
+fn renders_plugin_list_dry_run_and_events() {
+    let plugins = vec![PluginStatusView {
+        name: "dnsd".into(),
+        state: "running".into(),
+        pid: Some(12),
+        generation: 1,
+        failures: 0,
+        rss_kb: Some(700),
+        ready: true,
+    }];
+    let out: Value = serde_json::from_str(&render_plugin_list_response(&plugins)).unwrap();
+    assert_eq!(out["result"]["plugins"][0]["name"], "dnsd");
+
+    let out: Value = serde_json::from_str(&render_dry_run_response(
+        true,
+        Some(3),
+        &["dnsd".to_string()],
+        17,
+        "dry-run ok",
+    ))
+    .unwrap();
+    assert_eq!(out["result"]["rules"], 17);
+    assert_eq!(out["result"]["plugins"][0], "dnsd");
+
+    let events = ring_events(&ring_with_events(), 8);
+    assert_eq!(events.len(), 2);
+    assert_eq!(event_kind(&events[0]), Some("apply.failed"));
+    assert_eq!(event_kind(&events[1]), Some("spec.reloaded"));
+    assert_eq!(event_kind("ordinary"), None);
+    let out: Value = serde_json::from_str(&render_events_response(&events)).unwrap();
+    assert_eq!(out["result"]["events"].as_array().unwrap().len(), 2);
+    assert_eq!(snapshot_path(), SNAPSHOT_PATH);
+}

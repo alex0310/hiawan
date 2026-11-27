@@ -42,6 +42,7 @@ fn signed_index_for(dir: &Path, base: &Path, name: &str) -> (PathBuf, PathBuf) {
                 sha256: sha256_hex(manifest),
                 sig: None,
             },
+            bundle: None,
         },
     );
     let bytes = render_index(&index).unwrap().into_bytes();

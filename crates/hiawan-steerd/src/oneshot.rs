@@ -101,7 +101,7 @@ impl OneShotExecutor for SystemOneShotExecutor {
         if cfg.require_index_signatures {
             // Проверка при установке уже была в apply; здесь проверяем файлы
             // непосредственно перед запуском конфигуратора.
-            let pool = match KeyPool::production() {
+            let pool = match KeyPool::plugins() {
                 Ok(pool) => pool,
                 Err(e) => return Err(format!("ключи: {e}")),
             };

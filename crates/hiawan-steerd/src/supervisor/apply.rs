@@ -17,7 +17,7 @@ impl PluginSupervisor {
             self.signed_index = None;
             return Ok(());
         }
-        let pool = match KeyPool::production() {
+        let pool = match KeyPool::plugins() {
             Ok(pool) => pool,
             Err(e) => return Err(format!("ключи: {e}")),
         };

@@ -108,7 +108,32 @@ pub enum Command {
         limit: usize,
     },
     /// Перечитать и применить спеку плагинов через control-сокет steerd.
-    Apply,
+    /// `--dry-run` показывает план, не меняя состояние.
+    Apply {
+        dry_run: bool,
+        spec: Option<String>,
+    },
+    /// Полный статус демона (§6 ТЗ).
+    Status,
+    /// Офлайн-диагностика: без сети и без обращения к плагинам.
+    Diag,
+    /// Объяснить, какое правило спеки победило для домена/IP.
+    Explain {
+        query: String,
+    },
+    PluginList,
+    PluginRemove {
+        name: String,
+    },
+    /// Метрики через ctl-сокет (основной канал — TCP 127.0.0.1:9842).
+    Metrics,
+    SnapshotSave,
+    SnapshotRestore,
+    Rollback,
+    Shutdown,
+    Events {
+        limit: usize,
+    },
     /// Статус/подъём/опускание туннеля через демона.
     Tunnel {
         action: TunnelAction,
@@ -210,6 +235,9 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
         .collect();
     let cmd = words.first().cloned().ok_or(CliError::NoCommand)?;
     let mut a = Args::new(&words[1..]);
+    if let Some(extended) = ctl_ext::parse(&cmd, &mut a)? {
+        return Ok(extended);
+    }
     let command = match cmd.as_str() {
         "awg-spec" => {
             let conf = a
@@ -269,10 +297,6 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
                 min_level: level,
                 limit,
             }
-        }
-        "apply" => {
-            a.finish("apply")?;
-            Command::Apply
         }
         "upstream" => {
             let sub = a
@@ -439,6 +463,7 @@ pub fn parse(argv: &[String]) -> Result<Command, CliError> {
 }
 
 mod args;
+mod ctl_ext;
 mod help;
 mod report;
 mod tunnel;

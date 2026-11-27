@@ -16,6 +16,7 @@ pub mod dns_cache;
 pub mod dpi;
 pub mod emu;
 pub mod engine;
+pub mod explain;
 pub mod ipc;
 pub mod logbuf;
 pub mod mark;

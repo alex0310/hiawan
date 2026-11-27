@@ -4,6 +4,7 @@
 //! Никакого HTTP/TLS, никакого парсера «на все случаи»: один кадр = одна строка.
 
 use crate::catalog::PLUGIN_NAMES;
+use crate::control_ext::ExtendedRequest;
 use hiawan_core::logbuf::{LogLevel, LogRing};
 use serde_json::{json, Value};
 use std::fmt;
@@ -23,7 +24,9 @@ pub enum ControlRequest {
         limit: usize,
     },
     Status,
-    Apply,
+    Apply {
+        spec: Option<String>,
+    },
     /// Обязательная проверка подписанного плагина при установке (§8 ТЗ).
     /// Пакет уже распакован менеджером пакетов: метод проверяет именно
     /// установленные файлы и не принимает путей от клиента.
@@ -33,6 +36,8 @@ pub enum ControlRequest {
     /// Поднять/опустить WARP-туннель через демона (без секретов в RPC).
     WarpUp,
     WarpDown,
+    /// Методы §6 ТЗ, реализованные и покрытые в `control_ext`.
+    Extended(ExtendedRequest),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,7 +127,9 @@ pub fn parse_request(line: &str) -> Result<ControlRequest, ControlError> {
             })
         }
         "status" => Ok(ControlRequest::Status),
-        "apply" => Ok(ControlRequest::Apply),
+        "apply" => Ok(ControlRequest::Apply {
+            spec: crate::control_ext::spec_param(&v),
+        }),
         "plugin.install" => {
             let name = str_field(&v, "name").ok_or(ControlError::BadParams)?;
             if !PLUGIN_NAMES.contains(&name) {
@@ -134,7 +141,10 @@ pub fn parse_request(line: &str) -> Result<ControlRequest, ControlError> {
         }
         "warp.up" => Ok(ControlRequest::WarpUp),
         "warp.down" => Ok(ControlRequest::WarpDown),
-        _ => Err(ControlError::BadMethod),
+        _ => match crate::control_ext::parse_request(&v) {
+            Some(req) => Ok(ControlRequest::Extended(req)),
+            None => Err(ControlError::BadMethod),
+        },
     }
 }
 
@@ -179,6 +189,17 @@ pub struct PluginStatusView {
 pub struct FptnStatusView {
     pub phase: String,
     pub tun: Option<String>,
+    /// Детали FPTN пока не приходят по JSON-RPC из плагина; значения 0 — cheстно.
+    pub active_tunnels: u64,
+    pub reconnects: u64,
+    pub rtt_ms: u64,
+    pub probe_rtt_ms: u64,
+    pub keepalive_pings: u64,
+    pub bytes_rx: u64,
+    pub bytes_tx: u64,
+    pub yaff_errors: u64,
+    pub pool_slots: u64,
+    pub tunnel_lifetime_seconds: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

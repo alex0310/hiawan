@@ -47,6 +47,7 @@ fn record(exec: &[u8], manifest: &[u8]) -> PluginRecord {
             sha256: sha256_hex(manifest),
             sig: None,
         },
+        bundle: None,
     }
 }
 
@@ -284,6 +285,41 @@ fn check_artifact_in_compares_hash_and_optional_signature() {
     link_artifact.path = "plugin-dnsd-link".to_string();
     assert!(check_artifact_in(&dir, &link_artifact, ArtifactType::Plugin, &pool()).is_err());
     let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn optional_hplugin_bundle_is_verified_with_its_own_type() {
+    let dir = tmpdir("bundle");
+    let mut index = sample(b"exe", b"man");
+    let bundle = b"gzip-bundle-bytes";
+    fs::write(dir.join("plugin-dnsd"), b"exe").unwrap();
+    fs::write(dir.join("plugin-dnsd.json"), b"man").unwrap();
+    fs::write(dir.join("plugin-dnsd.hplugin"), bundle).unwrap();
+    fs::write(
+        dir.join("plugin-dnsd.hplugin.minisig"),
+        sign_bytes(
+            &DEV_SEED,
+            &DEV_KEY_ID,
+            bundle,
+            ArtifactType::Hplugin,
+            1_700_000_000,
+            None,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    index.plugins.get_mut("dnsd").unwrap().bundle = Some(Artifact {
+        path: "plugin-dnsd.hplugin".into(),
+        sha256: sha256_hex(bundle),
+        sig: Some("plugin-dnsd.hplugin.minisig".into()),
+    });
+    assert!(check_plugin_in(&index, &dir, "dnsd", ARCH, true, &pool()).is_ok());
+    // Подмена бандла ломает SHA256 даже при корректной подписи старого байта.
+    fs::write(dir.join("plugin-dnsd.hplugin"), b"tampered").unwrap();
+    assert!(matches!(
+        check_plugin_in(&index, &dir, "dnsd", ARCH, true, &pool()),
+        Err(IndexError::HashMismatch { .. })
+    ));
 }
 
 #[test]

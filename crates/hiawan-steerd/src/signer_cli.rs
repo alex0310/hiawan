@@ -73,6 +73,8 @@ pub fn usage() -> &'static str {
      hiawan-sign pubkey --seed FILE --out FILE\n\
      hiawan-sign index --seed FILE --plugin-dir DIR --arch ARCH --index PATH [--sig PATH] [--timestamp N] [--min-ver X.Y.Z] [--sign-files]\n\
      hiawan-sign verify --index PATH --sig PATH --plugin-dir DIR --arch ARCH [--pubkey FILE]\n\
+     hiawan-sign release --seed FILE --sums PATH --file PATH [--file PATH ...] [--timestamp N] [--pubkey FILE]\n\
+     hiawan-sign verify-release --sums PATH [--sig PATH] --pubkey FILE\n\
      Seed хранится только в FILE 0600 вне репозитория и никогда не печатается."
 }
 
@@ -82,6 +84,25 @@ pub enum Command {
     Pubkey { seed: PathBuf, out: PathBuf },
     Index(IndexOptions),
     Verify(VerifyOptions),
+    Release(ReleaseOptions),
+    VerifyRelease(VerifyReleaseOptions),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyReleaseOptions {
+    pub sums: PathBuf,
+    pub sig: PathBuf,
+    pub pubkey: PathBuf,
+}
+
+/// Подпись `SHA256SUMS` ключом релиза (только CI/упаковка, не демон).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseOptions {
+    pub seed: PathBuf,
+    pub sums: PathBuf,
+    pub files: Vec<PathBuf>,
+    pub timestamp: Option<u64>,
+    pub pubkey: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,7 +126,7 @@ pub struct VerifyOptions {
     pub pubkey: Option<PathBuf>,
 }
 
-fn take_value(args: &[String], i: &mut usize, flag: &str) -> Result<String, CliError> {
+pub(super) fn take_value(args: &[String], i: &mut usize, flag: &str) -> Result<String, CliError> {
     *i = i.saturating_add(1);
     args.get(*i)
         .cloned()
@@ -116,6 +137,9 @@ pub fn parse_args(args: &[String]) -> Result<Command, CliError> {
     let first = args
         .first()
         .ok_or_else(|| CliError::Usage("нет подкоманды".to_string()))?;
+    if let Some(cmd) = release::parse(args)? {
+        return Ok(cmd);
+    }
     match first.as_str() {
         "keygen" => {
             let mut out_dir = None;
@@ -241,7 +265,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, CliError> {
 }
 
 /// `SOURCE_DATE_EPOCH` даёт воспроизводимую подпись, иначе — текущее время.
-pub fn default_timestamp() -> u64 {
+pub(super) fn default_timestamp() -> u64 {
     if let Ok(text) = std::env::var("SOURCE_DATE_EPOCH") {
         if let Ok(ts) = text.parse() {
             return ts;
@@ -265,7 +289,7 @@ pub fn random_seed() -> Result<[u8; 32], CliError> {
     Ok(seed)
 }
 
-fn write_public(path: &Path, text: &str, mode: u32) -> Result<(), CliError> {
+pub(super) fn write_public(path: &Path, text: &str, mode: u32) -> Result<(), CliError> {
     let mut file = match OpenOptions::new()
         .write(true)
         .create(true)
@@ -283,7 +307,7 @@ fn write_public(path: &Path, text: &str, mode: u32) -> Result<(), CliError> {
     Ok(())
 }
 
-pub fn load_seed(path: &Path) -> Result<[u8; 32], CliError> {
+pub(super) fn load_seed(path: &Path) -> Result<[u8; 32], CliError> {
     let meta = fs::metadata(path).map_err(|e| CliError::Io(format!("{}: {e}", path.display())))?;
     if !meta.is_file() || meta.permissions().mode() & 0o077 != 0 {
         return Err(CliError::Io(format!(
@@ -306,9 +330,9 @@ fn pool_with_optional_key(pubkey: Option<&Path>) -> Result<keys::KeyPool, CliErr
                 },
             )
             .map_err(CliError::Verify)?;
-            Ok(keys::KeyPool::with_extra_key(extra))
+            Ok(keys::KeyPool::plugins_with_extra_key(extra))
         }
-        None => keys::KeyPool::production().map_err(CliError::Verify),
+        None => keys::KeyPool::plugins().map_err(CliError::Verify),
     }
 }
 
@@ -349,7 +373,7 @@ pub fn pubkey_command(seed_path: &Path, out_path: &Path) -> Result<String, CliEr
     ))
 }
 
-fn read_artifact(path: &Path) -> Result<Vec<u8>, CliError> {
+pub(super) fn read_artifact(path: &Path) -> Result<Vec<u8>, CliError> {
     fs::read(path).map_err(|e| CliError::Io(format!("{}: {e}", path.display())))
 }
 
@@ -415,6 +439,7 @@ fn build_index(opts: &IndexOptions) -> Result<String, CliError> {
                 arch: vec![opts.arch.clone()],
                 exec,
                 manifest,
+                bundle: None,
             },
         );
     }
@@ -459,9 +484,16 @@ pub fn run(args: &[String]) -> Result<String, CliError> {
         Command::Pubkey { seed, out } => pubkey_command(&seed, &out),
         Command::Index(opts) => build_index(&opts),
         Command::Verify(opts) => verify(&opts),
+        Command::Release(opts) => release::build_release(&opts),
+        Command::VerifyRelease(opts) => release::verify_release(&opts),
     }
 }
+
+mod release;
 
 #[cfg(test)]
 #[path = "signer_cli/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "signer_cli/tests_release.rs"]
+mod tests_release;

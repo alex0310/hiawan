@@ -80,6 +80,17 @@ pub struct PluginSupervisor {
     pub signed_index: Option<IndexFile>,
     /// Отказы проверки подписей/хэшей (§8: метрика `hiawan_signature_failures_total`).
     pub signature_failures: u64,
+    /// Счётчики apply для метрик §9 (обновляются glue-слоем демона).
+    pub applies_ok: u64,
+    pub applies_failed: u64,
+    pub applies_rolled_back: u64,
+    pub last_apply_ms: u64,
+    /// Отпечаток nft-значимых действий последнего успешно применённого плана.
+    pub last_nft_fingerprint: Option<u64>,
+    /// Отказы валидации/загрузки ruleset (метрика §9).
+    pub nft_batch_failures: u64,
+    /// Текст последней успешно применённой спеки — база для снимка/rollback.
+    pub last_applied_spec: Option<String>,
     /// Сколько раз запуск/тик был отклонён общим бюджетом 15,9 МБ.
     pub rss_budget_rejections: u64,
     pub fptn: FptnRuntime,

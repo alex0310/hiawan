@@ -38,6 +38,14 @@ done
 rm -rf "$WORK" "$OUT"
 mkdir -p "$WORK" "$OUT"
 
+. "$HIAWAN_SRC/tools/keys-env.sh"
+if [ -z "${INDEX_DIR:-}" ]; then
+    make_signed_index "$WORK/signed-index"
+    if [ -n "$SIGNED_INDEX_DIR" ]; then
+        INDEX_DIR=$SIGNED_INDEX_DIR
+    fi
+fi
+
 mkpkg() {
     name=$1 desc=$2 depends=$3 provides=$4
     dir="$WORK/$name"
@@ -149,6 +157,10 @@ cp "$FILES/hiawan.nft" "$D/usr/share/hiawan/nftables.d/hiawan.nft"
 # Конфиги объявлены conffiles в Makefile: apk сохраняет пользовательские
 # версии как *.apk-new и не перетирает их при обновлении пакета.
 cp "$FILES/hiawan.config" "$D/etc/config/hiawan"
+if [ "$EPHEMERAL_KEYS" = "1" ]; then
+    sed -i "s/option allow_unsigned_plugins '0'/option allow_unsigned_plugins '1'/" \
+        "$D/etc/config/hiawan"
+fi
 cp "$FILES/spec.json" "$D/etc/hiawan/spec.json"
 # Подписанный каталог — только если оператор явно подал результат подписи.
 # Никаких «доверенных репозиториев» и автообновлений: файлы локальные.
@@ -231,4 +243,5 @@ elif [ -n "$KMOD_APK" ]; then
     echo "kmod: $(basename "$KMOD_APK")"
 fi
 
+sign_release_sums "$OUT"
 echo "Готово: $OUT"

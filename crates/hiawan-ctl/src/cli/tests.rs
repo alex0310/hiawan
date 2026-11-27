@@ -143,8 +143,66 @@ fn logs_defaults_and_validation() {
 }
 
 #[test]
+fn parses_extended_ctl_commands() {
+    assert_eq!(
+        parse(&argv(&["apply", "--dry-run", "--spec", "/tmp/s.json"])).unwrap(),
+        Command::Apply {
+            dry_run: true,
+            spec: Some("/tmp/s.json".into())
+        }
+    );
+    assert_eq!(parse(&argv(&["status"])).unwrap(), Command::Status);
+    assert_eq!(parse(&argv(&["diag"])).unwrap(), Command::Diag);
+    assert_eq!(
+        parse(&argv(&["explain", "example.com"])).unwrap(),
+        Command::Explain {
+            query: "example.com".into()
+        }
+    );
+    assert_eq!(
+        parse(&argv(&["plugin", "list"])).unwrap(),
+        Command::PluginList
+    );
+    assert_eq!(
+        parse(&argv(&["plugin", "remove", "dnsd"])).unwrap(),
+        Command::PluginRemove {
+            name: "dnsd".into()
+        }
+    );
+    assert_eq!(parse(&argv(&["metrics"])).unwrap(), Command::Metrics);
+    assert_eq!(
+        parse(&argv(&["snapshot", "save"])).unwrap(),
+        Command::SnapshotSave
+    );
+    assert_eq!(
+        parse(&argv(&["snapshot", "restore"])).unwrap(),
+        Command::SnapshotRestore
+    );
+    assert_eq!(parse(&argv(&["rollback"])).unwrap(), Command::Rollback);
+    assert_eq!(parse(&argv(&["shutdown"])).unwrap(), Command::Shutdown);
+    assert_eq!(
+        parse(&argv(&["events", "--limit", "4"])).unwrap(),
+        Command::Events { limit: 4 }
+    );
+    assert!(parse(&argv(&["explain"])).is_err());
+    assert!(parse(&argv(&["plugin", "bogus"])).is_err());
+    assert!(parse(&argv(&["snapshot", "bogus"])).is_err());
+    assert!(parse(&argv(&["events", "--limit", "x"])).is_err());
+    assert!(parse(&argv(&["events", "--limit"])).is_err());
+    assert!(parse(&argv(&["plugin", "remove"])).is_err());
+    assert!(parse(&argv(&["diag", "extra"])).is_err());
+    assert!(parse(&argv(&["status", "extra"])).is_err());
+}
+
+#[test]
 fn apply_command() {
-    assert_eq!(parse(&argv(&["apply"])).unwrap(), Command::Apply);
+    assert_eq!(
+        parse(&argv(&["apply"])).unwrap(),
+        Command::Apply {
+            dry_run: false,
+            spec: None
+        }
+    );
     assert_eq!(parse(&argv(&["spec-schema"])).unwrap(), Command::SpecSchema);
     assert!(matches!(
         parse(&argv(&["apply", "extra"])),

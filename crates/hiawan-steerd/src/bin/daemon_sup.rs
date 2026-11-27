@@ -1,17 +1,20 @@
 //! Интеграция супервизора плагинов в epoll-цикл демона:
 //! применение спеки, сигналы, таймеры backoff/RSS, ctl `apply`, shutdown.
 
+#[path = "daemon_ctl.rs"]
+mod daemon_ctl;
+#[path = "daemon_nft.rs"]
+mod daemon_nft;
+#[path = "daemon_status.rs"]
+mod daemon_status;
+pub(super) use daemon_status::{refresh_warp, status_views, warp_command};
+
 use hiawan_core::logbuf::{LogLevel, LogRing};
 use hiawan_steerd::coexistence;
 use hiawan_steerd::config::DaemonConfig;
-use hiawan_steerd::control::{FptnStatusView, PluginStatusView, RssBudgetView, WarpStatusView};
-use hiawan_steerd::fptn_runtime::FptnPhase;
-use hiawan_steerd::plugins::{plugin_ready_path, read_vmrss_kb, PluginState};
 use hiawan_steerd::route_policy;
 use hiawan_steerd::supervisor::{ApplyOutcome, PluginSupervisor, SupervisorConfig};
 use hiawan_steerd::warp_runtime::WarpRuntime;
-use std::fs;
-use std::process::{Command as Process, Stdio};
 
 pub const RSS_CHECK_INTERVAL_MS: u64 = 5000;
 
@@ -35,125 +38,6 @@ pub fn sup_config(cfg: &DaemonConfig) -> SupervisorConfig {
     }
 }
 
-fn plugin_state_label(state: &PluginState) -> &'static str {
-    match state {
-        PluginState::Stopped => "stopped",
-        PluginState::Starting => "starting",
-        PluginState::Running { .. } => "running",
-        PluginState::Backoff { .. } => "backoff",
-        PluginState::Stopping { .. } => "stopping",
-        PluginState::Degraded { .. } => "degraded",
-    }
-}
-
-fn fptn_phase_label(phase: FptnPhase) -> &'static str {
-    match phase {
-        FptnPhase::Idle => "idle",
-        FptnPhase::WaitingSocket => "waiting_socket",
-        FptnPhase::Connecting => "connecting",
-        FptnPhase::Starting => "starting",
-        FptnPhase::Running => "running",
-        FptnPhase::Stopping => "stopping",
-        FptnPhase::Failed => "failed",
-    }
-}
-
-/// Снимок управляемых процессов для JSON-RPC `status`.
-pub fn status_views(
-    sup: &PluginSupervisor,
-    warp: &WarpRuntime,
-) -> (
-    Vec<PluginStatusView>,
-    FptnStatusView,
-    WarpStatusView,
-    RssBudgetView,
-) {
-    let plugins = sup
-        .plugins
-        .values()
-        .map(|p| PluginStatusView {
-            name: p.entry.name.clone(),
-            state: plugin_state_label(&p.entry.state).to_string(),
-            pid: p.pid,
-            generation: p.entry.generation,
-            failures: p.failures,
-            rss_kb: p.pid.and_then(read_vmrss_kb),
-            ready: plugin_ready_path(&p.entry.name).exists(),
-        })
-        .collect();
-    let fptn = FptnStatusView {
-        phase: fptn_phase_label(sup.fptn.phase).to_string(),
-        tun: sup.fptn.tun.clone(),
-    };
-    let budget = RssBudgetView {
-        total_bytes: sup.running_rss_bytes(),
-        limit_bytes: hiawan_steerd::rss_budget::TOTAL_BUDGET_BYTES,
-        rejections: sup.rss_budget_rejections,
-    };
-    (plugins, fptn, warp.view(), budget)
-}
-
-/// Поднять/опустить WARP через демона. Секреты не принимаются и не логируются.
-pub fn warp_command(
-    scfg: &SupervisorConfig,
-    warp: &mut WarpRuntime,
-    up: bool,
-    now_ms: u64,
-) -> String {
-    use hiawan_steerd::control;
-
-    let text = fs::read_to_string(&scfg.spec_path).unwrap_or_default();
-    *warp = WarpRuntime::from_spec_text(&text);
-    if up && !warp.enabled {
-        warp.mark_error("masque/warp не включён в spec.json", now_ms);
-        return control::render_warp_response(false, &warp.state, &warp.error);
-    }
-    let args = warp.command_args(up);
-    let outcome = Process::new("/usr/bin/hiawan-ctl")
-        .args(&args)
-        .stdin(Stdio::null())
-        .output();
-    match outcome {
-        Ok(out) if out.status.success() => {
-            if up {
-                warp.mark_up(now_ms);
-            } else {
-                warp.mark_down(now_ms);
-            }
-            control::render_warp_response(true, &warp.state, "ok")
-        }
-        Ok(out) => {
-            let code = out
-                .status
-                .code()
-                .map(|c| c.to_string())
-                .unwrap_or_else(|| "signal".to_string());
-            warp.mark_error(&format!("hiawan-ctl: exit {code}"), now_ms);
-            control::render_warp_response(false, &warp.state, &warp.error)
-        }
-        Err(e) => {
-            warp.mark_error(&format!("hiawan-ctl: {e}"), now_ms);
-            control::render_warp_response(false, &warp.state, &warp.error)
-        }
-    }
-}
-
-/// Перечитать секцию transports и привести туннель в соответствие со спекой.
-/// Плохая спека оставляет туннель в покое (честный `no-op`).
-pub fn refresh_warp(scfg: &SupervisorConfig, warp: &mut WarpRuntime, now_ms: u64) {
-    let text = fs::read_to_string(&scfg.spec_path).unwrap_or_default();
-    if hiawan_core::spec::parse_spec(&text).is_err() {
-        return;
-    }
-    let was_up = warp.state == "up";
-    *warp = WarpRuntime::from_spec_text(&text);
-    if warp.enabled && warp.state != "up" {
-        let _ = warp_command(scfg, warp, true, now_ms);
-    } else if !warp.enabled && was_up {
-        let _ = warp_command(scfg, warp, false, now_ms);
-    }
-}
-
 pub fn log_info(ring: &mut LogRing, now_ms: u64, msg: &str) {
     let _ = ring.push(LogLevel::Info, now_ms, msg.as_bytes());
 }
@@ -171,7 +55,25 @@ pub fn apply_spec(
     ring: &mut LogRing,
     engine: &mut hiawan_core::engine::SteerEngine,
     now_ms: u64,
+    spec_override: Option<&str>,
 ) -> ApplyOutcome {
+    let local_cfg;
+    let cfg = match spec_override {
+        Some(path) => {
+            local_cfg = SupervisorConfig {
+                spec_path: path.to_string(),
+                ..scfg.clone()
+            };
+            &local_cfg
+        }
+        None => scfg,
+    };
+    let spec_text = std::fs::read_to_string(&cfg.spec_path).unwrap_or_default();
+    let baseline = sup
+        .last_applied_spec
+        .clone()
+        .unwrap_or_else(|| spec_text.clone());
+    daemon_ctl::snapshot_before_apply(&baseline);
     let coex = coexistence::detect(hiawan_core::mark::HIAWAN_BYPASS_BIT);
     engine.set_coexistence_conflict(coex.conflict);
     if coex.zapret_detected || coex.zapret2_detected {
@@ -189,8 +91,9 @@ pub fn apply_spec(
             ),
         );
     }
-    let built = route_policy::build_from_spec(std::path::Path::new(&scfg.spec_path));
-    let out = {
+    let built = route_policy::build_from_spec(std::path::Path::new(&cfg.spec_path));
+    let started = std::time::Instant::now();
+    let mut out = {
         let mut sink = |m: &str| {
             if m.contains("ошибка")
                 || m.contains("отклонён")
@@ -203,9 +106,45 @@ pub fn apply_spec(
                 log_info(ring, now_ms, m);
             }
         };
-        sup.apply_spec_path(scfg, now_ms, &mut sink)
+        sup.apply_spec_path(cfg, now_ms, &mut sink)
     };
+    sup.last_apply_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+    // Синхронизация базового nftables: supremacy nft -f - (netlink batch) после
+    // dry-run nft -c -f -. rtnetlink/плагины согласуются компенсационным откатом.
+    if out.ok {
+        sup.last_applied_spec = Some(spec_text.clone());
+        if let Ok(prepared) = hiawan_steerd::plugins::prepare_spec_text(&spec_text) {
+            if hiawan_steerd::nft_sync::needs_update(sup.last_nft_fingerprint, &prepared.plan) {
+                match daemon_nft::apply_ruleset() {
+                    Ok(()) => {
+                        sup.last_nft_fingerprint =
+                            Some(hiawan_steerd::nft_sync::fingerprint(&prepared.plan));
+                        let _ = ring.push(
+                            LogLevel::Info,
+                            now_ms,
+                            b"event:spec.reloaded: nft ruleset applied",
+                        );
+                    }
+                    Err(e) => {
+                        sup.nft_batch_failures = sup.nft_batch_failures.saturating_add(1);
+                        out.ok = false;
+                        out.message = format!("nft: {e}");
+                    }
+                }
+            }
+        }
+    }
+    if out.ok {
+        sup.applies_ok = sup.applies_ok.saturating_add(1);
+    } else {
+        sup.applies_failed = sup.applies_failed.saturating_add(1);
+    }
     if !out.ok {
+        let _ = ring.push(
+            LogLevel::Warn,
+            now_ms,
+            format!("event:apply.failed: {}", out.message).as_bytes(),
+        );
         log_warn(ring, now_ms, &format!("apply: {}", out.message));
     } else {
         engine.set_policy(built.policy);
@@ -220,8 +159,14 @@ pub fn apply_spec(
             );
         }
         if out.degraded {
+            let _ = ring.push(
+                LogLevel::Warn,
+                now_ms,
+                b"event:plugin.unavail: applying degraded spec",
+            );
             log_warn(ring, now_ms, &format!("apply: {}", out.message));
         } else {
+            let _ = ring.push(LogLevel::Info, now_ms, b"event:spec.reloaded: applied");
             log_info(ring, now_ms, &format!("apply: {}", out.message));
         }
     }
@@ -411,8 +356,15 @@ pub fn handle_ctl(ctx: &mut CtlContext<'_>) {
                     warp: &warp_view,
                 })
             }
-            Ok(ControlRequest::Apply) => {
-                let out = apply_spec(supervisor, scfg, ring, engine, super::now_ms());
+            Ok(ControlRequest::Apply { spec }) => {
+                let out = apply_spec(
+                    supervisor,
+                    scfg,
+                    ring,
+                    engine,
+                    super::now_ms(),
+                    spec.as_deref(),
+                );
                 refresh_warp(scfg, warp, super::now_ms());
                 control::render_apply_response(out.ok, out.generation, out.degraded, &out.message)
             }
@@ -433,10 +385,70 @@ pub fn handle_ctl(ctx: &mut CtlContext<'_>) {
             }
             Ok(ControlRequest::WarpUp) => warp_command(scfg, warp, true, super::now_ms()),
             Ok(ControlRequest::WarpDown) => warp_command(scfg, warp, false, super::now_ms()),
+            Ok(ControlRequest::Extended(req)) => daemon_ctl::handle(
+                req,
+                &mut daemon_ctl::ExtContext {
+                    ring,
+                    engine,
+                    supervisor,
+                    scfg,
+                    warp,
+                    genl_ready: *genl_ready,
+                    ctl_denied: deny_limiter.denied_total(),
+                },
+            ),
             Err(e) => control::render_error(e),
         };
         let _ = stream.write_all(response.as_bytes());
     }
+}
+
+///bytes собранных метрик §9 (один источник и для TCP, и для ctl `metrics`).
+pub fn metrics_body(
+    engine: &hiawan_core::engine::SteerEngine,
+    sup: &PluginSupervisor,
+    warp: &WarpRuntime,
+    ctl_denied: u64,
+) -> String {
+    let counters = engine.counters();
+    let mut body = format!(
+        "# TYPE hiawan_verdicts_total counter\nhiawan_verdicts_total {}\n\
+         # TYPE hiawan_dpi_hits_total counter\nhiawan_dpi_hits_total {}\n",
+        counters.verdicts, counters.dpi_hits
+    );
+    let (plugins, fptn, warp_view, budget) = status_views(sup, warp);
+    let ruleset = hiawan_core::rules::render_nftables(&hiawan_core::rules::DEFAULT_NFT);
+    let (nft_rules, nft_sets) = hiawan_steerd::metrics_view::nft_counts(&ruleset);
+    body.push_str(&hiawan_steerd::metrics_view::render(
+        &hiawan_steerd::metrics_view::MetricsView {
+            core_rss_bytes: hiawan_steerd::metrics_view::self_rss_bytes(),
+            uptime_seconds: engine.now_ms() / 1000,
+            budget: &budget,
+            applies_ok: sup.applies_ok,
+            applies_failed: sup.applies_failed,
+            applies_rolled_back: sup.applies_rolled_back,
+            apply_duration_ms: sup.last_apply_ms,
+            nft_rules,
+            nft_sets,
+            nft_batch_failures: sup.nft_batch_failures,
+            plugins: &plugins,
+            fptn: &fptn,
+            warp: &warp_view,
+            signature_failures: sup.signature_failures,
+            ctl_denied,
+            dns_cache_entries: engine.cache_len(),
+            dns_fakeip_entries: 0,
+            dns_reverse_entries: 0,
+            active_conns: 0,
+            rtt_ms: 0,
+            ewma_rtt_ms: 0,
+            jitter_ms: 0,
+            pressure_level: 0,
+            memory_available_bytes: 0,
+            external_desync_present: u8::from(engine.coexistence_conflict()),
+        },
+    ));
+    body
 }
 
 pub fn handle_metrics(
@@ -444,8 +456,8 @@ pub fn handle_metrics(
     engine: &mut hiawan_core::engine::SteerEngine,
     sup: &PluginSupervisor,
     warp: &WarpRuntime,
+    ctl_deny: &hiawan_steerd::peercred::DenyLimiter,
 ) {
-    use hiawan_core::engine::{EngineAction, EngineEvent};
     use hiawan_core::metrics;
     use std::io::{Read, Write};
     while let Ok((mut stream, _)) = listener.accept() {
@@ -455,23 +467,9 @@ pub fn handle_metrics(
         if !metrics::is_metrics_request(&head[..n]) {
             continue;
         }
-        for action in engine.handle(EngineEvent::MetricsScrapeRequested) {
-            if let EngineAction::SendHttpMetricsResponse { mut body } = action {
-                let (plugins, fptn, warp_view, budget) = status_views(sup, warp);
-                body.extend_from_slice(
-                    hiawan_steerd::control::render_runtime_metrics(
-                        &plugins,
-                        &fptn,
-                        &warp_view,
-                        &budget,
-                        sup.signature_failures,
-                    )
-                    .as_bytes(),
-                );
-                let response = metrics::render_response(&body);
-                let _ = stream.write_all(&response);
-            }
-        }
+        let body = metrics_body(engine, sup, warp, ctl_deny.denied_total());
+        let response = metrics::render_response(body.as_bytes());
+        let _ = stream.write_all(&response);
     }
 }
 

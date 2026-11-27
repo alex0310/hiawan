@@ -26,6 +26,14 @@ done
 rm -rf "$WORK" "$OUT"
 mkdir -p "$WORK" "$OUT"
 
+. "$HIAWAN_SRC/tools/keys-env.sh"
+if [ -z "${INDEX_DIR:-}" ]; then
+    make_signed_index "$WORK/signed-index"
+    if [ -n "$SIGNED_INDEX_DIR" ]; then
+        INDEX_DIR=$SIGNED_INDEX_DIR
+    fi
+fi
+
 . "$HIAWAN_SRC/tools/repro-env.sh"
 MTIME="@$SOURCE_DATE_EPOCH"
 
@@ -89,6 +97,10 @@ cp "$FILES/hiawan.init" "$D/etc/init.d/hiawan"
 cp "$FILES/hiawan.hotplug" "$D/etc/hotplug.d/iface/95-hiawan"
 cp "$FILES/hiawan.nft" "$D/usr/share/hiawan/nftables.d/hiawan.nft"
 cp "$FILES/hiawan.config" "$D/etc/config/hiawan"
+if [ "$EPHEMERAL_KEYS" = "1" ]; then
+    sed -i "s/option allow_unsigned_plugins '0'/option allow_unsigned_plugins '1'/" \
+        "$D/etc/config/hiawan"
+fi
 cp "$FILES/spec.json" "$D/etc/hiawan/spec.json"
 if [ -n "${INDEX_DIR:-}" ] && [ -f "$INDEX_DIR/index.json" ] && [ -f "$INDEX_DIR/index.json.sig" ]; then
     mkdir -p "$D/etc/hiawan/keys/index" "$D/etc/hiawan/keys/plugins" "$D/etc/hiawan/keys/protocols"
@@ -150,4 +162,5 @@ for plugin in dnsd fptn awg; do
 done
 
 (cd "$OUT" && sha256sum ./*.ipk >SHA256SUMS)
+sign_release_sums "$OUT" '*.ipk'
 echo "Готово: $OUT"

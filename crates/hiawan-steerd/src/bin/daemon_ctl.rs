@@ -1,0 +1,150 @@
+//! Обработка расширенных ctl-методов §6 ТЗ. Системная обвязка: файлы в tmpfs,
+//! сигналы, мутация супервизора. Вся чистая логика — в `control_ext`/`explain`.
+
+use super::{apply_spec, log_info, metrics_body, refresh_warp, status_views};
+use hiawan_core::engine::SteerEngine;
+use hiawan_core::logbuf::LogRing;
+use hiawan_steerd::control_ext::{self, DiagView, ExtendedRequest, SNAPSHOT_PATH};
+use hiawan_steerd::supervisor::{PluginSupervisor, SupervisorConfig};
+use hiawan_steerd::warp_runtime::WarpRuntime;
+use std::fs;
+use std::io;
+use std::path::Path;
+
+pub struct ExtContext<'a> {
+    pub ring: &'a mut LogRing,
+    pub engine: &'a mut SteerEngine,
+    pub supervisor: &'a mut PluginSupervisor,
+    pub scfg: &'a SupervisorConfig,
+    pub warp: &'a mut WarpRuntime,
+    pub genl_ready: bool,
+    pub ctl_denied: u64,
+}
+
+/// Запись `0600` через tmp+rename: секретная спка не появляется под именем
+/// раньше времени (§13 ТЗ).
+fn write_0600(path: &str, text: &str) -> io::Result<()> {
+    let tmp = format!("{path}.tmp");
+    let _ = fs::remove_file(&tmp);
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(text.as_bytes())?;
+    }
+    fs::rename(&tmp, path)
+}
+
+/// Перед каждым apply сохраняем **последнюю применённую** спеку (из памяти
+/// супервизора, а не из уже изменённого файла) — основа для rollback.
+pub fn snapshot_before_apply(last_applied: &str) {
+    let old = fs::read_to_string(SNAPSHOT_PATH).unwrap_or_default();
+    if old != last_applied {
+        let _ = write_0600(SNAPSHOT_PATH, last_applied);
+    }
+}
+
+fn restore_snapshot(spec_path: &str) -> Result<(), String> {
+    let text = fs::read_to_string(SNAPSHOT_PATH).map_err(|e| format!("снимок: {e}"))?;
+    let current = fs::read_to_string(spec_path).unwrap_or_default();
+    if current != text {
+        write_0600(spec_path, &text).map_err(|e| format!("запись спки: {e}"))?;
+    }
+    Ok(())
+}
+
+fn event(ring: &mut LogRing, now: u64, text: &str) {
+    let _ = ring.push(
+        hiawan_core::logbuf::LogLevel::Info,
+        now,
+        format!("event:{text}").as_bytes(),
+    );
+}
+
+pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
+    let now = super::super::now_ms();
+    match req {
+        ExtendedRequest::ApplyDryRun { spec } => {
+            let path = spec.as_deref().unwrap_or(&ctx.scfg.spec_path);
+            let text = fs::read_to_string(path).unwrap_or_default();
+            match hiawan_steerd::plugins::prepare_spec_text(&text) {
+                Ok(p) => control_ext::render_dry_run_response(
+                    true,
+                    Some(p.generation),
+                    &p.plugin_names,
+                    p.plan.actions.len(),
+                    &format!("dry-run: {} действий", p.plan.actions.len()),
+                ),
+                Err(e) => control_ext::render_dry_run_response(false, None, &[], 0, &e.to_string()),
+            }
+        }
+        ExtendedRequest::Diag => {
+            let (plugins, _f, _w, _b) = status_views(ctx.supervisor, ctx.warp);
+            control_ext::render_diag_response(&DiagView {
+                spec_path: &ctx.scfg.spec_path,
+                spec_exists: Path::new(&ctx.scfg.spec_path).exists(),
+                genl_ready: ctx.genl_ready,
+                plugins_managed: plugins.len(),
+                degraded: ctx.supervisor.status_degraded(),
+            })
+        }
+        ExtendedRequest::Explain { query } => {
+            let text = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
+            match hiawan_core::explain::explain(&text, &query) {
+                Ok(e) => control_ext::render_explain_response(&e),
+                Err(e) => control_ext::render_operation_response(false, &e.to_string()),
+            }
+        }
+        ExtendedRequest::PluginList => {
+            let (plugins, _f, _w, _b) = status_views(ctx.supervisor, ctx.warp);
+            control_ext::render_plugin_list_response(&plugins)
+        }
+        ExtendedRequest::PluginRemove { name } => {
+            let mut sink = |m: &str| log_info(ctx.ring, now, m);
+            ctx.supervisor.request_stop(&name, now, false, &mut sink);
+            ctx.supervisor.plugins.remove(&name);
+            hiawan_steerd::plugins::cleanup_plugin_socket(&name);
+            event(ctx.ring, now, &format!("output.down: {name}"));
+            control_ext::render_operation_response(true, &format!("{name}: остановлен"))
+        }
+        ExtendedRequest::Metrics => {
+            let body = metrics_body(ctx.engine, ctx.supervisor, ctx.warp, ctx.ctl_denied);
+            let v: serde_json::Value = serde_json::json!({
+                "jsonrpc": "2.0", "id": 1, "result": { "text": body }
+            });
+            v.to_string()
+        }
+        ExtendedRequest::SnapshotSave => match fs::read_to_string(&ctx.scfg.spec_path) {
+            Ok(text) => match write_0600(SNAPSHOT_PATH, &text) {
+                Ok(()) => control_ext::render_operation_response(true, "снимок сохранён"),
+                Err(e) => control_ext::render_operation_response(false, &e.to_string()),
+            },
+            Err(e) => control_ext::render_operation_response(false, &e.to_string()),
+        },
+        ExtendedRequest::SnapshotRestore | ExtendedRequest::Rollback => {
+            match restore_snapshot(&ctx.scfg.spec_path) {
+                Ok(()) => {
+                    event(ctx.ring, now, "spec.reloaded: rollback");
+                    let out = apply_spec(ctx.supervisor, ctx.scfg, ctx.ring, ctx.engine, now, None);
+                    refresh_warp(ctx.scfg, ctx.warp, now);
+                    control_ext::render_operation_response(
+                        out.ok,
+                        &format!("snapshot restore: {}", out.message),
+                    )
+                }
+                Err(e) => control_ext::render_operation_response(false, &e),
+            }
+        }
+        ExtendedRequest::Shutdown => {
+            let rc = unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+            control_ext::render_operation_response(rc == 0, "shutdown requested")
+        }
+        ExtendedRequest::Events { limit } => {
+            control_ext::render_events_response(&control_ext::ring_events(ctx.ring, limit))
+        }
+    }
+}

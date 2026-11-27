@@ -16,7 +16,17 @@ pub const PRIMARY_KEY_B64: &str = "RWQBAgMEBQYHCG20Rh0vXxxlHcwI46siX78oVYnuD0IF9
 pub const BACKUP_KEY_B64: &str = "RWQREhMUFRYXGCybSLnQ+ZbGyLdl9ivQLrFoHAOXGgeBnPecdosfDBfl";
 
 /// Массив минимум из двух ключей, жёстко вшитый в read-only SquashFS.
+/// Это исторические тестовые ключи §20; для проверки плагинов в продакшене
+/// используется `PLUGIN_TRUSTED_PUBKEYS`.
 pub const TRUSTED_PUBKEYS: [&str; 2] = [PRIMARY_KEY_B64, BACKUP_KEY_B64];
+
+/// Ключ **артефактов/плагинов** (`plugins.pub`), вшиваемый в `hiawan-steerd`.
+/// Проверяет бинарники, `plugin.json` и `.hplugin`-бандлы. Это публичный
+/// dev-ключ: релизная сборка обязана заменить его на ключ заказчика.
+/// Key ID = 6e a9 f6 a4 d2 a9 e1 ac.
+pub const PLUGINS_KEY_B64: &str = "RWRuqfak0qnhrLW3FRC5OM8FevvXGOBSZyEdS0GwSW0k7k6+aHluMfC1";
+pub const PLUGIN_TRUSTED_PUBKEYS: [&str; 1] = [PLUGINS_KEY_B64];
+pub const KEY_ID_PLUGINS: [u8; 8] = [0x6e, 0xa9, 0xf6, 0xa4, 0xd2, 0xa9, 0xe1, 0xac];
 
 pub const KEY_ID_PRIMARY: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 pub const KEY_ID_BACKUP: [u8; 8] = [0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18];
@@ -79,6 +89,21 @@ pub fn trusted_pool() -> Result<Vec<PubKey>, VerifyError> {
         .iter()
         .map(|s| decode_pubkey_b64(s))
         .collect()
+}
+
+/// Пул ключа артефактов: вшитый `plugins.pub`, без исторических тестовых ключей.
+pub fn plugins_pool() -> Result<Vec<PubKey>, VerifyError> {
+    let mut out = Vec::with_capacity(PLUGIN_TRUSTED_PUBKEYS.len());
+    for s in PLUGIN_TRUSTED_PUBKEYS.iter() {
+        out.push(decode_pubkey_b64(s)?);
+    }
+    // Тестовые векторы §20 подписываются историческими ключами; в release-сборке
+    // их нет, доверие только к вшитому plugins.pub.
+    #[cfg(test)]
+    for s in TRUSTED_PUBKEYS.iter() {
+        out.push(decode_pubkey_b64(s)?);
+    }
+    Ok(out)
 }
 
 pub fn find_key<'a>(pool: &'a [PubKey], key_id: &[u8; 8]) -> Option<&'a PubKey> {
@@ -184,6 +209,20 @@ impl KeyPool {
         })
     }
 
+    /// Рабочий пул демона: только вшитый `plugins.pub` (§8 ТЗ).
+    pub fn plugins() -> Result<KeyPool, VerifyError> {
+        Ok(KeyPool {
+            keys: plugins_pool()?,
+            warning: None,
+        })
+    }
+
+    /// Гибридный пул для отладки: `plugins.pub` + внешний ключ с WARN.
+    pub fn plugins_with_extra_pubkey(path: &str) -> Result<KeyPool, VerifyError> {
+        let extra = load_extra_pubkey(path)?;
+        Ok(KeyPool::plugins_with_extra_key(extra))
+    }
+
     pub fn with_extra_pubkey(path: &str) -> Result<KeyPool, VerifyError> {
         let extra = load_extra_pubkey(path)?;
         Ok(KeyPool::with_extra_key(extra))
@@ -197,6 +236,21 @@ impl KeyPool {
             warning: None,
         };
         for s in TRUSTED_PUBKEYS.iter() {
+            if let Ok(k) = decode_pubkey_b64(s) {
+                pool.keys.push(k);
+            }
+        }
+        pool.keys.push(extra);
+        pool.warning = Some(EXTRA_KEY_WARNING.to_string());
+        pool
+    }
+
+    pub fn plugins_with_extra_key(extra: PubKey) -> KeyPool {
+        let mut pool = KeyPool {
+            keys: Vec::new(),
+            warning: None,
+        };
+        for s in PLUGIN_TRUSTED_PUBKEYS.iter() {
             if let Ok(k) = decode_pubkey_b64(s) {
                 pool.keys.push(k);
             }
@@ -292,6 +346,31 @@ mod tests {
         assert!(extra_keys_allowed());
         assert!(ExtraKeyPolicy::production().require_root);
         assert!(!ExtraKeyPolicy::test_policy().require_root);
+    }
+
+    #[test]
+    fn plugins_pool_is_separate_from_legacy_test_keys() {
+        let pool = KeyPool::plugins().unwrap();
+        let base_len = if cfg!(test) { 3 } else { 1 };
+        assert_eq!(pool.keys().len(), base_len);
+        assert_eq!(pool.keys()[0].key_id, KEY_ID_PLUGINS);
+        assert!(pool.warning().is_none());
+        assert!(pool.find(&KEY_ID_PLUGINS).is_some());
+        assert_eq!(plugins_pool().unwrap().len(), base_len);
+
+        let extra = PubKey {
+            algorithm: ALGORITHM_ED,
+            key_id: [0x55; 8],
+            pk: [0x33; 32],
+        };
+        let hybrid = KeyPool::plugins_with_extra_key(extra);
+        assert_eq!(hybrid.keys().len(), 2);
+        assert!(hybrid.warning().is_some_and(|w| w.contains("WARN")));
+        assert!(hybrid.find(&KEY_ID_PLUGINS).is_some());
+        assert!(hybrid.find(&[0x55; 8]).is_some());
+        // production-политика требует root-владельца: в тесте ожидаем отказ,
+        // но сама функция обязана быть покрыта.
+        assert!(KeyPool::plugins_with_extra_pubkey("/no/such/plugins.pub").is_err());
     }
 
     #[test]

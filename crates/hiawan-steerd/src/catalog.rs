@@ -43,6 +43,9 @@ pub struct PluginRecord {
     pub arch: Vec<String>,
     pub exec: Artifact,
     pub manifest: Artifact,
+    /// Необязательный `.hplugin`-бандл (gzip); подпись типа `hplugin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<Artifact>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,6 +178,9 @@ pub fn validate_index(index: &IndexFile) -> Result<(), IndexError> {
         }
         validate_artifact(&record.exec, &expected_exec_path(name))?;
         validate_artifact(&record.manifest, &expected_manifest_path(name))?;
+        if let Some(bundle) = &record.bundle {
+            validate_artifact(bundle, &format!("plugin-{name}.hplugin"))?;
+        }
     }
     Ok(())
 }
@@ -316,6 +322,9 @@ pub fn check_plugin_in(
     check_artifact_in(base, &record.exec, ArtifactType::Plugin, pool)?;
     if require_manifest {
         check_artifact_in(base, &record.manifest, ArtifactType::Manifest, pool)?;
+    }
+    if let Some(bundle) = &record.bundle {
+        check_artifact_in(base, bundle, ArtifactType::Hplugin, pool)?;
     }
     Ok(())
 }

@@ -36,6 +36,8 @@ pub struct DenyLimiter {
     max_keys: usize,
     seen: Vec<(DenyKey, VecDeque<u64>)>,
     epoch: Instant,
+    /// Все отказы (не только записанные в лог) — для метрики `hiawan_ctl_denied_total`.
+    denied_total: u64,
 }
 
 impl Default for DenyLimiter {
@@ -52,7 +54,12 @@ impl DenyLimiter {
             max_keys,
             seen: Vec::new(),
             epoch: Instant::now(),
+            denied_total: 0,
         }
+    }
+
+    pub fn denied_total(&self) -> u64 {
+        self.denied_total
     }
 
     /// Вариант с собственным монотонным счётчиком времени для glue-кода.
@@ -63,6 +70,7 @@ impl DenyLimiter {
 
     /// Детерминированный вариант для тестов и внешних циклов с `now_ms`.
     pub fn should_log_at(&mut self, cred: &PeerCred, now_ms: u64) -> bool {
+        self.denied_total = self.denied_total.saturating_add(1);
         let key = DenyKey::new(cred);
         let idx = match self.seen.iter().position(|(k, _)| *k == key) {
             Some(idx) => idx,

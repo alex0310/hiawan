@@ -10,6 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command as Process, Stdio};
 
+mod ctl_ext;
 mod masque_watchdog_sys;
 mod secrets;
 mod warp_masque_sys;
@@ -25,6 +26,9 @@ const EMU_SYSTEM_CHECK: &str = concat!(
 const AWG_MODULE: &str = "/lib/modules/amneziawg.ko";
 
 pub fn execute(cmd: Command) -> i32 {
+    if ctl_ext::handles(&cmd) {
+        return ctl_ext::execute(cmd);
+    }
     match cmd {
         Command::AwgSpec { conf, iface, spec } => awg_spec_cmd(&conf, &iface, &spec),
         Command::EmitNft { route_id, check } => {
@@ -47,7 +51,6 @@ pub fn execute(cmd: Command) -> i32 {
             0
         }
         Command::Logs { min_level, limit } => ctl_logs(min_level, limit),
-        Command::Apply => ctl_apply(),
         Command::Tunnel { action } => ctl_tunnel(action),
         Command::SpecSchema => {
             println!("{}", hiawan_core::spec::schema::schema());
@@ -136,6 +139,8 @@ pub fn execute(cmd: Command) -> i32 {
             println!("{}", env!("CARGO_PKG_VERSION"));
             0
         }
+        // ctl-команды обработаны `ctl_ext::execute` выше.
+        _ => 2,
     }
 }
 
@@ -191,16 +196,13 @@ fn ctl_logs(min_level: u8, limit: usize) -> i32 {
     }
 }
 
-/// JSON-RPC `apply` к `steerd` — перечитать и применить спеку плагинов.
-fn ctl_apply() -> i32 {
-    let req = emit::render_apply_request();
+/// Отправить готовый JSON-RPC-кадр и распечатать ответ. `ok:false` = rc 1.
+pub(super) fn ctl_request(req: &str) -> i32 {
     let socket =
         std::env::var("HIAWAN_CTL_SOCKET").unwrap_or_else(|_| cli::DEFAULT_CTL_SOCKET.to_string());
-    match rpc(&req, &socket) {
+    match rpc(req, &socket) {
         Ok(line) => {
             println!("{}", line.trim_end());
-            // Ненулевой код при явном отказе apply (ok=false) в ответе.
-            // MASQUE/WARP поднимает демон в том же apply/SIGHUP-пути.
             if line.contains("\"ok\":false") {
                 1
             } else {
@@ -349,7 +351,7 @@ fn upstream_add(
                     eprintln!("hiawan-ctl: предупреждение: UCI не обновлён: {e}");
                 }
                 eprintln!("hiawan-ctl: spec обновлён, применяю через steerd apply...");
-                let rc = ctl_apply();
+                let rc = ctl_request(&emit::render_apply_request());
                 if rc != 0 {
                     return rc;
                 }
@@ -381,7 +383,7 @@ fn upstream_refresh(spec: &str, bootstrap: Option<&str>, ipv4_only: bool, ipv6_o
                     eprintln!("hiawan-ctl: предупреждение: UCI не обновлён: {e}");
                 }
                 eprintln!("hiawan-ctl: spec обновлён, применяю через steerd apply...");
-                let rc = ctl_apply();
+                let rc = ctl_request(&emit::render_apply_request());
                 if rc != 0 {
                     return rc;
                 }

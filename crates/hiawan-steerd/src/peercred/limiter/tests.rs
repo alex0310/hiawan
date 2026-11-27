@@ -14,6 +14,7 @@ fn first_events_are_logged_then_rate_limited() {
     }
     assert!(!limiter.should_log_at(&cred(1000, 1000), 2000));
     assert_eq!(limiter.seen.len(), 1);
+    assert_eq!(limiter.denied_total(), (DEFAULT_MAX_EVENTS + 1) as u64);
 }
 
 #[test]

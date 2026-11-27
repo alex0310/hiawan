@@ -2,17 +2,17 @@
 
 use super::CliError;
 
-pub(super) struct Args {
+pub(crate) struct Args {
     items: Vec<String>,
 }
 
 impl Args {
-    pub(super) fn new(rest: &[String]) -> Args {
+    pub(crate) fn new(rest: &[String]) -> Args {
         Args {
             items: rest.to_vec(),
         }
     }
-    pub(super) fn value(&mut self, name: &'static str) -> Result<Option<String>, CliError> {
+    pub(crate) fn value(&mut self, name: &'static str) -> Result<Option<String>, CliError> {
         let Some(pos) = self.items.iter().position(|a| a == name) else {
             return Ok(None);
         };
@@ -23,22 +23,22 @@ impl Args {
         self.items.remove(pos);
         Ok(Some(value))
     }
-    pub(super) fn flag(&mut self, name: &'static str) -> bool {
+    pub(crate) fn flag(&mut self, name: &'static str) -> bool {
         let before = self.items.len();
         self.items.retain(|a| a != name);
         before != self.items.len()
     }
-    pub(super) fn take_first(&mut self) -> Option<String> {
+    pub(crate) fn take_first(&mut self) -> Option<String> {
         if self.items.is_empty() {
             None
         } else {
             Some(self.items.remove(0))
         }
     }
-    pub(super) fn tail(&mut self) -> Vec<String> {
+    pub(crate) fn tail(&mut self) -> Vec<String> {
         std::mem::take(&mut self.items)
     }
-    pub(super) fn finish(self, command: &str) -> Result<(), CliError> {
+    pub(crate) fn finish(&self, command: &str) -> Result<(), CliError> {
         if self.items.is_empty() {
             Ok(())
         } else {

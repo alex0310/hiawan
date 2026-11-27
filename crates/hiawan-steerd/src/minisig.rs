@@ -28,6 +28,10 @@ pub enum ArtifactType {
     Manifest,
     /// Подписанный каталог плагинов `index.json` (§8 ТЗ).
     Index,
+    /// Подписанный `.hplugin`-бандл (gzip), ключ артефактов.
+    Hplugin,
+    /// Подпись `SHA256SUMS` релиза, ключ релиза (только CI/установщик).
+    Release,
 }
 
 impl ArtifactType {
@@ -37,6 +41,8 @@ impl ArtifactType {
             "rules" => Some(ArtifactType::Rules),
             "manifest" => Some(ArtifactType::Manifest),
             "index" => Some(ArtifactType::Index),
+            "hplugin" => Some(ArtifactType::Hplugin),
+            "release" => Some(ArtifactType::Release),
             _ => None,
         }
     }
@@ -46,6 +52,8 @@ impl ArtifactType {
             ArtifactType::Rules => "rules",
             ArtifactType::Manifest => "manifest",
             ArtifactType::Index => "index",
+            ArtifactType::Hplugin => "hplugin",
+            ArtifactType::Release => "release",
         }
     }
 }
@@ -224,11 +232,15 @@ mod tests {
             Some(ArtifactType::Manifest)
         );
         assert_eq!(ArtifactType::parse("index"), Some(ArtifactType::Index));
+        assert_eq!(ArtifactType::parse("hplugin"), Some(ArtifactType::Hplugin));
+        assert_eq!(ArtifactType::parse("release"), Some(ArtifactType::Release));
         assert_eq!(ArtifactType::parse("other"), None);
         assert_eq!(ArtifactType::Plugin.as_str(), "plugin");
         assert_eq!(ArtifactType::Rules.as_str(), "rules");
         assert_eq!(ArtifactType::Manifest.as_str(), "manifest");
         assert_eq!(ArtifactType::Index.as_str(), "index");
+        assert_eq!(ArtifactType::Hplugin.as_str(), "hplugin");
+        assert_eq!(ArtifactType::Release.as_str(), "release");
     }
 
     #[test]

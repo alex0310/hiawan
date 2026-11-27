@@ -40,7 +40,7 @@ impl PluginSupervisor {
             self.signature_failures = self.signature_failures.saturating_add(1);
             return Err(format!("plugin {name}: нет подписанного index.json"));
         };
-        let pool = match KeyPool::production() {
+        let pool = match KeyPool::plugins() {
             Ok(pool) => pool,
             Err(e) => return Err(format!("ключи: {e}")),
         };

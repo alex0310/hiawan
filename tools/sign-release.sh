@@ -1,14 +1,15 @@
 #!/bin/sh
-# Офлайн-подпись релизного каталога плагинов (§8/§12 ТЗ).
-# Приватный seed НЕ лежит в репозитории: он передаётся через SIGN_SEED и
-# обязан быть файлом 0600. Скрипт не делает сетевых запросов и не коммитит.
+# Офлайн-подпись релиза: ДВА раздельных ключа (§8 ТЗ).
 #
-#   SIGN_SEED=/tmp/opencode/hiawan-keys/index.seed \
-#     HIAWAN_SRC=/home/vasek/hiawan TARGET=aarch64-unknown-linux-musl \
-#     ARCH=aarch64_cortex-a53 OUT=/tmp/opencode/hiawan-release-index \
-#     sh tools/sign-release.sh
-# SIGN_BIN нужен, если артефакты кросс-собраны и подписчик запускается на хосте
-# другой архитектуры (например, aarch64-артефакты и x86_64-hiawan-sign).
+#   HIAWAN_PLUGIN_SIGN_KEY=/keys/plugins.seed      # ключ артефактов (вшит в steerd)
+#   HIAWAN_RELEASE_SIGN_KEY=/keys/release.seed     # ключ релиза (SHA256SUMS.minisig)
+#   HIAWAN_SRC=/home/vasek/hiawan TARGET=aarch64-unknown-linux-musl \
+#   ARCH=aarch64_cortex-a53 OUT=/tmp/opencode/hiawan-release-index \
+#   sh tools/sign-release.sh
+#
+# SIGN_SEED сохраняется как алиас HIAWAN_PLUGIN_SIGN_KEY для старых вызовов.
+# SIGN_BIN нужен, если подписчик собран под хост, отличный от артефактов.
+# Приватные seed-файлы: строго 0600, вне git, никогда не печатаются.
 set -eu
 
 HIAWAN_SRC=${HIAWAN_SRC:-/home/vasek/hiawan}
@@ -17,17 +18,21 @@ ARCH=${ARCH:-aarch64_cortex-a53}
 MIN_VER=${MIN_VER:-0.1.0}
 SIGN_FILES=${SIGN_FILES:-1}
 OUT=${OUT:-/tmp/opencode/hiawan-release-index}
-SIGN_SEED=${SIGN_SEED:-}
+PLUGIN_KEY=${HIAWAN_PLUGIN_SIGN_KEY:-${SIGN_SEED:-}}
+RELEASE_KEY=${HIAWAN_RELEASE_SIGN_KEY:-}
 
 BIN="$HIAWAN_SRC/target/$TARGET/release"
 SIGN=${SIGN_BIN:-$BIN/hiawan-sign}
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
+check_seed() {
+    [ -n "$2" ] || fail "$1 не задан (HIAWAN_PLUGIN_SIGN_KEY / HIAWAN_RELEASE_SIGN_KEY)"
+    [ -f "$2" ] || fail "нет файла $1: $2"
+    [ "$(stat -c '%a' "$2" 2>/dev/null || echo 000)" = "600" ] || fail "$1 должен быть 0600: $2"
+}
 [ -x "$SIGN" ] || fail "нет $SIGN (соберите hiawan-sign: SIGN_BIN=... для хоста)"
-[ -n "$SIGN_SEED" ] || fail "не задан SIGN_SEED: путь к файлу 0600 вне репозитория"
-[ -f "$SIGN_SEED" ] || fail "нет файла seed $SIGN_SEED"
-[ "$(stat -c '%a' "$SIGN_SEED" 2>/dev/null || echo 000)" = "600" ] || \
-    fail "seed должен быть 0600: $SIGN_SEED"
+check_seed "HIAWAN_PLUGIN_SIGN_KEY" "$PLUGIN_KEY"
+check_seed "HIAWAN_RELEASE_SIGN_KEY" "$RELEASE_KEY"
 
 . "$HIAWAN_SRC/tools/repro-env.sh"
 rm -rf "$OUT"
@@ -42,8 +47,9 @@ for plugin in dnsd fptn awg; do
     cp "$manifest" "$OUT/plugin-stage/plugin-$plugin.json"
 done
 
+# 1. Ключ артефактов: каталог, бинарники и манифесты.
 set -- index \
-    --seed "$SIGN_SEED" \
+    --seed "$PLUGIN_KEY" \
     --plugin-dir "$OUT/plugin-stage" \
     --arch "$ARCH" \
     --index "$OUT/index.json" \
@@ -53,14 +59,31 @@ if [ "$SIGN_FILES" = "1" ]; then
     set -- "$@" --sign-files
 fi
 "$SIGN" "$@"
-"$SIGN" pubkey --seed "$SIGN_SEED" --out "$OUT/keys/index.pub"
-# Проверка тем же инструментом до упаковки: подпись/хэш/arch обязаны сойтись.
+"$SIGN" pubkey --seed "$PLUGIN_KEY" --out "$OUT/keys/plugins.pub"
+for kind in index protocols; do
+    cp "$OUT/keys/plugins.pub" "$OUT/keys/$kind.pub"
+done
+
+# 2. Проверка тем же инструментом до упаковки: подпись/хэш/arch обязаны сойтись.
 "$SIGN" verify \
     --index "$OUT/index.json" \
     --plugin-dir "$OUT/plugin-stage" \
     --arch "$ARCH" \
-    --pubkey "$OUT/keys/index.pub"
-for kind in plugins protocols; do
-    cp "$OUT/keys/index.pub" "$OUT/keys/$kind.pub"
+    --pubkey "$OUT/keys/plugins.pub"
+
+# 3. Ключ релиза: SHA256SUMS + SHA256SUMS.minisig (только CI/установщик).
+set -- release \
+    --seed "$RELEASE_KEY" \
+    --sums "$OUT/SHA256SUMS" \
+    --pubkey "$OUT/keys/release.pub" \
+    --timestamp "$SOURCE_DATE_EPOCH"
+for f in "$OUT/index.json" "$OUT/index.json.sig" "$OUT/keys/plugins.pub"; do
+    set -- "$@" --file "$f"
 done
-echo "OK: $OUT (index.json, index.json.sig, keys/*.pub, подписанные .minisig)"
+for plugin in dnsd fptn awg; do
+    set -- "$@" --file "$OUT/plugin-stage/plugin-$plugin"
+    set -- "$@" --file "$OUT/plugin-stage/plugin-$plugin.json"
+done
+"$SIGN" "$@"
+
+echo "OK: $OUT (index.json(.sig), keys/plugins.pub, keys/release.pub, SHA256SUMS(.minisig))"

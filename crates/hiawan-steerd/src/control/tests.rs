@@ -43,7 +43,13 @@ fn parses_defaults_and_status() {
     );
     assert_eq!(
         parse_request(r#"{"method":"apply"}"#).unwrap(),
-        ControlRequest::Apply
+        ControlRequest::Apply { spec: None }
+    );
+    assert_eq!(
+        parse_request(r#"{"method":"apply","params":{"spec":"/etc/hiawan/spec.json"}}"#).unwrap(),
+        ControlRequest::Apply {
+            spec: Some("/etc/hiawan/spec.json".to_string())
+        }
     );
     assert_eq!(
         parse_request(r#"{"method":"warp.up"}"#).unwrap(),
@@ -52,6 +58,10 @@ fn parses_defaults_and_status() {
     assert_eq!(
         parse_request(r#"{"method":"warp.down"}"#).unwrap(),
         ControlRequest::WarpDown
+    );
+    assert_eq!(
+        parse_request(r#"{"method":"diag"}"#).unwrap(),
+        ControlRequest::Extended(crate::control_ext::ExtendedRequest::Diag)
     );
     let req = parse_request(r#"{"method":"get_logs","params":{"min_level":0}}"#).unwrap();
     assert_eq!(
@@ -176,6 +186,7 @@ fn status_and_error_responses_are_json_rpc() {
     let fptn = FptnStatusView {
         phase: "connected".into(),
         tun: Some("fptn0".into()),
+        ..Default::default()
     };
     let warp = WarpStatusView {
         enabled: true,
@@ -261,6 +272,7 @@ fn runtime_metrics_expose_process_state_without_secrets() {
     let fptn = FptnStatusView {
         phase: "failed".into(),
         tun: None,
+        ..Default::default()
     };
     let warp = WarpStatusView {
         enabled: true,

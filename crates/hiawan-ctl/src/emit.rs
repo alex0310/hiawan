@@ -38,6 +38,29 @@ pub fn render_apply_request() -> String {
     String::from("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"apply\"}")
 }
 
+/// Универсальный кадр для расширенных методов §6 ТЗ. peaceful параметры
+/// экранируются `serde_json`, а не ручным форматированием.
+pub fn render_request(method: &str, params: Option<serde_json::Value>) -> String {
+    match params {
+        Some(p) => {
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":method,"params":p}).to_string()
+        }
+        None => serde_json::json!({"jsonrpc":"2.0","id":1,"method":method}).to_string(),
+    }
+}
+
+pub fn render_explain_request(query: &str) -> String {
+    render_request("explain", Some(serde_json::json!({"query": query})))
+}
+
+pub fn render_plugin_remove_request(name: &str) -> String {
+    render_request("plugin.remove", Some(serde_json::json!({"name": name})))
+}
+
+pub fn render_events_request(limit: usize) -> String {
+    render_request("events", Some(serde_json::json!({"limit": limit})))
+}
+
 /// `hiawan-ctl tunnel <up|down|status>` → control-plane демона.
 pub fn render_tunnel_request(action: crate::cli::TunnelAction) -> String {
     let method = match action {
@@ -51,6 +74,20 @@ pub fn render_tunnel_request(action: crate::cli::TunnelAction) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extended_requests_are_valid_json_rpc() {
+        let v: serde_json::Value = serde_json::from_str(&render_request("diag", None)).unwrap();
+        assert_eq!(v["method"], "diag");
+        assert_eq!(v["jsonrpc"], "2.0");
+        let v: serde_json::Value = serde_json::from_str(&render_explain_request("a\"b")).unwrap();
+        assert_eq!(v["params"]["query"], "a\"b");
+        let v: serde_json::Value =
+            serde_json::from_str(&render_plugin_remove_request("dnsd")).unwrap();
+        assert_eq!(v["method"], "plugin.remove");
+        let v: serde_json::Value = serde_json::from_str(&render_events_request(7)).unwrap();
+        assert_eq!(v["params"]["limit"], 7);
+    }
 
     #[test]
     fn emit_nft_contains_mangle_priority() {

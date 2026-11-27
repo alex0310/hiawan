@@ -3,15 +3,16 @@
 //! плагинов. Ни одного бизнес-решения: события идут в `hiawan_core::engine`,
 //! ответы — из `control`/`metrics`, логи — в `LogRing`.
 
+#[path = "daemon_events.rs"]
+mod daemon_events;
 #[path = "daemon_sup.rs"]
 mod daemon_sup;
 
-use hiawan_core::engine::{EngineAction, EngineEvent, FiveTuple, SteerEngine, TimerId};
+use hiawan_core::engine::{EngineEvent, SteerEngine, TimerId};
 use hiawan_core::logbuf::{LogLevel, LogRing};
-use hiawan_core::mark;
 use hiawan_core::metrics;
 use hiawan_steerd::config::{parse_config, DaemonConfig};
-use hiawan_steerd::genl::{GenlClient, PacketEvent, VerdictMsg};
+use hiawan_steerd::genl::GenlClient;
 use hiawan_steerd::peercred::{DenyLimiter, PeerPolicy};
 use hiawan_steerd::supervisor::PluginSupervisor;
 use hiawan_steerd::warp_runtime::WarpRuntime;
@@ -142,74 +143,6 @@ fn setup_metrics(cfg: &DaemonConfig) -> Result<TcpListener, String> {
         .set_nonblocking(true)
         .map_err(|e| format!("nonblocking metrics: {e}"))?;
     Ok(listener)
-}
-
-fn feed_packet(
-    engine: &mut SteerEngine,
-    genl: &mut GenlClient,
-    event: &PacketEvent,
-    ring: &mut LogRing,
-) {
-    let tuple = FiveTuple {
-        src_ip: event.src_ip,
-        dst_ip: event.dst_ip,
-        src_port: event.src_port,
-        dst_port: event.dst_port,
-        l4_proto: event.l4_proto,
-        l3_family: event.l3_family,
-    };
-    let actions = engine.handle(EngineEvent::PacketCaptured {
-        ct_id: event.ct_id,
-        tuple,
-        packet_num: event.packet_num,
-        payload: &event.payload,
-        current_ctmark: 0,
-        now_ms: now_ms(),
-    });
-    for action in actions {
-        if let EngineAction::SetCtVerdict {
-            ct_id,
-            tuple,
-            new_ctmark,
-        } = action
-        {
-            let mut verdict = VerdictMsg::new(
-                ct_id,
-                mark::route_id(new_ctmark),
-                mark::tag(new_ctmark),
-                mark::is_bypass(new_ctmark),
-                mark::is_drop(new_ctmark),
-            );
-            verdict.src_ip = tuple.src_ip;
-            verdict.dst_ip = tuple.dst_ip;
-            verdict.src_port = tuple.src_port;
-            verdict.dst_port = tuple.dst_port;
-            verdict.l4_proto = tuple.l4_proto;
-            verdict.l3_family = tuple.l3_family;
-            if let Err(e) = genl.set_verdict(&verdict) {
-                log(ring, LogLevel::Warn, &format!("set_verdict: {e}"));
-            }
-        }
-    }
-}
-
-fn drain_signalfd(fd: i32) -> Vec<libc::signalfd_siginfo> {
-    let mut out = Vec::new();
-    loop {
-        let mut info = MaybeUninit::<libc::signalfd_siginfo>::uninit();
-        let n = unsafe {
-            libc::read(
-                fd,
-                info.as_mut_ptr() as *mut libc::c_void,
-                std::mem::size_of::<libc::signalfd_siginfo>(),
-            )
-        };
-        if n as usize != std::mem::size_of::<libc::signalfd_siginfo>() {
-            break;
-        }
-        out.push(unsafe { info.assume_init() });
-    }
-    out
 }
 
 /// Точка входа демона.
@@ -358,7 +291,14 @@ pub fn run() -> i32 {
     let mut engine = SteerEngine::new();
     let mut warp = WarpRuntime::default();
     let mut last_rss_check_ms = now_ms();
-    let _ = daemon_sup::apply_spec(&mut supervisor, &scfg, &mut ring, &mut engine, now_ms());
+    let _ = daemon_sup::apply_spec(
+        &mut supervisor,
+        &scfg,
+        &mut ring,
+        &mut engine,
+        now_ms(),
+        None,
+    );
     daemon_sup::refresh_warp(&scfg, &mut warp, now_ms());
 
     let mut events = [MaybeUninit::<libc::epoll_event>::uninit(); MAX_EVENTS];
@@ -388,7 +328,7 @@ pub fn run() -> i32 {
                     match genl.poll_once() {
                         Ok(packets) => {
                             for event in &packets {
-                                feed_packet(&mut engine, genl, event, &mut ring);
+                                daemon_events::feed_packet(&mut engine, genl, event, &mut ring);
                             }
                         }
                         Err(e) => log(&mut ring, LogLevel::Warn, &format!("genl recv: {e}")),
@@ -432,7 +372,13 @@ pub fn run() -> i32 {
                     warp: &mut warp,
                 });
             } else if fd == mfd {
-                daemon_sup::handle_metrics(&metrics_listener, &mut engine, &supervisor, &warp);
+                daemon_sup::handle_metrics(
+                    &metrics_listener,
+                    &mut engine,
+                    &supervisor,
+                    &warp,
+                    &ctl_deny,
+                );
             } else if fd == timer {
                 let mut buf = [0u8; 8];
                 let _ =
@@ -452,7 +398,7 @@ pub fn run() -> i32 {
                     daemon_sup::next_timer_ms(&cfg, &supervisor, now_ms(), last_rss_check_ms);
                 arm_timer(timer, next);
             } else if fd == signal {
-                for info in drain_signalfd(signal) {
+                for info in daemon_events::drain_signalfd(signal) {
                     let sig = info.ssi_signo as i32;
                     if sig == libc::SIGCHLD {
                         daemon_sup::handle_sigchld(&mut supervisor, &mut ring, now_ms());
@@ -464,6 +410,7 @@ pub fn run() -> i32 {
                             &mut ring,
                             &mut engine,
                             now_ms(),
+                            None,
                         );
                         daemon_sup::refresh_warp(&scfg, &mut warp, now_ms());
                     } else if sig == libc::SIGTERM || sig == libc::SIGINT {
