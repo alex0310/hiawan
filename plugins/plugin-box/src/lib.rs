@@ -4,6 +4,7 @@
 
 pub mod config;
 pub mod engine;
+pub mod external;
 pub mod rpc;
 
 use hiawan_plugin_sdk::env::PluginEnv;

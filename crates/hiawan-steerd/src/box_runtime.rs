@@ -125,6 +125,9 @@ impl BoxRuntime {
                 Err(_) => "socks5".to_string(),
             },
             fwmark: (cfg.route_id as u32) << 16,
+            config_path: crate::plugins::plugin_config_path("box")
+                .to_string_lossy()
+                .into_owned(),
         };
         match self.client.send_box_start(&params) {
             Ok(id) => {

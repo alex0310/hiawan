@@ -33,6 +33,7 @@ fn light_engine_proxies_socks5_tcp() {
         profile: profile("127.0.0.1:0", "127.0.0.1", up_addr.port(), "light"),
         outbound_kind: "socks5".into(),
         fwmark: 0,
+        config_path: "/tmp/hiawan-box-light.json".into(),
     };
     let started = engine.start(&params).unwrap();
     let proxy = started.proxy.unwrap();
@@ -65,6 +66,7 @@ fn light_engine_proxies_socks5_tcp() {
         profile: profile("127.0.0.1:0", "127.0.0.1", 1, "external"),
         outbound_kind: "socks5".into(),
         fwmark: 0,
+        config_path: "/tmp/hiawan-box-light.json".into(),
     };
     assert!(engine.start(&bad).is_err());
 }

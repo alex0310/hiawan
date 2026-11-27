@@ -1,5 +1,5 @@
 //! Лёгкий срез `plugin-box`: SOCKS5 TCP-прокси с `SO_MARK` на исходящих.
-//! Тяжёлый срез (xray/sing-box) живёт в бинарной обвязке и в этот модуль не входит.
+//! Тяжёлый срез (xray/sing-box) — в `external.rs` этого же крейта.
 
 use crate::config::{parse_config, BoxConfig, EngineKind};
 use std::io::{Read, Write};
@@ -15,6 +15,8 @@ pub struct BoxStartParams {
     pub profile: String,
     pub outbound_kind: String,
     pub fwmark: u32,
+    /// Куда записать канонический конфиг внешнего движка (`0600`).
+    pub config_path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,7 +35,8 @@ pub struct BoxStatus {
     pub fwmark: u32,
 }
 
-pub trait BoxEngine {
+pub trait BoxEngine: Send {
+    fn kind(&self) -> EngineKind;
     fn start(&mut self, params: &BoxStartParams) -> Result<BoxStartResult, String>;
     fn stop(&mut self) -> Result<bool, String>;
     fn status(&self) -> BoxStatus;
@@ -217,6 +220,10 @@ impl LightEngine {
 }
 
 impl BoxEngine for LightEngine {
+    fn kind(&self) -> EngineKind {
+        EngineKind::Light
+    }
+
     fn start(&mut self, params: &BoxStartParams) -> Result<BoxStartResult, String> {
         let cfg: BoxConfig = parse_config(&params.profile)?;
         if cfg.engine != EngineKind::Light {

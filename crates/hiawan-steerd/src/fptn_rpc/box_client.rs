@@ -8,6 +8,7 @@ pub struct BoxStartParams {
     pub profile: String,
     pub outbound_kind: String,
     pub fwmark: u32,
+    pub config_path: String,
 }
 use serde_json::json;
 
@@ -25,6 +26,7 @@ impl FptnRpcClient {
                 "profile": params.profile,
                 "outbound_kind": params.outbound_kind,
                 "fwmark": params.fwmark,
+                "config_path": params.config_path,
             }
         });
         self.queue_line(&msg.to_string());
