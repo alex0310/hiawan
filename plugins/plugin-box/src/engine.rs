@@ -70,12 +70,12 @@ fn read_exact(stream: &mut TcpStream, len: usize) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
-fn socks5_handshake(client: &mut TcpStream) -> Result<(String, u16), String> {
-    let hello = read_exact(client, 2)?;
-    if hello[0] != 5 {
+fn socks5_handshake(client: &mut TcpStream, first: u8) -> Result<(String, u16, bool), String> {
+    if first != 5 {
         return Err("socks5: unsupported version".to_string());
     }
-    let methods = read_exact(client, hello[1] as usize)?;
+    let count = read_exact(client, 1)?[0] as usize;
+    let methods = read_exact(client, count)?;
     if !methods.contains(&0) {
         return Err("socks5: no anonymous method".to_string());
     }
@@ -112,7 +112,71 @@ fn socks5_handshake(client: &mut TcpStream) -> Result<(String, u16), String> {
         }
         _ => return Err("socks5: bad ATYP".to_string()),
     };
-    Ok((host, port))
+    Ok((host, port, true))
+}
+
+fn http_connect_handshake(
+    client: &mut TcpStream,
+    first: u8,
+) -> Result<(String, u16, bool), String> {
+    let mut line = vec![first];
+    for _ in 0..4096 {
+        let b = read_exact(client, 1)?[0];
+        if b == b'\n' {
+            break;
+        }
+        line.push(b);
+    }
+    let text = match String::from_utf8(line) {
+        Ok(s) => s,
+        Err(e) => return Err(format!("http: {e}")),
+    };
+    let parts: Vec<&str> = text.split_whitespace().collect();
+    if parts.len() != 3 || parts[0] != "CONNECT" || !parts[2].starts_with("HTTP/1.") {
+        return Err("http: CONNECT expected".to_string());
+    }
+    let (host, port) = match parts[1].rsplit_once(':') {
+        Some((h, p)) => (h.trim_matches(['[', ']']).to_string(), p.parse::<u16>()),
+        None => return Err("http: bad authority".to_string()),
+    };
+    let port = match port {
+        Ok(p) => p,
+        Err(_) => return Err("http: bad port".to_string()),
+    };
+    let mut prev_cr = false;
+    let mut empty_line = false;
+    loop {
+        let mut b = [0u8; 1];
+        if client.read(&mut b).unwrap_or(0) == 0 {
+            return Err("http: eof in headers".to_string());
+        }
+        if prev_cr && b[0] == b'\n' {
+            if empty_line {
+                break;
+            }
+            empty_line = true;
+            prev_cr = false;
+            continue;
+        }
+        prev_cr = b[0] == b'\r';
+        if b[0] != b'\r' {
+            empty_line = false;
+        }
+    }
+    let reply = "HTTP/1.1 200 Connection established\r\n\r\n";
+    if let Err(e) = client.write_all(reply.as_bytes()) {
+        return Err(format!("http reply: {e}"));
+    }
+    Ok((host, port, false))
+}
+
+fn handshake(client: &mut TcpStream) -> Result<(String, u16, bool), String> {
+    let first = read_exact(client, 1)?[0];
+    if first == 5 {
+        socks5_handshake(client, first)
+    } else {
+        http_connect_handshake(client, first)
+    }
 }
 
 fn relay(mut a: TcpStream, mut b: TcpStream) {
@@ -192,13 +256,12 @@ impl LightEngine {
                 }
                 Err(_) => break,
             };
-            let target = match socks5_handshake(&mut client) {
+            let _target = match handshake(&mut client) {
                 Ok(t) => t,
                 Err(_) => continue,
             };
             // Всегда проксируем на настроенный upstream: клиентский CONNECT
             // используется только как адрес назначения внутри туннеля.
-            let _ = target;
             let address = match format!("{server}:{port}").parse() {
                 Ok(a) => a,
                 Err(_) => match format!("127.0.0.1:{port}").parse() {
@@ -206,14 +269,19 @@ impl LightEngine {
                     Err(_) => continue,
                 },
             };
+            let (_, _, socks5) = _target;
             let Ok(upstream) = TcpStream::connect_timeout(&address, Duration::from_secs(5)) else {
-                let _ = client.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]);
+                if socks5 {
+                    let _ = client.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]);
+                }
                 continue;
             };
             if fwmark != 0 {
                 let _ = set_so_mark(&upstream, fwmark);
             }
-            let _ = client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+            if socks5 {
+                let _ = client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+            }
             let _ = thread::spawn(move || relay(client, upstream));
         }
     }

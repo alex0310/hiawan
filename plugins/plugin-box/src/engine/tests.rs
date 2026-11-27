@@ -1,9 +1,9 @@
 use super::*;
 use std::io::{BufRead, BufReader};
 
-fn profile(listen: &str, server: &str, port: u16, engine: &str) -> String {
+fn profile(listen: &str, server: &str, port: u16, outbound: &str) -> String {
     format!(
-        r#"{{"engine":"{engine}","outbound_kind":"socks5","listen":"{listen}","server":"{server}","port":{port},"fwmark":0}}"#
+        r#"{{"engine":"light","outbound_kind":"{outbound}","listen":"{listen}","server":"{server}","port":{port},"fwmark":0}}"#
     )
 }
 
@@ -13,6 +13,57 @@ fn set_mark_is_best_effort() {
     let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     // Без CAP_NET_ADMIN ядро вариантно возвращает EPERM — оба исхода допустимы.
     let _ = set_so_mark(&stream, 0);
+}
+
+#[test]
+fn light_engine_proxies_http_connect_tcp() {
+    let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+    let up_addr = upstream.local_addr().unwrap();
+    let echo = thread::spawn(move || {
+        let (mut s, _) = upstream.accept().unwrap();
+        let mut reader = BufReader::new(s.try_clone().unwrap());
+        let mut line = String::new();
+        if reader.read_line(&mut line).is_ok() {
+            let _ = s.write_all(line.as_bytes());
+        }
+    });
+
+    let mut engine = LightEngine::default();
+    let params = BoxStartParams {
+        profile: profile("127.0.0.1:0", "127.0.0.1", up_addr.port(), "http"),
+        outbound_kind: "http".into(),
+        fwmark: 0,
+        config_path: "/tmp/hiawan-box-http.json".into(),
+    };
+    let proxy = engine.start(&params).unwrap().proxy.unwrap();
+    let mut client = TcpStream::connect(&proxy).unwrap();
+    client
+        .write_all(
+            format!(
+                "CONNECT 127.0.0.1:{} HTTP/1.1\r\nHost: example\r\n\r\n",
+                up_addr.port()
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    let mut reply = Vec::new();
+    loop {
+        let mut b = [0u8; 1];
+        client.read_exact(&mut b).unwrap();
+        reply.push(b[0]);
+        if reply.ends_with(b"\r\n\r\n") {
+            break;
+        }
+    }
+    assert!(String::from_utf8_lossy(&reply).starts_with("HTTP/1.1 200"));
+    client.write_all(b"ping\n").unwrap();
+    let mut line = String::new();
+    BufReader::new(client.try_clone().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line, "ping\n");
+    assert!(engine.stop().unwrap());
+    echo.join().unwrap();
 }
 
 #[test]
@@ -30,7 +81,7 @@ fn light_engine_proxies_socks5_tcp() {
 
     let mut engine = LightEngine::default();
     let params = BoxStartParams {
-        profile: profile("127.0.0.1:0", "127.0.0.1", up_addr.port(), "light"),
+        profile: profile("127.0.0.1:0", "127.0.0.1", up_addr.port(), "socks5"),
         outbound_kind: "socks5".into(),
         fwmark: 0,
         config_path: "/tmp/hiawan-box-light.json".into(),
@@ -63,7 +114,7 @@ fn light_engine_proxies_socks5_tcp() {
     echo.join().unwrap();
 
     let bad = BoxStartParams {
-        profile: profile("127.0.0.1:0", "127.0.0.1", 1, "external"),
+        profile: r#"{"engine":"external","outbound_kind":"socks5","listen":"127.0.0.1:0","server":"127.0.0.1","port":1,"fwmark":0}"#.to_string(),
         outbound_kind: "socks5".into(),
         fwmark: 0,
         config_path: "/tmp/hiawan-box-light.json".into(),
