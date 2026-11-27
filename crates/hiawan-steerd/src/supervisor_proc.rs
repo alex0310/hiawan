@@ -1,6 +1,8 @@
 //! Низкоуровневые операции с процессами плагинов: spawn/kill/wait helpers.
 //! Отдельный модуль для соблюдения лимита размера файлов и изоляции unsafe.
 
+use crate::plugin_isolation;
+use crate::plugin_isolation::IsolationConfig;
 use crate::plugins::{
     plugin_env, plugin_exec_path, plugin_ready_path, plugin_work_dir, RLIMIT_AS_BYTES,
 };
@@ -49,9 +51,12 @@ fn c_char_ptr(s: &CString) -> *const libc::c_char {
     s.as_ptr()
 }
 
-/// Минимальная изоляция ребёнка до `execve`: без `no_new_privs` плагин не
-/// запускается. Остальные две меры best-effort не меняют контракт spawn.
-pub fn harden_child() -> io::Result<()> {
+/// Изоляция ребёнка до `execve`: `no_new_privs` обязателен всегда, seccomp и
+/// сброс uid/gid — только при `plugin_isolation=1` (по умолчанию выключено).
+pub fn harden_child(name: &str, isolation: &IsolationConfig) -> io::Result<()> {
+    isolation
+        .validate()
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
     if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -59,6 +64,17 @@ pub fn harden_child() -> io::Result<()> {
     unsafe {
         let _ = libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
         let _ = libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0);
+    }
+    if let Some((uid, gid)) = isolation.drop_for(name) {
+        plugin_isolation::drop_credentials(uid, gid)?;
+    }
+    if isolation.enabled {
+        if let Err(e) = plugin_isolation::install_seccomp() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                e.to_string(),
+            ));
+        }
     }
     Ok(())
 }
@@ -109,7 +125,7 @@ pub fn spawn_plugin(name: &str, cfg: &SupervisorConfig) -> io::Result<i32> {
                 rlim_max: RLIMIT_AS_BYTES as libc::rlim_t,
             };
             let _ = libc::setrlimit(libc::RLIMIT_AS, &lim);
-            if harden_child().is_err() {
+            if harden_child(name, &cfg.isolation).is_err() {
                 libc::_exit(127);
             }
             let _ = libc::chdir(c_work.as_ptr());

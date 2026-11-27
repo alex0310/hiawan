@@ -1,7 +1,57 @@
 use super::*;
+use crate::catalog;
+use crate::keys::KeyPool;
 use crate::manifests::{check_spec_plugins_signed, host_arch};
 
 impl PluginSupervisor {
+    /// Загрузить подписанный каталог и сверить все плагины спеки до запуска.
+    /// При выключенной опции состояние каталога очищается, чтобы не оставался
+    /// устаревший доверенный список от предыдущего apply.
+    fn verify_index_for(
+        &mut self,
+        desired: &[String],
+        awg: bool,
+        cfg: &SupervisorConfig,
+    ) -> Result<(), String> {
+        if !cfg.require_index_signatures || (desired.is_empty() && !awg) {
+            self.signed_index = None;
+            return Ok(());
+        }
+        let pool = match KeyPool::production() {
+            Ok(pool) => pool,
+            Err(e) => return Err(format!("ключи: {e}")),
+        };
+        let index = catalog::load_signed_index_in(
+            Path::new(&cfg.index_path),
+            Path::new(&cfg.index_sig_path),
+            0,
+            &pool,
+        )
+        .map_err(|e| {
+            self.signature_failures = self.signature_failures.saturating_add(1);
+            format!("index.json: {e}")
+        })?;
+        for name in desired
+            .iter()
+            .map(String::as_str)
+            .chain(awg.then_some("awg"))
+        {
+            if let Err(e) = catalog::check_plugin_in(
+                &index,
+                Path::new(&cfg.plugin_base_dir),
+                name,
+                host_arch(),
+                cfg.require_manifests,
+                &pool,
+            ) {
+                self.signature_failures = self.signature_failures.saturating_add(1);
+                return Err(format!("index.json: плагин {name}: {e}"));
+            }
+        }
+        self.signed_index = Some(index);
+        Ok(())
+    }
+
     /// Применить спеку из пути: parse+compile без мутации, затем diff/start/stop.
     /// `now_ms` — монотонное время для планирования backoff/таймаутов.
     pub fn apply_spec_path(
@@ -59,6 +109,16 @@ impl PluginSupervisor {
             host_arch(),
         ) {
             log(&format!("apply: манифест плагина: {e}"));
+            return ApplyOutcome {
+                ok: false,
+                generation: self.generation,
+                degraded: self.status_degraded(),
+                message: e,
+            };
+        }
+        // Каталог проверяется до мутации состояния и до всех spawn/one-shot.
+        if let Err(e) = self.verify_index_for(&desired_all, awg_config.is_some(), cfg) {
+            log(&format!("apply: {e}"));
             return ApplyOutcome {
                 ok: false,
                 generation: self.generation,

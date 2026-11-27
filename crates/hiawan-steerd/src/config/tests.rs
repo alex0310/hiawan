@@ -28,8 +28,14 @@ fn empty_config_is_default() {
     assert!(!cfg.allow_unsigned_plugins);
     assert!(cfg.require_manifests);
     assert!(!cfg.require_manifest_signatures);
+    assert!(!cfg.require_index_signatures);
+    assert_eq!(cfg.index_path, "/etc/hiawan/index.json");
+    assert_eq!(cfg.index_sig_path, "/etc/hiawan/index.json.sig");
     assert_eq!(cfg.allowed_uids, [0]);
     assert_eq!(cfg.allowed_gids, [0]);
+    assert!(!cfg.plugin_isolation);
+    assert_eq!(cfg.dnsd_uid, 65534);
+    assert_eq!(cfg.dnsd_gid, 65534);
     assert_eq!(cfg.max_inspect_packets, 5);
 }
 
@@ -48,8 +54,14 @@ config hiawan 'main'
     option allow_unsigned_plugins '1'
     option require_manifests '0'
     option require_manifest_signatures '1'
+    option require_index_signatures '1'
+    option index_path '/etc/hiawan/custom-index.json'
+    option index_sig_path '/etc/hiawan/custom-index.json.sig'
     option allowed_uids '0,1000'
     option allowed_gids '0'
+    option plugin_isolation '1'
+    option dnsd_uid '1234'
+    option dnsd_gid '4321'
     option max_cache_entries '512'
     option min_ttl '30'
     option max_inspect_packets '3'
@@ -66,8 +78,14 @@ config hiawan 'main'
     assert!(cfg.allow_unsigned_plugins);
     assert!(!cfg.require_manifests);
     assert!(cfg.require_manifest_signatures);
+    assert!(cfg.require_index_signatures);
+    assert_eq!(cfg.index_path, "/etc/hiawan/custom-index.json");
+    assert_eq!(cfg.index_sig_path, "/etc/hiawan/custom-index.json.sig");
     assert_eq!(cfg.allowed_uids, [0, 1000]);
     assert_eq!(cfg.allowed_gids, [0]);
+    assert!(cfg.plugin_isolation);
+    assert_eq!(cfg.dnsd_uid, 1234);
+    assert_eq!(cfg.dnsd_gid, 4321);
     assert_eq!(cfg.max_cache_entries, 512);
     assert_eq!(cfg.min_ttl, 30);
     assert_eq!(cfg.max_inspect_packets, 3);
@@ -91,6 +109,21 @@ fn booleans_accept_all_aliases() {
         let cfg = parse_config(&format!("option enabled '{v}'")).unwrap();
         assert!(!cfg.enabled, "{v}");
     }
+}
+
+#[test]
+fn plugin_isolation_options_validate_values() {
+    for v in ["1", "on"] {
+        let cfg = parse_config(&format!("option plugin_isolation '{v}'")).unwrap();
+        assert!(cfg.plugin_isolation, "{v}");
+    }
+    assert!(parse_config("option plugin_isolation 'maybe'").is_err());
+    assert!(parse_config("option dnsd_uid 'nope'").is_err());
+    assert!(parse_config("option dnsd_uid '0'").is_err());
+    assert!(parse_config("option dnsd_gid 'nope'").is_err());
+    assert!(parse_config("option dnsd_gid '0'").is_err());
+    let cfg = parse_config("option dnsd_uid '1001'\noption dnsd_gid '1002'").unwrap();
+    assert_eq!((cfg.dnsd_uid, cfg.dnsd_gid), (1001, 1002));
 }
 
 #[test]
@@ -120,6 +153,10 @@ fn bad_values_report_the_key() {
         (
             "option require_manifest_signatures 'maybe'",
             "require_manifest_signatures",
+        ),
+        (
+            "option require_index_signatures 'maybe'",
+            "require_index_signatures",
         ),
         ("option allowed_uids 'x,1'", "allowed_uids"),
         ("option allowed_gids '-1'", "allowed_gids"),

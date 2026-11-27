@@ -2,23 +2,20 @@
 //! запуск/останов/надзор процессов, backoff и RSS-контроль.
 //! Состояние и решения отделены от epoll-обвязки демона.
 
+use crate::catalog::IndexFile;
 use crate::fptn_runtime::FptnRuntime;
-use crate::minisig::ArtifactType;
 use crate::oneshot::{awg_actions, run_bootstrap, AwgBootstrap, SystemOneShotExecutor};
+use crate::plugin_isolation::IsolationConfig;
 use crate::plugins::{
-    backoff_ms, cleanup_plugin_socket, diff_plugins, limit_plugins, plugin_exec_path,
-    plugin_sig_path, prepare_awg_runtime_in, prepare_plugin_runtime, prepare_spec, read_vmrss_kb,
-    rss_over_limit, AwgPluginConfig, FptnPluginConfig, PluginEntry, PluginState, PreparedPlan,
-    PLUGIN_RUN_BASE, READY_TIMEOUT_MS, STOP_TIMEOUT_MS,
+    backoff_ms, cleanup_plugin_socket, diff_plugins, limit_plugins, prepare_awg_runtime_in,
+    prepare_spec, read_vmrss_kb, rss_over_limit, AwgPluginConfig, FptnPluginConfig, PluginEntry,
+    PluginState, PreparedPlan, PLUGIN_RUN_BASE, STOP_TIMEOUT_MS,
 };
 use crate::rtnetlink::Rtnetlink;
-use crate::supervisor_proc::{exit_code, kill_process_group, spawn_plugin, wait_ready};
-use crate::verifier::verify_artifact;
+use crate::supervisor_proc::{exit_code, kill_process_group};
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::os::unix::io::AsRawFd;
 use std::path::Path;
-use std::string::{String, ToString};
+use std::string::String;
 use std::vec::Vec;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +35,13 @@ pub struct SupervisorConfig {
     pub allow_unsigned_plugins: bool,
     pub require_manifests: bool,
     pub require_manifest_signatures: bool,
+    pub require_index_signatures: bool,
+    pub index_path: String,
+    pub index_sig_path: String,
+    /// Каталог установленных плагинов; в shipped-сборке фиксирован, в тестах подменяется.
+    pub plugin_base_dir: String,
+    /// seccomp/uid изоляция; по умолчанию выключена до проверки на устройстве.
+    pub isolation: IsolationConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +76,10 @@ pub struct PluginSupervisor {
     pub last_fptn_configs: Vec<FptnPluginConfig>,
     /// Последний применённый конфиг awg: при изменении запускается one-shot.
     pub last_awg_config: Option<AwgPluginConfig>,
+    /// Каталог плагинов, прошедший проверку подписи на этапе apply.
+    pub signed_index: Option<IndexFile>,
+    /// Отказы проверки подписей/хэшей (§8: метрика `hiawan_signature_failures_total`).
+    pub signature_failures: u64,
     /// Сколько раз запуск/тик был отклонён общим бюджетом 15,9 МБ.
     pub rss_budget_rejections: u64,
     pub fptn: FptnRuntime,
@@ -93,157 +101,6 @@ impl PluginSupervisor {
     }
 
     /// Попытка запуска одного плагина (без учёта backoff-дедлайна — вызывающий решает).
-    pub fn try_start(
-        &mut self,
-        name: &str,
-        cfg: &SupervisorConfig,
-        dns_config: Option<&serde_json::Value>,
-        now_ms: u64,
-        log: &mut dyn FnMut(&str),
-    ) {
-        // Общий бюджет считаем до заимствования `p`: read_vmrss_kb ходит в /proc.
-        let budget = self.admit_plugin();
-        let Some(p) = self.plugins.get_mut(name) else {
-            return;
-        };
-        if !p.want_running {
-            return;
-        }
-        // Манифест проверяется до запуска: id/kind/class/api/arch/helper.prog.
-        // Подпись проверяется отдельно и не подменяет эту проверку.
-        if cfg.require_manifests {
-            use hiawan_plugin_sdk::manifest::PluginClass;
-            if let Err(e) = crate::manifests::check_plugin_signed(
-                name,
-                name,
-                PluginClass::Resident,
-                crate::manifests::host_arch(),
-                cfg.require_manifest_signatures,
-            ) {
-                p.failures = p.failures.saturating_add(1);
-                p.entry.state = PluginState::Backoff {
-                    failures: p.failures,
-                };
-                p.deadline_ms =
-                    Some(now_ms.saturating_add(backoff_ms(p.failures.saturating_sub(1))));
-                log(&format!("plugin {name}: {e}"));
-                self.degraded = self.status_degraded();
-                return;
-            }
-        }
-        // Проверка подписи (интерфейс обязателен; флаг позволяет отладку без .minisig).
-        let exec = plugin_exec_path(name);
-        let sig = plugin_sig_path(name);
-        if sig.exists() {
-            match File::open(&exec) {
-                Ok(f) => {
-                    let sig_str = sig.to_string_lossy();
-                    if let Err(e) =
-                        verify_artifact(f.as_raw_fd(), &sig_str, ArtifactType::Plugin, 0)
-                    {
-                        p.failures = p.failures.saturating_add(1);
-                        p.entry.state = PluginState::Backoff {
-                            failures: p.failures,
-                        };
-                        p.deadline_ms =
-                            Some(now_ms.saturating_add(backoff_ms(p.failures.saturating_sub(1))));
-                        log(&format!("plugin {name}: подпись: {e}"));
-                        self.degraded = self.status_degraded();
-                        return;
-                    }
-                }
-                Err(e) => {
-                    p.failures = p.failures.saturating_add(1);
-                    p.entry.state = PluginState::Backoff {
-                        failures: p.failures,
-                    };
-                    p.deadline_ms =
-                        Some(now_ms.saturating_add(backoff_ms(p.failures.saturating_sub(1))));
-                    log(&format!("plugin {name}: open exec: {e}"));
-                    self.degraded = self.status_degraded();
-                    return;
-                }
-            }
-        } else if !cfg.allow_unsigned_plugins {
-            p.failures = p.failures.saturating_add(1);
-            p.entry.state = PluginState::Backoff {
-                failures: p.failures,
-            };
-            p.deadline_ms = Some(now_ms.saturating_add(backoff_ms(p.failures.saturating_sub(1))));
-            log(&format!("plugin {name}: нет .minisig и unsigned запрещён"));
-            self.degraded = self.status_degraded();
-            return;
-        } else {
-            log(&format!(
-                "plugin {name}: запуск без подписи (allow_unsigned_plugins)"
-            ));
-        }
-
-        if let Err(e) = prepare_plugin_runtime(name, dns_config) {
-            p.failures = p.failures.saturating_add(1);
-            p.entry.state = PluginState::Backoff {
-                failures: p.failures,
-            };
-            p.deadline_ms = Some(now_ms.saturating_add(backoff_ms(p.failures.saturating_sub(1))));
-            log(&format!("plugin {name}: runtime dir: {e}"));
-            return;
-        }
-        if let Err(e) = budget {
-            p.failures = p.failures.saturating_add(1);
-            p.entry.state = PluginState::Backoff {
-                failures: p.failures,
-            };
-            p.deadline_ms = Some(now_ms.saturating_add(backoff_ms(p.failures.saturating_sub(1))));
-            log(&format!(
-                "plugin {name}: общий RSS {} байт + слот {} байт > лимит {} байт, запуск отклонён",
-                e.current_bytes, e.candidate_bytes, e.limit_bytes
-            ));
-            self.rss_budget_rejections = self.rss_budget_rejections.saturating_add(1);
-            self.degraded = self.status_degraded();
-            return;
-        }
-        // Очистка stale-сокета перед стартом (плагин создаёт его сам).
-        cleanup_plugin_socket(name);
-
-        p.entry.state = PluginState::Starting;
-        match spawn_plugin(name, cfg) {
-            Ok(pid) if wait_ready(name, READY_TIMEOUT_MS) => {
-                p.pid = Some(pid);
-                p.failures = 0;
-                p.deadline_ms = None;
-                p.entry.state = PluginState::Running { pid };
-                log(&format!("plugin {name}: готов pid={pid}"));
-                if name == "fptn" {
-                    self.fptn.on_plugin_started(now_ms, log);
-                }
-            }
-            Ok(pid) => {
-                let _ = kill_process_group(pid, libc::SIGKILL);
-                p.pid = None;
-                p.failures = p.failures.saturating_add(1);
-                p.entry.state = PluginState::Backoff {
-                    failures: p.failures,
-                };
-                p.deadline_ms =
-                    Some(now_ms.saturating_add(backoff_ms(p.failures.saturating_sub(1))));
-                log(&format!(
-                    "plugin {name}: маркер готовности не появился за {READY_TIMEOUT_MS} мс"
-                ));
-            }
-            Err(e) => {
-                p.pid = None;
-                p.failures = p.failures.saturating_add(1);
-                p.entry.state = PluginState::Backoff {
-                    failures: p.failures,
-                };
-                p.deadline_ms =
-                    Some(now_ms.saturating_add(backoff_ms(p.failures.saturating_sub(1))));
-                log(&format!("plugin {name}: spawn: {e}"));
-            }
-        }
-        self.degraded = self.status_degraded();
-    }
-
     /// Запросить остановку плагина (SIGTERM группе, таймаут -> SIGKILL).
     pub fn request_stop(
         &mut self,
@@ -487,6 +344,8 @@ impl PluginSupervisor {
 
 mod apply;
 mod fptn;
+mod index;
+mod start;
 
 #[cfg(test)]
 mod tests;

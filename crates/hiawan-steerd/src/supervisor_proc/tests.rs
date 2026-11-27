@@ -11,6 +11,11 @@ fn cfg() -> SupervisorConfig {
         allow_unsigned_plugins: true,
         require_manifests: false,
         require_manifest_signatures: false,
+        require_index_signatures: false,
+        index_path: "/etc/hiawan/index.json".to_string(),
+        index_sig_path: "/etc/hiawan/index.json.sig".to_string(),
+        plugin_base_dir: "/usr/libexec/hiawan".to_string(),
+        isolation: crate::plugin_isolation::IsolationConfig::default(),
     }
 }
 
@@ -124,7 +129,13 @@ fn supervisor_config_accessible() {
 fn harden_child_is_applicable() {
     // Вызываем в самом тестовом процессе: `_exit` в fork-ребёнке не сбрасывает
     // llvm-cov-профиль, из-за чего функция выглядела бы непокрытой.
-    assert!(harden_child().is_ok());
+    assert!(harden_child("dnsd", &cfg().isolation).is_ok());
+    let bad = crate::plugin_isolation::IsolationConfig {
+        enabled: true,
+        dnsd_uid: 0,
+        dnsd_gid: 65534,
+    };
+    assert!(harden_child("dnsd", &bad).is_err());
 }
 
 #[test]

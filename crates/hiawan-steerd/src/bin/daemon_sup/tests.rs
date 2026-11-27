@@ -20,6 +20,11 @@ fn tmp_scfg(name: &str, text: &str) -> (SupervisorConfig, std::path::PathBuf) {
             allow_unsigned_plugins: false,
             require_manifests: false,
             require_manifest_signatures: false,
+            require_index_signatures: false,
+            index_path: "/etc/hiawan/index.json".to_string(),
+            index_sig_path: "/etc/hiawan/index.json.sig".to_string(),
+            plugin_base_dir: "/usr/libexec/hiawan".to_string(),
+            isolation: hiawan_steerd::plugin_isolation::IsolationConfig::default(),
         },
         dir,
     )
@@ -54,6 +59,11 @@ fn ctl_rejects_oversized_frame_without_draining_body() {
         allow_unsigned_plugins: false,
         require_manifests: false,
         require_manifest_signatures: false,
+        require_index_signatures: false,
+        index_path: "/etc/hiawan/index.json".to_string(),
+        index_sig_path: "/etc/hiawan/index.json.sig".to_string(),
+        plugin_base_dir: "/usr/libexec/hiawan".to_string(),
+        isolation: hiawan_steerd::plugin_isolation::IsolationConfig::default(),
     };
     handle_ctl(&mut CtlContext {
         listener: &listener,
@@ -148,6 +158,11 @@ fn degraded_apply_still_installs_route_policy() {
         allow_unsigned_plugins: false, // плагин будет отклонён → degraded
         require_manifests: false,
         require_manifest_signatures: false,
+        require_index_signatures: false,
+        index_path: "/etc/hiawan/index.json".to_string(),
+        index_sig_path: "/etc/hiawan/index.json.sig".to_string(),
+        plugin_base_dir: "/usr/libexec/hiawan".to_string(),
+        isolation: hiawan_steerd::plugin_isolation::IsolationConfig::default(),
     };
     let mut sup = PluginSupervisor::new();
     let mut ring = LogRing::new(4096).unwrap();

@@ -3,6 +3,7 @@
 //! `status`. Парсер/рендерер чистые — всё системное остаётся в `main.rs`.
 //! Никакого HTTP/TLS, никакого парсера «на все случаи»: один кадр = одна строка.
 
+use crate::catalog::PLUGIN_NAMES;
 use hiawan_core::logbuf::{LogLevel, LogRing};
 use serde_json::{json, Value};
 use std::fmt;
@@ -15,7 +16,7 @@ pub const DEFAULT_MIN_LEVEL: u8 = 2;
 pub const DEFAULT_LOG_LIMIT: usize = 100;
 pub const MAX_LOG_LIMIT: usize = 1000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ControlRequest {
     GetLogs {
         min_level: u8,
@@ -23,6 +24,12 @@ pub enum ControlRequest {
     },
     Status,
     Apply,
+    /// Обязательная проверка подписанного плагина при установке (§8 ТЗ).
+    /// Пакет уже распакован менеджером пакетов: метод проверяет именно
+    /// установленные файлы и не принимает путей от клиента.
+    PluginInstall {
+        name: String,
+    },
     /// Поднять/опустить WARP-туннель через демона (без секретов в RPC).
     WarpUp,
     WarpDown,
@@ -51,6 +58,10 @@ impl std::error::Error for ControlError {}
 
 fn u64_field(v: &Value, key: &str) -> Option<u64> {
     v.get("params")?.get(key)?.as_u64()
+}
+
+fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get("params")?.get(key)?.as_str()
 }
 
 /// Прочитать одну строку, не дочитывая тело сверх `limit` байт (§6/§13 ТЗ).
@@ -112,6 +123,15 @@ pub fn parse_request(line: &str) -> Result<ControlRequest, ControlError> {
         }
         "status" => Ok(ControlRequest::Status),
         "apply" => Ok(ControlRequest::Apply),
+        "plugin.install" => {
+            let name = str_field(&v, "name").ok_or(ControlError::BadParams)?;
+            if !PLUGIN_NAMES.contains(&name) {
+                return Err(ControlError::BadParams);
+            }
+            Ok(ControlRequest::PluginInstall {
+                name: name.to_string(),
+            })
+        }
         "warp.up" => Ok(ControlRequest::WarpUp),
         "warp.down" => Ok(ControlRequest::WarpDown),
         _ => Err(ControlError::BadMethod),
@@ -237,6 +257,7 @@ pub fn render_runtime_metrics(
     fptn: &FptnStatusView,
     warp: &WarpStatusView,
     budget: &RssBudgetView,
+    signature_failures: u64,
 ) -> String {
     fn label(s: &str) -> String {
         s.chars()
@@ -281,6 +302,9 @@ pub fn render_runtime_metrics(
          # TYPE hiawan_rss_budget_rejections_total counter\nhiawan_rss_budget_rejections_total {}\n",
         budget.total_bytes, budget.limit_bytes, budget.rejections
     ));
+    out.push_str(&format!(
+        "# TYPE hiawan_signature_failures_total counter\nhiawan_signature_failures_total {signature_failures}\n"
+    ));
     out
 }
 
@@ -319,6 +343,19 @@ pub fn render_apply_response(
             "ok": ok,
             "generation": generation,
             "degraded": degraded,
+            "message": message,
+        }
+    })
+    .to_string()
+}
+
+/// Ответ `plugin.install`: тот же контракт, что `apply`, но без generation.
+pub fn render_plugin_install_response(ok: bool, message: &str) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+            "ok": ok,
             "message": message,
         }
     })

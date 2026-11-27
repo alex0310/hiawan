@@ -23,6 +23,15 @@ pub fn sup_config(cfg: &DaemonConfig) -> SupervisorConfig {
         allow_unsigned_plugins: cfg.allow_unsigned_plugins,
         require_manifests: cfg.require_manifests,
         require_manifest_signatures: cfg.require_manifest_signatures,
+        require_index_signatures: cfg.require_index_signatures,
+        index_path: cfg.index_path.clone(),
+        index_sig_path: cfg.index_sig_path.clone(),
+        plugin_base_dir: hiawan_steerd::manifests::DEFAULT_MANIFEST_DIR.to_string(),
+        isolation: hiawan_steerd::plugin_isolation::IsolationConfig {
+            enabled: cfg.plugin_isolation,
+            dnsd_uid: cfg.dnsd_uid,
+            dnsd_gid: cfg.dnsd_gid,
+        },
     }
 }
 
@@ -407,6 +416,21 @@ pub fn handle_ctl(ctx: &mut CtlContext<'_>) {
                 refresh_warp(scfg, warp, super::now_ms());
                 control::render_apply_response(out.ok, out.generation, out.degraded, &out.message)
             }
+            Ok(ControlRequest::PluginInstall { name }) => {
+                // Вторая проверка по §8: перед вводом плагина в эксплуатацию.
+                // Ошибка обязательно попадает в журнал и в метрику отказов.
+                let result = supervisor.verify_plugin_install(&name, scfg);
+                if let Err(message) = &result {
+                    log_warn(
+                        ring,
+                        super::now_ms(),
+                        &format!("plugin.install {name}: {message}"),
+                    );
+                }
+                let ok = result.is_ok();
+                let message = result.unwrap_or_else(|e| e);
+                control::render_plugin_install_response(ok, &message)
+            }
             Ok(ControlRequest::WarpUp) => warp_command(scfg, warp, true, super::now_ms()),
             Ok(ControlRequest::WarpDown) => warp_command(scfg, warp, false, super::now_ms()),
             Err(e) => control::render_error(e),
@@ -436,7 +460,11 @@ pub fn handle_metrics(
                 let (plugins, fptn, warp_view, budget) = status_views(sup, warp);
                 body.extend_from_slice(
                     hiawan_steerd::control::render_runtime_metrics(
-                        &plugins, &fptn, &warp_view, &budget,
+                        &plugins,
+                        &fptn,
+                        &warp_view,
+                        &budget,
+                        sup.signature_failures,
                     )
                     .as_bytes(),
                 );

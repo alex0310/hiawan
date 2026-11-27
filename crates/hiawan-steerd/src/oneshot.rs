@@ -2,6 +2,8 @@
 //! Процесс получает `config.json` (0600), живёт ≤2 с и не занимает слот,
 //! не участвует в backoff и не учитывается в бюджете RSS резидентных плагинов.
 
+use crate::catalog;
+use crate::keys::KeyPool;
 use crate::manifests::{check_plugin_signed, host_arch};
 use crate::minisig::ArtifactType;
 use crate::plugins::{
@@ -96,6 +98,31 @@ impl OneShotExecutor for SystemOneShotExecutor {
             &plugin_sig_path(name),
             cfg.allow_unsigned_plugins,
         )?;
+        if cfg.require_index_signatures {
+            // Проверка при установке уже была в apply; здесь проверяем файлы
+            // непосредственно перед запуском конфигуратора.
+            let pool = match KeyPool::production() {
+                Ok(pool) => pool,
+                Err(e) => return Err(format!("ключи: {e}")),
+            };
+            let index = catalog::load_signed_index_in(
+                Path::new(&cfg.index_path),
+                Path::new(&cfg.index_sig_path),
+                0,
+                &pool,
+            )
+            .map_err(|e| format!("index.json: {e}"))?;
+            if let Err(e) = catalog::check_plugin_in(
+                &index,
+                Path::new(&cfg.plugin_base_dir),
+                name,
+                host_arch(),
+                cfg.require_manifests,
+                &pool,
+            ) {
+                return Err(format!("plugin {name}: index.json: {e}"));
+            }
+        }
         if cfg.require_manifests {
             check_plugin_signed(
                 name,

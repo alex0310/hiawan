@@ -40,6 +40,11 @@ fn cfg(spec_path: &str, allow_unsigned: bool) -> SupervisorConfig {
         allow_unsigned_plugins: allow_unsigned,
         require_manifests: false,
         require_manifest_signatures: false,
+        require_index_signatures: false,
+        index_path: "/etc/hiawan/index.json".to_string(),
+        index_sig_path: "/etc/hiawan/index.json.sig".to_string(),
+        plugin_base_dir: "/usr/libexec/hiawan".to_string(),
+        isolation: crate::plugin_isolation::IsolationConfig::default(),
     }
 }
 
@@ -390,6 +395,9 @@ fn request_stop_with_pid_sets_stopping() {
     let logs = take_log();
     assert!(logs.iter().any(|l| l.contains("SIGTERM")));
 }
+
+#[path = "tests_index.rs"]
+mod tests_index;
 
 #[path = "tests_more.rs"]
 mod tests_more;

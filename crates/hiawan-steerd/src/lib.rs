@@ -6,10 +6,12 @@
 //! вся логика покрывалась unit-тестами без запуска демона.
 
 pub mod awg_config;
+pub mod catalog;
 pub mod coexistence;
 pub mod config;
 pub mod control;
 pub mod dns_ipc;
+pub mod dns_setup;
 pub mod error;
 pub mod fptn_rpc;
 pub mod fptn_runtime;
@@ -19,10 +21,13 @@ pub mod manifests;
 pub mod minisig;
 pub mod oneshot;
 pub mod peercred;
+pub mod plugin_isolation;
 pub mod plugins;
 pub mod route_policy;
 pub mod rss_budget;
 pub mod rtnetlink;
+pub mod signer;
+pub mod signer_cli;
 pub mod supervisor;
 pub mod supervisor_proc;
 pub mod timer;

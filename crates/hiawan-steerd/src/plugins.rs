@@ -231,6 +231,26 @@ pub fn prepare_plugin_runtime(name: &str, dns_config: Option<&Value>) -> io::Res
     Ok(())
 }
 
+/// Передать рабочий каталог dnsd и его `config.json` непривилегированному
+/// пользователю. Базовый каталог должен быть проходимым (0755).
+pub fn chown_runtime_in(base: &Path, name: &str, uid: u32, gid: u32) -> io::Result<()> {
+    use crate::plugin_isolation;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    let dir = base.join(name);
+    fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        fs::set_permissions(base, fs::Permissions::from_mode(0o755))?;
+    }
+    plugin_isolation::chown_path(&dir, uid, gid)?;
+    let cfg_path = dir.join("config.json");
+    if cfg_path.exists() {
+        plugin_isolation::chown_path(&cfg_path, uid, gid)?;
+    }
+    Ok(())
+}
+
 /// Сериализация DNS-конфига с безопасным fallback-значением.
 fn config_json_text(cfg: &Value) -> String {
     match serde_json::to_string(cfg) {

@@ -5,6 +5,8 @@
 # без `make package/...` и без root: uid/gid в архиве принудительно 0/0.
 #
 #   HIAWAN_SRC=/home/vasek/hiawan sh tools/build-ipks.sh
+# INDEX_DIR — опционально: index.json(.sig) и keys/*.pub от tools/sign-release.sh.
+#   Без него shipped-конфиг остаётся совместимым (require_index_signatures=0).
 set -eu
 
 HIAWAN_SRC=${HIAWAN_SRC:-/home/vasek/hiawan}
@@ -88,6 +90,20 @@ cp "$FILES/hiawan.hotplug" "$D/etc/hotplug.d/iface/95-hiawan"
 cp "$FILES/hiawan.nft" "$D/usr/share/hiawan/nftables.d/hiawan.nft"
 cp "$FILES/hiawan.config" "$D/etc/config/hiawan"
 cp "$FILES/spec.json" "$D/etc/hiawan/spec.json"
+if [ -n "${INDEX_DIR:-}" ] && [ -f "$INDEX_DIR/index.json" ] && [ -f "$INDEX_DIR/index.json.sig" ]; then
+    mkdir -p "$D/etc/hiawan/keys/index" "$D/etc/hiawan/keys/plugins" "$D/etc/hiawan/keys/protocols"
+    cp "$INDEX_DIR/index.json" "$D/etc/hiawan/index.json"
+    cp "$INDEX_DIR/index.json.sig" "$D/etc/hiawan/index.json.sig"
+    for key in index plugins protocols; do
+        [ ! -f "$INDEX_DIR/keys/$key.pub" ] || cp "$INDEX_DIR/keys/$key.pub" "$D/etc/hiawan/keys/$key/$key.pub"
+    done
+    chmod 0644 "$D/etc/hiawan/index.json" "$D/etc/hiawan/index.json.sig"
+    for key in index plugins protocols; do
+        [ ! -f "$D/etc/hiawan/keys/$key/$key.pub" ] || chmod 0644 "$D/etc/hiawan/keys/$key/$key.pub"
+    done
+else
+    echo "WARN: INDEX_DIR не задан; index.json(.sig) в ipk не включён (require_index_signatures=0)" >&2
+fi
 printf '/etc/config/hiawan\n/etc/hiawan/spec.json\n' >"$D/CONTROL/conffiles"
 chmod 0755 "$D/etc/init.d/hiawan" "$D/etc/hotplug.d/iface/95-hiawan"
 chmod 0600 "$D/etc/hiawan/spec.json"

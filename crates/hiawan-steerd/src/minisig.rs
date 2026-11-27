@@ -26,6 +26,8 @@ pub enum ArtifactType {
     Plugin,
     Rules,
     Manifest,
+    /// Подписанный каталог плагинов `index.json` (§8 ТЗ).
+    Index,
 }
 
 impl ArtifactType {
@@ -34,6 +36,7 @@ impl ArtifactType {
             "plugin" => Some(ArtifactType::Plugin),
             "rules" => Some(ArtifactType::Rules),
             "manifest" => Some(ArtifactType::Manifest),
+            "index" => Some(ArtifactType::Index),
             _ => None,
         }
     }
@@ -42,6 +45,7 @@ impl ArtifactType {
             ArtifactType::Plugin => "plugin",
             ArtifactType::Rules => "rules",
             ArtifactType::Manifest => "manifest",
+            ArtifactType::Index => "index",
         }
     }
 }
@@ -219,10 +223,12 @@ mod tests {
             ArtifactType::parse("manifest"),
             Some(ArtifactType::Manifest)
         );
+        assert_eq!(ArtifactType::parse("index"), Some(ArtifactType::Index));
         assert_eq!(ArtifactType::parse("other"), None);
         assert_eq!(ArtifactType::Plugin.as_str(), "plugin");
         assert_eq!(ArtifactType::Rules.as_str(), "rules");
         assert_eq!(ArtifactType::Manifest.as_str(), "manifest");
+        assert_eq!(ArtifactType::Index.as_str(), "index");
     }
 
     #[test]

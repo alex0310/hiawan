@@ -4,6 +4,7 @@ use super::*;
 use hiawan_core::plan::PlanAction;
 use serde_json::json;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn tmpdir(tag: &str) -> PathBuf {
@@ -272,6 +273,23 @@ fn prepare_plugin_runtime_and_cleanup_socket() {
         assert!(!cfg.exists());
         let _ = fs::remove_dir_all(plugin_work_dir(&format!("{name}-fptn")));
     }
+}
+
+#[test]
+fn chown_runtime_in_sets_owner_of_dir_and_config() {
+    let base = tmpdir("chown-runtime");
+    let name = "dnsd";
+    let dir = base.join(name);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("config.json"), b"{}").unwrap();
+    let uid = unsafe { libc::getuid() };
+    let gid = unsafe { libc::getgid() };
+    chown_runtime_in(&base, name, uid, gid).unwrap();
+    assert_eq!(fs::metadata(&dir).unwrap().uid(), uid);
+    assert_eq!(fs::metadata(dir.join("config.json")).unwrap().gid(), gid);
+    // Без config.json функция тоже должна работать.
+    chown_runtime_in(&base, "fptn", uid, gid).unwrap();
+    let _ = fs::remove_dir_all(base);
 }
 
 #[test]

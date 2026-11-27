@@ -29,6 +29,11 @@ fn cfg(allow_unsigned: bool) -> SupervisorConfig {
         allow_unsigned_plugins: allow_unsigned,
         require_manifests: false,
         require_manifest_signatures: false,
+        require_index_signatures: false,
+        index_path: "/etc/hiawan/index.json".to_string(),
+        index_sig_path: "/etc/hiawan/index.json.sig".to_string(),
+        plugin_base_dir: "/usr/libexec/hiawan".to_string(),
+        isolation: crate::plugin_isolation::IsolationConfig::default(),
     }
 }
 
@@ -293,6 +298,17 @@ fn system_executor_requires_manifest_when_enabled() {
         .spawn_and_wait(ONE_SHOT_PLUGIN, &c)
         .unwrap_err();
     assert!(err.contains("manifest"), "{err}");
+}
+
+#[test]
+fn system_executor_requires_signed_index_when_enabled() {
+    let mut c = cfg(true);
+    c.require_index_signatures = true;
+    c.index_path = "/no/such/index.json".to_string();
+    let err = SystemOneShotExecutor
+        .spawn_and_wait(ONE_SHOT_PLUGIN, &c)
+        .unwrap_err();
+    assert!(err.contains("index.json"), "{err}");
 }
 
 #[test]

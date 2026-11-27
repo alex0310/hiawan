@@ -3,7 +3,9 @@
 //! Неизвестные/opaque строки игнорируются — сохраняется совместимость с
 //! будущими версиями конфига и чужими секциями.
 
+use crate::catalog::{DEFAULT_INDEX_PATH, DEFAULT_INDEX_SIG_PATH};
 use crate::dns_ipc::DNS_SOCKET_PATH;
+use crate::plugin_isolation::{DEFAULT_DNSD_GID, DEFAULT_DNSD_UID};
 use std::fmt;
 use std::string::String;
 
@@ -75,9 +77,19 @@ pub struct DaemonConfig {
     pub require_manifests: bool,
     /// Требовать `.minisig` у `plugin-<id>.json` (подпись типа manifest).
     pub require_manifest_signatures: bool,
+    /// Требовать подписанный `index.json` и совпадение SHA256 файлов плагинов.
+    pub require_index_signatures: bool,
+    /// Путь каталога плагинов и его подписи (только локальные файлы).
+    pub index_path: String,
+    pub index_sig_path: String,
     /// Дополнительные uid/gid, которым разрешены ctl и DNS UDS (root — всегда).
     pub allowed_uids: Vec<u32>,
     pub allowed_gids: Vec<u32>,
+    /// seccomp для всех плагинов + сброс uid/gid для dnsd (по умолчанию выключено).
+    pub plugin_isolation: bool,
+    /// Не-privileged uid/gid для dnsd при `plugin_isolation=1`.
+    pub dnsd_uid: u32,
+    pub dnsd_gid: u32,
     pub max_cache_entries: usize,
     pub min_ttl: u64,
     pub max_inspect_packets: u8,
@@ -97,8 +109,14 @@ impl Default for DaemonConfig {
             allow_unsigned_plugins: false,
             require_manifests: true,
             require_manifest_signatures: false,
+            require_index_signatures: false,
+            index_path: String::from(DEFAULT_INDEX_PATH),
+            index_sig_path: String::from(DEFAULT_INDEX_SIG_PATH),
             allowed_uids: vec![0],
             allowed_gids: vec![0],
+            plugin_isolation: false,
+            dnsd_uid: DEFAULT_DNSD_UID,
+            dnsd_gid: DEFAULT_DNSD_GID,
             max_cache_entries: DEFAULT_MAX_CACHE_ENTRIES,
             min_ttl: DEFAULT_MIN_TTL,
             max_inspect_packets: DEFAULT_MAX_INSPECT_PACKETS,
@@ -197,6 +215,15 @@ pub fn parse_config(text: &str) -> Result<DaemonConfig, ConfigError> {
                         value: value.into(),
                     })?;
             }
+            "require_index_signatures" => {
+                cfg.require_index_signatures =
+                    parse_bool(value).ok_or_else(|| ConfigError::BadValue {
+                        key: "require_index_signatures",
+                        value: value.into(),
+                    })?;
+            }
+            "index_path" => cfg.index_path = value.into(),
+            "index_sig_path" => cfg.index_sig_path = value.into(),
             "allowed_uids" => {
                 cfg.allowed_uids = parse_id_list(value).ok_or_else(|| ConfigError::BadValue {
                     key: "allowed_uids",
@@ -208,6 +235,38 @@ pub fn parse_config(text: &str) -> Result<DaemonConfig, ConfigError> {
                     key: "allowed_gids",
                     value: value.into(),
                 })?;
+            }
+            "plugin_isolation" => {
+                cfg.plugin_isolation = parse_bool(value).ok_or_else(|| ConfigError::BadValue {
+                    key: "plugin_isolation",
+                    value: value.into(),
+                })?;
+            }
+            "dnsd_uid" => {
+                let id: u32 = value.parse().map_err(|_| ConfigError::BadValue {
+                    key: "dnsd_uid",
+                    value: value.into(),
+                })?;
+                if id == 0 {
+                    return Err(ConfigError::BadValue {
+                        key: "dnsd_uid",
+                        value: value.into(),
+                    });
+                }
+                cfg.dnsd_uid = id;
+            }
+            "dnsd_gid" => {
+                let id: u32 = value.parse().map_err(|_| ConfigError::BadValue {
+                    key: "dnsd_gid",
+                    value: value.into(),
+                })?;
+                if id == 0 {
+                    return Err(ConfigError::BadValue {
+                        key: "dnsd_gid",
+                        value: value.into(),
+                    });
+                }
+                cfg.dnsd_gid = id;
             }
             "max_cache_entries" => {
                 cfg.max_cache_entries = value.parse().map_err(|_| ConfigError::BadValue {

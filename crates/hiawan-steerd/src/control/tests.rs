@@ -64,6 +64,28 @@ fn parses_defaults_and_status() {
 }
 
 #[test]
+fn parses_plugin_install_with_name_whitelist() {
+    let req = parse_request(r#"{"method":"plugin.install","params":{"name":"dnsd"}}"#).unwrap();
+    assert_eq!(
+        req,
+        ControlRequest::PluginInstall {
+            name: "dnsd".to_string()
+        }
+    );
+    for body in [
+        r#"{"method":"plugin.install"}"#,
+        r#"{"method":"plugin.install","params":{}}"#,
+        r#"{"method":"plugin.install","params":{"name":"../../evil"}}"#,
+        r#"{"method":"plugin.install","params":{"name":7}}"#,
+    ] {
+        assert_eq!(parse_request(body), Err(ControlError::BadParams), "{body}");
+    }
+    let text = render_plugin_install_response(false, "подпись не совпала");
+    assert!(text.contains("\"ok\":false"));
+    assert!(text.contains("подпись не совпала"));
+}
+
+#[test]
 fn rejects_bad_frames() {
     let big = "x".repeat(MAX_CONTROL_FRAME + 1);
     assert_eq!(parse_request(&big), Err(ControlError::TooLong(big.len())));
@@ -253,7 +275,7 @@ fn runtime_metrics_expose_process_state_without_secrets() {
         limit_bytes: 15_900_000,
         rejections: 2,
     };
-    let text = render_runtime_metrics(&plugins, &fptn, &warp, &budget);
+    let text = render_runtime_metrics(&plugins, &fptn, &warp, &budget, 3);
     assert!(text.contains("hiawan_plugin_running{name=\"dnsd___x\"} 1"));
     assert!(text.contains("hiawan_plugin_ready{name=\"fptn\"} 0"));
     assert!(text.contains("hiawan_plugin_failures{name=\"fptn\"} 3"));
@@ -263,6 +285,7 @@ fn runtime_metrics_expose_process_state_without_secrets() {
     assert!(text.contains("hiawan_total_rss_bytes 2876000"));
     assert!(text.contains("hiawan_rss_budget_bytes 15900000"));
     assert!(text.contains("hiawan_rss_budget_rejections_total 2"));
+    assert!(text.contains("hiawan_signature_failures_total 3"));
     assert!(text.contains("# TYPE hiawan_plugin_running gauge"));
     assert!(!text.contains("SECRET"));
     assert!(!text.contains("/run/private"));

@@ -11,6 +11,9 @@
 #   KMOD_KO=/path/to/hiawan.ko   — свежая сборка из kmod/ с текущей битовой картой
 #   KMOD_APK=/path/to/kmod.apk   — готовый пакет (только если KMOD_KO не задан)
 # KERNEL_DEP можно взять из старого kmod-apk через `apk adbdump`.
+# INDEX_DIR=/path/to/signed-index — опционально: index.json(.sig) и keys/*.pub
+#   из tools/sign-release.sh. Без него пакет собирается для shipped-конфига,
+#   где require_index_signatures=0. Приватный seed в пакет НЕ попадает.
 set -eu
 
 HIAWAN_SRC=${HIAWAN_SRC:-/home/vasek/hiawan}
@@ -147,6 +150,22 @@ cp "$FILES/hiawan.nft" "$D/usr/share/hiawan/nftables.d/hiawan.nft"
 # версии как *.apk-new и не перетирает их при обновлении пакета.
 cp "$FILES/hiawan.config" "$D/etc/config/hiawan"
 cp "$FILES/spec.json" "$D/etc/hiawan/spec.json"
+# Подписанный каталог — только если оператор явно подал результат подписи.
+# Никаких «доверенных репозиториев» и автообновлений: файлы локальные.
+if [ -n "${INDEX_DIR:-}" ] && [ -f "$INDEX_DIR/index.json" ] && [ -f "$INDEX_DIR/index.json.sig" ]; then
+    mkdir -p "$D/etc/hiawan/keys/index" "$D/etc/hiawan/keys/plugins" "$D/etc/hiawan/keys/protocols"
+    cp "$INDEX_DIR/index.json" "$D/etc/hiawan/index.json"
+    cp "$INDEX_DIR/index.json.sig" "$D/etc/hiawan/index.json.sig"
+    for key in index plugins protocols; do
+        [ ! -f "$INDEX_DIR/keys/$key.pub" ] || cp "$INDEX_DIR/keys/$key.pub" "$D/etc/hiawan/keys/$key/$key.pub"
+    done
+    chmod 0644 "$D/etc/hiawan/index.json" "$D/etc/hiawan/index.json.sig"
+    for key in index plugins protocols; do
+        [ ! -f "$D/etc/hiawan/keys/$key/$key.pub" ] || chmod 0644 "$D/etc/hiawan/keys/$key/$key.pub"
+    done
+else
+    echo "WARN: INDEX_DIR не задан; index.json(.sig) в apk не включён (require_index_signatures=0)" >&2
+fi
 # apk mkpkg сохраняет режим исходных файлов: init-скрипты и hotplug обязаны
 # быть исполняемыми, иначе procd не сможет стартовать демон после установки.
 chmod 0755 "$D/etc/init.d/hiawan" "$D/etc/hotplug.d/iface/95-hiawan"

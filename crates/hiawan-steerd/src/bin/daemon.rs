@@ -11,7 +11,6 @@ use hiawan_core::logbuf::{LogLevel, LogRing};
 use hiawan_core::mark;
 use hiawan_core::metrics;
 use hiawan_steerd::config::{parse_config, DaemonConfig};
-use hiawan_steerd::dns_ipc::DnsListener;
 use hiawan_steerd::genl::{GenlClient, PacketEvent, VerdictMsg};
 use hiawan_steerd::peercred::{DenyLimiter, PeerPolicy};
 use hiawan_steerd::supervisor::PluginSupervisor;
@@ -298,12 +297,21 @@ pub fn run() -> i32 {
     }
     let _ = fs::set_permissions("/run/hiawan", fs::Permissions::from_mode(0o755));
 
-    let _ = fs::remove_file(&cfg.dns_socket);
+    let isolation = hiawan_steerd::plugin_isolation::IsolationConfig {
+        enabled: cfg.plugin_isolation,
+        dnsd_uid: cfg.dnsd_uid,
+        dnsd_gid: cfg.dnsd_gid,
+    };
     let peer_policy = PeerPolicy::new(cfg.allowed_uids.clone(), cfg.allowed_gids.clone());
-    let mut dns = match DnsListener::bind_with_policy(&cfg.dns_socket, peer_policy.clone()) {
+    let mut dns = match hiawan_steerd::dns_setup::dns_listener(
+        &cfg.dns_socket,
+        &cfg.allowed_uids,
+        &cfg.allowed_gids,
+        &isolation,
+    ) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("hiawan-steerd: DNS UDS: {e}");
+            eprintln!("hiawan-steerd: {e}");
             return 1;
         }
     };
