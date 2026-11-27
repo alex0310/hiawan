@@ -14,6 +14,7 @@ pub mod control;
 pub mod control_ext;
 pub mod dns_ipc;
 pub mod dns_setup;
+pub mod entry;
 pub mod error;
 pub mod fptn_rpc;
 pub mod fptn_runtime;
@@ -38,6 +39,8 @@ pub mod supervisor_proc;
 pub mod timer;
 pub mod verifier;
 pub mod warp_runtime;
+
+extern crate alloc;
 
 pub use error::VerifyError;
 pub use genl::GenlClient;

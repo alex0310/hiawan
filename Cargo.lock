@@ -329,6 +329,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hiawan-entry"
+version = "0.1.0"
+
+[[package]]
 name = "hiawan-masque"
 version = "0.1.0"
 dependencies = [
@@ -396,6 +400,7 @@ dependencies = [
  "blake2",
  "ed25519-dalek",
  "hiawan-core",
+ "hiawan-entry",
  "hiawan-plugin-sdk",
  "libc",
  "miniz_oxide",

@@ -17,6 +17,7 @@ path = "src/bin/hiawan-sign.rs"
 
 [dependencies]
 hiawan-core = { path = "../hiawan-core", version = "0.1.0" }
+hiawan-entry = { path = "../hiawan-entry", version = "0.1.0" }
 hiawan-plugin-sdk = { path = "../hiawan-plugin-sdk", version = "0.1.0" }
 base64 = "0.22"
 blake2 = "0.10"
