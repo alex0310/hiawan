@@ -72,6 +72,7 @@ pub enum IndexError {
     BadArch(String),
     MissingPlugin(String),
     Read(String),
+    Hplugin(String),
     NotRegular(String),
     Verify(VerifyError),
     HashMismatch { name: String, what: String },
@@ -90,6 +91,7 @@ impl fmt::Display for IndexError {
             IndexError::BadArch(a) => write!(f, "index.json: неизвестная arch '{a}'"),
             IndexError::MissingPlugin(n) => write!(f, "index.json: нет записи для плагина '{n}'"),
             IndexError::Read(e) => write!(f, "index.json: чтение: {e}"),
+            IndexError::Hplugin(e) => write!(f, "index.json: .hplugin: {e}"),
             IndexError::NotRegular(p) => write!(f, "index.json: не обычный файл '{p}'"),
             IndexError::Verify(e) => write!(f, "index.json: подпись: {e}"),
             IndexError::HashMismatch { name, what } => {
@@ -325,6 +327,20 @@ pub fn check_plugin_in(
     }
     if let Some(bundle) = &record.bundle {
         check_artifact_in(base, bundle, ArtifactType::Hplugin, pool)?;
+        validate_relative_path(&bundle.path)?;
+        let path = base.join(&bundle.path);
+        let meta = match std::fs::metadata(&path) {
+            Ok(m) => m,
+            Err(e) => return Err(IndexError::Read(e.to_string())),
+        };
+        if meta.len() > MAX_ARTIFACT_BYTES {
+            return Err(IndexError::TooLarge(meta.len() as usize));
+        }
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => return Err(IndexError::Read(e.to_string())),
+        };
+        crate::hplugin::unpack_default(&bytes).map_err(|e| IndexError::Hplugin(e.to_string()))?;
     }
     Ok(())
 }

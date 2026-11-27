@@ -18,6 +18,7 @@ pub mod error;
 pub mod fptn_rpc;
 pub mod fptn_runtime;
 pub mod genl;
+pub mod hplugin;
 pub mod keys;
 pub mod manifests;
 pub mod metrics_view;

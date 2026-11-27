@@ -62,6 +62,14 @@ fn sample(exec: &[u8], manifest: &[u8]) -> IndexFile {
     index
 }
 
+fn gzip(payload: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
+    out.extend_from_slice(&miniz_oxide::deflate::compress_to_vec(payload, 6));
+    out.extend_from_slice(&crate::hplugin::crc32(payload).to_le_bytes());
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out
+}
+
 fn signed_index(dir: &Path, index: &IndexFile) -> (PathBuf, PathBuf) {
     let bytes = render_index(index).unwrap().into_bytes();
     let index_path = dir.join("index.json");
@@ -291,16 +299,16 @@ fn check_artifact_in_compares_hash_and_optional_signature() {
 fn optional_hplugin_bundle_is_verified_with_its_own_type() {
     let dir = tmpdir("bundle");
     let mut index = sample(b"exe", b"man");
-    let bundle = b"gzip-bundle-bytes";
+    let bundle = gzip(b"plugin-binary-inside-hplugin");
     fs::write(dir.join("plugin-dnsd"), b"exe").unwrap();
     fs::write(dir.join("plugin-dnsd.json"), b"man").unwrap();
-    fs::write(dir.join("plugin-dnsd.hplugin"), bundle).unwrap();
+    fs::write(dir.join("plugin-dnsd.hplugin"), &bundle).unwrap();
     fs::write(
         dir.join("plugin-dnsd.hplugin.minisig"),
         sign_bytes(
             &DEV_SEED,
             &DEV_KEY_ID,
-            bundle,
+            &bundle,
             ArtifactType::Hplugin,
             1_700_000_000,
             None,
@@ -310,7 +318,7 @@ fn optional_hplugin_bundle_is_verified_with_its_own_type() {
     .unwrap();
     index.plugins.get_mut("dnsd").unwrap().bundle = Some(Artifact {
         path: "plugin-dnsd.hplugin".into(),
-        sha256: sha256_hex(bundle),
+        sha256: sha256_hex(&bundle),
         sig: Some("plugin-dnsd.hplugin.minisig".into()),
     });
     assert!(check_plugin_in(&index, &dir, "dnsd", ARCH, true, &pool()).is_ok());
@@ -319,6 +327,36 @@ fn optional_hplugin_bundle_is_verified_with_its_own_type() {
     assert!(matches!(
         check_plugin_in(&index, &dir, "dnsd", ARCH, true, &pool()),
         Err(IndexError::HashMismatch { .. })
+    ));
+
+    // Подписанный, но распакованный не-community бандл отклоняется.
+    let mut bad = bundle;
+    bad[0] = 0;
+    fs::write(dir.join("plugin-dnsd.hplugin"), &bad).unwrap();
+    fs::write(
+        dir.join("plugin-dnsd.hplugin.minisig"),
+        sign_bytes(
+            &DEV_SEED,
+            &DEV_KEY_ID,
+            &bad,
+            ArtifactType::Hplugin,
+            1_700_000_000,
+            None,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    index
+        .plugins
+        .get_mut("dnsd")
+        .unwrap()
+        .bundle
+        .as_mut()
+        .unwrap()
+        .sha256 = sha256_hex(&bad);
+    assert!(matches!(
+        check_plugin_in(&index, &dir, "dnsd", ARCH, true, &pool()),
+        Err(IndexError::Hplugin(_))
     ));
 }
 
