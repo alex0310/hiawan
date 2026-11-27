@@ -218,6 +218,7 @@ for plugin in dnsd fptn box awg; do
     [ -f "$manifest_src" ] || { echo "нет $manifest_src" >&2; exit 1; }
     cp "$manifest_src" "$D/usr/libexec/hiawan/plugin-$plugin.json"
     [ ! -f "$src.minisig" ] || cp "$src.minisig" "$D/usr/libexec/hiawan/plugin-$plugin.minisig"
+    [ ! -f "$src.json.minisig" ] || cp "$src.json.minisig" "$D/usr/libexec/hiawan/plugin-$plugin.json.minisig"
     if [ "$plugin" = fptn ]; then
         mkdir -p "$D/usr/bin"
         cp "$BIN/fptn-tcp-probe" "$D/usr/bin/fptn-tcp-probe"

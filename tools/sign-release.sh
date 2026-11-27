@@ -64,6 +64,15 @@ for kind in index protocols; do
     cp "$OUT/keys/plugins.pub" "$OUT/keys/$kind.pub"
 done
 
+# Подписи файлов должны попасть и в каталог сборки: build-apks.sh/build-ipks.sh
+# копируют *.minisig из BIN рядом с бинарником.
+if [ "$SIGN_FILES" = "1" ]; then
+    for plugin in dnsd fptn box awg; do
+        cp "$OUT/plugin-stage/plugin-$plugin.minisig" "$BIN/"
+        cp "$OUT/plugin-stage/plugin-$plugin.json.minisig" "$BIN/"
+    done
+fi
+
 # 2. Проверка тем же инструментом до упаковки: подпись/хэш/arch обязаны сойтись.
 "$SIGN" verify \
     --index "$OUT/index.json" \

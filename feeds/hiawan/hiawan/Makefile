@@ -170,6 +170,7 @@ define Package/hiawan-plugin-dnsd/install
 	$(INSTALL_BIN) $(PREBUILT_PLUGIN_DNSD) $(1)/usr/libexec/hiawan/plugin-dnsd
 	$(INSTALL_DATA) $(HIAWAN_SRC)/plugins/plugin-dnsd/plugin.json $(1)/usr/libexec/hiawan/plugin-dnsd.json
 	[ ! -f $(PREBUILT_PLUGIN_DNSD).minisig ] || $(INSTALL_DATA) $(PREBUILT_PLUGIN_DNSD).minisig $(1)/usr/libexec/hiawan/plugin-dnsd.minisig
+	[ ! -f $(PREBUILT_PLUGIN_DNSD).json.minisig ] || $(INSTALL_DATA) $(PREBUILT_PLUGIN_DNSD).json.minisig $(1)/usr/libexec/hiawan/plugin-dnsd.json.minisig
 endef
 
 define Package/hiawan-plugin-fptn/install
@@ -177,6 +178,7 @@ define Package/hiawan-plugin-fptn/install
 	$(INSTALL_BIN) $(PREBUILT_PLUGIN_FPTN) $(1)/usr/libexec/hiawan/plugin-fptn
 	$(INSTALL_DATA) $(HIAWAN_SRC)/plugins/plugin-fptn/plugin.json $(1)/usr/libexec/hiawan/plugin-fptn.json
 	[ ! -f $(PREBUILT_PLUGIN_FPTN).minisig ] || $(INSTALL_DATA) $(PREBUILT_PLUGIN_FPTN).minisig $(1)/usr/libexec/hiawan/plugin-fptn.minisig
+	[ ! -f $(PREBUILT_PLUGIN_FPTN).json.minisig ] || $(INSTALL_DATA) $(PREBUILT_PLUGIN_FPTN).json.minisig $(1)/usr/libexec/hiawan/plugin-fptn.json.minisig
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(PREBUILT_FPTN_PROBE) $(1)/usr/bin/fptn-tcp-probe
 endef
@@ -186,6 +188,7 @@ define Package/hiawan-plugin-box/install
 	$(INSTALL_BIN) $(PREBUILT_PLUGIN_BOX) $(1)/usr/libexec/hiawan/plugin-box
 	$(INSTALL_DATA) $(HIAWAN_SRC)/plugins/plugin-box/plugin.json $(1)/usr/libexec/hiawan/plugin-box.json
 	[ ! -f $(PREBUILT_PLUGIN_BOX).minisig ] || $(INSTALL_DATA) $(PREBUILT_PLUGIN_BOX).minisig $(1)/usr/libexec/hiawan/plugin-box.minisig
+	[ ! -f $(PREBUILT_PLUGIN_BOX).json.minisig ] || $(INSTALL_DATA) $(PREBUILT_PLUGIN_BOX).json.minisig $(1)/usr/libexec/hiawan/plugin-box.json.minisig
 endef
 
 define Package/hiawan-plugin-awg/install
@@ -193,6 +196,7 @@ define Package/hiawan-plugin-awg/install
 	$(INSTALL_BIN) $(PREBUILT_PLUGIN_AWG) $(1)/usr/libexec/hiawan/plugin-awg
 	$(INSTALL_DATA) $(HIAWAN_SRC)/plugins/awg/plugin.json $(1)/usr/libexec/hiawan/plugin-awg.json
 	[ ! -f $(PREBUILT_PLUGIN_AWG).minisig ] || $(INSTALL_DATA) $(PREBUILT_PLUGIN_AWG).minisig $(1)/usr/libexec/hiawan/plugin-awg.minisig
+	[ ! -f $(PREBUILT_PLUGIN_AWG).json.minisig ] || $(INSTALL_DATA) $(PREBUILT_PLUGIN_AWG).json.minisig $(1)/usr/libexec/hiawan/plugin-awg.json.minisig
 endef
 
 define Package/hiawan-steerd/conffiles
