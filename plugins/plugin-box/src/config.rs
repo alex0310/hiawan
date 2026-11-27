@@ -30,6 +30,8 @@ pub struct BoxConfig {
     pub listen: String,
     pub external_bin: String,
     pub external_format: ExternalFormat,
+    /// Внешний список доменов: совпавшие имена идут напрямую, без upstream.
+    pub domains_file: String,
 }
 
 impl fmt::Debug for BoxConfig {
@@ -45,6 +47,7 @@ impl fmt::Debug for BoxConfig {
             .field("listen", &self.listen)
             .field("external_bin", &self.external_bin)
             .field("external_format", &self.external_format)
+            .field("domains_file", &self.domains_file)
             .finish()
     }
 }
@@ -93,6 +96,7 @@ pub fn parse_config(text: &str) -> Result<BoxConfig, String> {
         listen: str_val(&v, "listen", "127.0.0.1:1080"),
         external_bin: str_val(&v, "external_bin", "/usr/bin/xray"),
         external_format,
+        domains_file: str_val(&v, "domains_file", ""),
     };
     cfg.validate()?;
     Ok(cfg)
@@ -190,6 +194,21 @@ mod tests {
         assert!(parse_config(&cfg("light", "vless")).is_err());
         assert!(parse_config(&cfg("external", "unknown")).is_err());
         assert!(parse_config("{}").is_err());
+    }
+
+    #[test]
+    fn parses_domains_file_for_split() {
+        let text = cfg("light", "socks5").replace(
+            "\"credential\"",
+            "\"domains_file\":\"/etc/hiawan/split.txt\",\"credential\"",
+        );
+        let c = parse_config(&text).unwrap();
+        assert_eq!(c.domains_file, "/etc/hiawan/split.txt");
+        assert!(format!("{c:?}").contains("split.txt"));
+        assert!(parse_config(&cfg("light", "socks5"))
+            .unwrap()
+            .domains_file
+            .is_empty());
     }
 
     #[test]

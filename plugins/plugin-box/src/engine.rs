@@ -3,7 +3,7 @@
 
 use crate::config::{parse_config, BoxConfig, EngineKind};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -246,6 +246,7 @@ impl LightEngine {
         server: String,
         port: u16,
         fwmark: u32,
+        split: Arc<Vec<String>>,
     ) {
         while !stop.load(Ordering::Relaxed) {
             let (mut client, _) = match listener.accept() {
@@ -256,27 +257,37 @@ impl LightEngine {
                 }
                 Err(_) => break,
             };
-            let _target = match handshake(&mut client) {
+            let (host, target_port, socks5) = match handshake(&mut client) {
                 Ok(t) => t,
                 Err(_) => continue,
             };
-            // Всегда проксируем на настроенный upstream: клиентский CONNECT
-            // используется только как адрес назначения внутри туннеля.
-            let address = match format!("{server}:{port}").parse() {
-                Ok(a) => a,
-                Err(_) => match format!("127.0.0.1:{port}").parse() {
-                    Ok(a) => a,
-                    Err(_) => continue,
-                },
+            // Hostname-split: домены из внешнего списка идут напрямую, без
+            // upstream и без fwmark. Остальные — через настроенный туннель.
+            let direct = crate::split::is_split(&split, &host);
+            let address = if direct {
+                match (host.as_str(), target_port).to_socket_addrs() {
+                    Ok(mut addrs) => addrs.next(),
+                    Err(_) => None,
+                }
+            } else {
+                match format!("{server}:{port}").parse() {
+                    Ok(a) => Some(a),
+                    Err(_) => format!("127.0.0.1:{port}").parse().ok(),
+                }
             };
-            let (_, _, socks5) = _target;
+            let Some(address) = address else {
+                if socks5 {
+                    let _ = client.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]);
+                }
+                continue;
+            };
             let Ok(upstream) = TcpStream::connect_timeout(&address, Duration::from_secs(5)) else {
                 if socks5 {
                     let _ = client.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]);
                 }
                 continue;
             };
-            if fwmark != 0 {
+            if fwmark != 0 && !direct {
                 let _ = set_so_mark(&upstream, fwmark);
             }
             if socks5 {
@@ -297,6 +308,10 @@ impl BoxEngine for LightEngine {
         if cfg.engine != EngineKind::Light {
             return Err("light engine requires engine=light".to_string());
         }
+        let split = match crate::split::load(&cfg.domains_file) {
+            Ok(list) => Arc::new(list),
+            Err(e) => return Err(format!("domains_file: {e}")),
+        };
         let listener = match TcpListener::bind(&cfg.listen) {
             Ok(l) => l,
             Err(e) => return Err(format!("listen: {e}")),
@@ -311,7 +326,14 @@ impl BoxEngine for LightEngine {
         let stop = Arc::clone(&self.stop);
         self.stop.store(false, Ordering::Relaxed);
         self.thread = Some(thread::spawn(move || {
-            Self::run_loop(listener, stop, cfg.server.clone(), cfg.port, cfg.fwmark);
+            Self::run_loop(
+                listener,
+                stop,
+                cfg.server.clone(),
+                cfg.port,
+                cfg.fwmark,
+                split,
+            );
         }));
         self.state = "running".into();
         self.proxy = Some(proxy.clone());

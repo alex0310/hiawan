@@ -449,7 +449,7 @@ fn box_output_defaults_engine_and_outbound() {
   "outputs": {
     "direct": { "kind": "direct" },
     "b": { "kind": "plugin", "plugin": "box",
-           "box": { "server": "127.0.0.1", "port": 1080, "credential": "secret" } }
+           "box": { "server": "127.0.0.1", "port": 1080, "credential": "secret", "domains_file": "split.txt" } }
   },
   "rules": [ { "name": "all", "out": "direct" } ],
   "plugins": { "allow": ["box"] }
@@ -459,6 +459,7 @@ fn box_output_defaults_engine_and_outbound() {
     assert_eq!(b.engine, "light");
     assert_eq!(b.outbound_kind, "socks5");
     assert_eq!(b.credential, "secret");
+    assert_eq!(b.domains_file.as_deref(), Some("split.txt"));
 }
 
 #[test]

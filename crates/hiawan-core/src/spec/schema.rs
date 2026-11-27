@@ -90,7 +90,8 @@ const SCHEMA: &str = r##"{
         "server": { "type": "string" }, "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "credential": { "type": "string", "writeOnly": true },
         "listen": { "type": "string" }, "external_bin": { "type": "string" },
-        "external_format": { "enum": ["xray", "sing-box", "singbox"] }
+        "external_format": { "enum": ["xray", "sing-box", "singbox"] },
+        "domains_file": { "type": "string" }
       }
     },
     "output": { "type": "object", "additionalProperties": false, "required": ["kind"],

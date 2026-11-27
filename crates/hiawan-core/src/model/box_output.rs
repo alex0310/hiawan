@@ -21,6 +21,9 @@ pub struct BoxOutput {
     pub external_bin: Option<String>,
     #[serde(default)]
     pub external_format: Option<String>,
+    /// Внешний список доменов для hostname-split в лёгком срезе.
+    #[serde(default)]
+    pub domains_file: Option<String>,
 }
 
 fn default_box_engine() -> String {

@@ -67,6 +67,62 @@ fn light_engine_proxies_http_connect_tcp() {
 }
 
 #[test]
+fn light_engine_bypasses_upstream_for_split_domain() {
+    let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+    let up_addr = upstream.local_addr().unwrap();
+    let echo = thread::spawn(move || {
+        let (mut s, _) = upstream.accept().unwrap();
+        let mut reader = BufReader::new(s.try_clone().unwrap());
+        let mut line = String::new();
+        if reader.read_line(&mut line).is_ok() {
+            let _ = s.write_all(line.as_bytes());
+        }
+    });
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("hiawan-box-split-{nanos}.txt"));
+    std::fs::write(&path, "*.example.com\nlocalhost\n").unwrap();
+
+    let mut engine = LightEngine::default();
+    let profile = format!(
+        r#"{{"engine":"light","outbound_kind":"socks5","listen":"127.0.0.1:0","server":"127.0.0.1","port":1,"fwmark":0,"domains_file":"{}"}}"#,
+        path.display()
+    );
+    let params = BoxStartParams {
+        profile,
+        outbound_kind: "socks5".into(),
+        fwmark: 0,
+        config_path: "/tmp/hiawan-box-split.json".into(),
+    };
+    let proxy = engine.start(&params).unwrap().proxy.unwrap();
+    let mut client = TcpStream::connect(&proxy).unwrap();
+    let host = b"localhost";
+    let mut req = vec![5, 1, 0, 3, host.len() as u8];
+    req.extend_from_slice(host);
+    req.extend_from_slice(&up_addr.port().to_be_bytes());
+    client.write_all(&[5, 1, 0]).unwrap();
+    let mut reply = [0u8; 2];
+    client.read_exact(&mut reply).unwrap();
+    assert_eq!(reply, [5, 0]);
+    client.write_all(&req).unwrap();
+    let mut ok = [0u8; 10];
+    client.read_exact(&mut ok).unwrap();
+    assert_eq!(&ok[..2], &[5, 0]);
+    client.write_all(b"direct\n").unwrap();
+    let mut line = String::new();
+    BufReader::new(client.try_clone().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line, "direct\n");
+    assert!(engine.stop().unwrap());
+    echo.join().unwrap();
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
 fn light_engine_proxies_socks5_tcp() {
     let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
     let up_addr = upstream.local_addr().unwrap();

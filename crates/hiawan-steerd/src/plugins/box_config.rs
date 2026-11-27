@@ -47,6 +47,7 @@ pub fn extract_box_configs(
             "listen": b.listen,
             "external_bin": b.external_bin,
             "external_format": b.external_format,
+            "domains_file": b.domains_file,
             "fwmark": ((next as u32) << 16),
         })
         .to_string();
