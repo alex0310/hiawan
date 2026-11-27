@@ -27,7 +27,7 @@ pub const DEFAULT_INDEX_SIG_PATH: &str = "/etc/hiawan/index.json.sig";
 pub const INDEX_SCHEMA: u8 = 1;
 pub const MAX_INDEX_BYTES: usize = 64 * 1024;
 pub const MAX_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
-pub const PLUGIN_NAMES: [&str; 3] = ["dnsd", "fptn", "awg"];
+pub const PLUGIN_NAMES: [&str; 4] = ["dnsd", "fptn", "box", "awg"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

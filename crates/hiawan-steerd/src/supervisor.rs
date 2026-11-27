@@ -74,6 +74,8 @@ pub struct PluginSupervisor {
     pub degraded: bool,
     pub last_dns_config: Option<serde_json::Value>,
     pub last_fptn_configs: Vec<FptnPluginConfig>,
+    /// Последние конфиги `plugin-box` (секретный profile_json в памяти).
+    pub last_box_configs: Vec<crate::plugins::BoxPluginConfig>,
     /// Последний применённый конфиг awg: при изменении запускается one-shot.
     pub last_awg_config: Option<AwgPluginConfig>,
     /// Каталог плагинов, прошедший проверку подписи на этапе apply.
@@ -94,6 +96,7 @@ pub struct PluginSupervisor {
     /// Сколько раз запуск/тик был отклонён общим бюджетом 15,9 МБ.
     pub rss_budget_rejections: u64,
     pub fptn: FptnRuntime,
+    pub box_runtime: crate::box_runtime::BoxRuntime,
     pub rt: Option<Rtnetlink>,
 }
 
@@ -137,6 +140,12 @@ impl PluginSupervisor {
         }
         if name == "fptn" {
             self.fptn_on_stopping(log);
+            let _ = had_pid;
+        }
+        if name == "box" {
+            if let Some(rt) = self.rt.as_mut() {
+                self.box_runtime.on_plugin_stopping(rt, log);
+            }
             let _ = had_pid;
         }
     }
@@ -211,6 +220,11 @@ impl PluginSupervisor {
         if name == "fptn" {
             self.fptn_on_crash(now_ms, log);
         }
+        if name == "box" {
+            if let Some(rt) = self.rt.as_mut() {
+                self.box_runtime.on_plugin_crash(rt, log);
+            }
+        }
         let _ = _want_running;
     }
 
@@ -257,6 +271,9 @@ impl PluginSupervisor {
             }
         }
         self.tick_fptn(now_ms, log);
+        if self.box_runtime.is_configured() {
+            self.box_runtime.tick();
+        }
         self.degraded = self.status_degraded();
     }
 

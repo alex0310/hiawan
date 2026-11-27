@@ -67,6 +67,50 @@ impl FptnBackend for TestBackend {
 }
 
 #[test]
+fn rpc_check_probe_domains() {
+    use base64::Engine;
+    let cfg = r#"{"version":1,"servers":[{"host":"127.0.0.1","port":443}]}"#;
+    let token = format!(
+        "fptn:{}",
+        base64::engine::general_purpose::STANDARD.encode(cfg)
+    );
+    let v = json::parse(&format!("{{\"access_token\":\"{token}\"}}")).unwrap();
+    let out = handle_check(Some(7), &v);
+    assert!(out.contains("\"ok\":true"), "{out}");
+    assert!(out.contains("\"endpoints\":1"));
+    let bad = json::parse(r#"{"access_token":""}"#).unwrap();
+    assert!(handle_check(None, &bad).contains("\"error\""));
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let v = json::parse(&format!(
+        "{{\"host\":\"127.0.0.1\",\"port\":{port},\"timeout_ms\":1000}}"
+    ))
+    .unwrap();
+    let out = handle_probe(Some(8), &v);
+    assert!(out.contains("\"ok\":true"), "{out}");
+    let bad = json::parse(r#"{"host":"","port":443}"#).unwrap();
+    assert!(handle_probe(None, &bad).contains("\"error\""));
+
+    let dir = std::env::temp_dir().join(format!("hiawan-rpc-domains-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let file = dir.join("domains.txt");
+    std::fs::write(&file, "# test\nexample.com\ntest.org\nother.net\n").unwrap();
+    let v = json::parse(&format!(
+        "{{\"path\":\"{}\",\"limit\":2}}",
+        file.to_string_lossy()
+    ))
+    .unwrap();
+    let out = handle_domains(Some(9), &v);
+    assert!(out.contains("example.com"), "{out}");
+    assert!(out.contains("test.org"));
+    assert!(!out.contains("other.net"));
+    let bad = json::parse(r#"{"path":"/no/such/domains.txt"}"#).unwrap();
+    assert!(handle_domains(None, &bad).contains("\"error\""));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn rpc_start_stop_status() {
     let path = tmp("basic");
     let mut srv =

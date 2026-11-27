@@ -73,6 +73,10 @@ pub struct FptnPluginConfig {
 
 pub use crate::awg_config::{extract_awg_config, AwgPluginConfig};
 
+#[path = "plugins/box_config.rs"]
+mod box_config;
+pub use box_config::{extract_box_configs, BoxPluginConfig};
+
 impl FptnPluginConfig {
     pub fn fwmark(&self) -> u32 {
         (self.route_id as u32) << 16
@@ -97,6 +101,8 @@ pub struct PreparedPlan {
     pub dns_config: Option<Value>,
     /// Конфиги fptn-плагинов (по output-ам в порядке BTreeMap).
     pub fptn_configs: Vec<FptnPluginConfig>,
+    /// Конфиги `plugin-box` (продолжают нумерацию route_id после fptn).
+    pub box_configs: Vec<BoxPluginConfig>,
     /// Конфиг awg-конфигуратора (не резидентный плагин).
     pub awg_config: Option<AwgPluginConfig>,
 }
@@ -115,6 +121,7 @@ pub fn prepare_spec_text(text: &str) -> Result<PreparedPlan, ApplyError> {
     let plugin_names = plugin_names_from_plan(&plan);
     let dns_config = extract_dns_config(text);
     let fptn_configs = extract_fptn_configs(&spec);
+    let box_configs = extract_box_configs(&spec, fptn_configs.len().saturating_add(1) as u8);
     let awg_config = extract_awg_config(&spec);
     Ok(PreparedPlan {
         generation: plan.generation,
@@ -122,6 +129,7 @@ pub fn prepare_spec_text(text: &str) -> Result<PreparedPlan, ApplyError> {
         plugin_names,
         dns_config,
         fptn_configs,
+        box_configs,
         awg_config,
     })
 }
@@ -215,7 +223,11 @@ pub fn plugin_config_path(name: &str) -> PathBuf {
 }
 
 /// Подготовить runtime-каталог плагина (0750) и, при наличии, записать config.json.
-pub fn prepare_plugin_runtime(name: &str, dns_config: Option<&Value>) -> io::Result<()> {
+pub fn prepare_plugin_runtime(
+    name: &str,
+    dns_config: Option<&Value>,
+    box_config: Option<&BoxPluginConfig>,
+) -> io::Result<()> {
     let dir = plugin_work_dir(name);
     fs::create_dir_all(&dir)?;
     #[cfg(unix)]
@@ -226,6 +238,11 @@ pub fn prepare_plugin_runtime(name: &str, dns_config: Option<&Value>) -> io::Res
     if name == "dnsd" {
         if let Some(cfg) = dns_config {
             fs::write(plugin_config_path(name), config_json_text(cfg))?;
+        }
+    }
+    if name == "box" {
+        if let Some(cfg) = box_config {
+            write_secret_config(&plugin_config_path(name), &cfg.profile_json)?;
         }
     }
     Ok(())

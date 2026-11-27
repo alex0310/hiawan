@@ -82,11 +82,23 @@ const SCHEMA: &str = r##"{
   },
   "$defs": {
     "oneOrMany": { "anyOf": [ { "type": "string" }, { "type": "array", "items": { "type": "string" } } ] },
+    "boxOutput": { "type": "object", "additionalProperties": false,
+      "required": ["server", "port", "credential"],
+      "properties": {
+        "engine": { "enum": ["light", "external"] },
+        "outbound_kind": { "enum": ["vless", "trojan", "shadowsocks", "socks5", "http"] },
+        "server": { "type": "string" }, "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "credential": { "type": "string", "writeOnly": true },
+        "listen": { "type": "string" }, "external_bin": { "type": "string" },
+        "external_format": { "enum": ["xray", "sing-box", "singbox"] }
+      }
+    },
     "output": { "type": "object", "additionalProperties": false, "required": ["kind"],
       "properties": {
         "kind": { "enum": ["direct", "interface", "plugin", "group"] },
         "device": { "type": "string" }, "on_fail": { "enum": ["drop", "direct", "fallback"] },
         "plugin": { "type": "string" }, "over": { "type": "string" },
+        "box": { "$ref": "#/$defs/boxOutput" },
         "nodes": { "type": "array", "items": { "type": "integer" } },
         "pick": { "enum": ["order", "latency", "manual", "balance"] },
         "members": { "type": "array", "items": { "type": "string" } },

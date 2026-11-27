@@ -6,6 +6,14 @@ fn hdr(buf: &[u8]) -> NlMsgHdr {
 }
 
 #[test]
+fn tunnel_route_ids_match_fptn_derivation() {
+    let ids = TunnelRouteIds::new(3);
+    assert_eq!(ids.route_id, 3);
+    assert_eq!(ids.table, 103);
+    assert_eq!(ids.priority, 5103);
+}
+
+#[test]
 fn build_rule_msg_v4_add_flags_and_attrs() {
     let rule = IpRuleSpec::new(1, 101, 5101);
     let buf = build_rule_msg(&rule, RouteFamily::V4, true, 7);

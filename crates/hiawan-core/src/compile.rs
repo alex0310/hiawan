@@ -154,7 +154,9 @@ pub fn compile(spec: &Spec) -> Result<CompilePlan, CompileError> {
                 return Err(CompileError::DuplicateInterface(tun.clone()));
             }
         }
-        if output.kind == OutputKind::Plugin && output.plugin.as_deref() == Some("fptn") {
+        if output.kind == OutputKind::Plugin
+            && matches!(output.plugin.as_deref(), Some("fptn") | Some("box"))
+        {
             if let Some(dns) = &output.vpn_dns {
                 plan.push(PlanAction::DnsUpstream {
                     address: dns.clone(),

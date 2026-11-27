@@ -247,6 +247,41 @@ fn check_output(input: &str, name: &Name, output: &Output, spec: &Spec) -> Resul
                     format!("output '{}': FPTN требует access_token", name),
                 ));
             }
+            if plugin == "box" {
+                let b = output.box_config.as_ref().ok_or_else(|| {
+                    semantic(
+                        input,
+                        "box",
+                        format!("output '{name}': plugin=box требует box"),
+                    )
+                })?;
+                if b.server.is_empty() || b.port == 0 || b.credential.is_empty() {
+                    return Err(semantic(
+                        input,
+                        "box",
+                        format!("output '{name}': box требует server/port/credential"),
+                    ));
+                }
+                if !matches!(b.engine.as_str(), "light" | "external")
+                    || !matches!(
+                        b.outbound_kind.as_str(),
+                        "vless" | "trojan" | "shadowsocks" | "socks5" | "http"
+                    )
+                {
+                    return Err(semantic(
+                        input,
+                        "box",
+                        format!("output '{name}': неизвестный engine/outbound_kind"),
+                    ));
+                }
+                if b.engine == "light" && !matches!(b.outbound_kind.as_str(), "socks5" | "http") {
+                    return Err(semantic(
+                        input,
+                        "box",
+                        format!("output '{name}': лёгкий срез только socks5/http"),
+                    ));
+                }
+            }
             if plugin == "awg" {
                 crate::awg_validate::check_awg_output(input, name, output)?;
             } else if let Some(field) = output.awg_fields_present().into_iter().next() {

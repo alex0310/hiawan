@@ -267,6 +267,9 @@ impl RpcServer {
             "fptn.start" => self.handle_start(id, &params),
             "fptn.stop" => self.handle_stop(id),
             "fptn.status" => self.handle_status(id),
+            "fptn.check" => handle_check(id, &params),
+            "fptn.probe" => handle_probe(id, &params),
+            "fptn.domains" => handle_domains(id, &params),
             _ => err_resp(id, -32601, "method not found"),
         })
     }
@@ -373,6 +376,55 @@ fn encode_status(s: &StatusResult) -> String {
         json_str(&s.state), opt_json_str(&s.tun), opt_json_str(&s.ipv4), opt_json_str(&s.ipv6),
         opt_json_str(&s.peer), s.rx_bytes, s.tx_bytes, s.uptime_sec
     )
+}
+
+fn param_u64(p: &JVal, key: &str) -> Option<u64> {
+    p.get(key).and_then(|v| v.as_u64())
+}
+
+fn handle_check(id: Option<u64>, params: &JVal) -> String {
+    let token = params
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    match crate::check::check_token(token) {
+        Ok(r) => ok_resp(
+            id,
+            &format!(
+                "{{\"ok\":true,\"servers\":{},\"endpoints\":{},\"version\":{}}}",
+                r.servers, r.endpoints, r.version
+            ),
+        ),
+        Err(e) => err_resp(id, -32000, &e),
+    }
+}
+
+fn handle_probe(id: Option<u64>, params: &JVal) -> String {
+    let host = params.get("host").and_then(|v| v.as_str()).unwrap_or("");
+    let port = param_u64(params, "port").unwrap_or(0).min(u16::MAX as u64) as u16;
+    let timeout = param_u64(params, "timeout_ms");
+    let target = match crate::probe::parse_target(host, port, timeout) {
+        Ok(t) => t,
+        Err(e) => return err_resp(id, -32602, &e),
+    };
+    match crate::probe::probe_tcp(&target) {
+        Ok(rtt) => ok_resp(id, &format!("{{\"ok\":true,\"rtt_ms\":{rtt}}}")),
+        Err(e) => err_resp(id, -32000, &e),
+    }
+}
+
+fn handle_domains(id: Option<u64>, params: &JVal) -> String {
+    let path = params
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or(crate::domains::DEFAULT_DOMAINS_FILE);
+    let all = match crate::domains::load_domains(path) {
+        Ok(list) => list,
+        Err(e) => return err_resp(id, -32000, &e),
+    };
+    let limit = param_u64(params, "limit").unwrap_or(all.len() as u64) as usize;
+    let slice = &all[..limit.min(all.len())];
+    ok_resp(id, &format!("{{\"domains\":{}}}", str_array(slice)))
 }
 
 fn encode_state_notif(n: &StateNotif) -> String {

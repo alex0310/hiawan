@@ -312,8 +312,8 @@ fn index_is_signed_and_verification_accepts_only_untouched_files() {
     let pubkey = pub_file(&dir);
     let plugins = plugin_dir(&dir);
     let summary = run(&index_args(&dir, &seed, &plugins, true)).unwrap();
-    assert!(summary.contains("plugins=3"));
-    assert!(summary.contains("signed_files=6"));
+    assert!(summary.contains("plugins=4"));
+    assert!(summary.contains("signed_files=8"));
     let index_text = fs::read_to_string(dir.join("index.json")).unwrap();
     assert!(index_text.contains("plugin-awg.json"));
     let sig_text = fs::read_to_string(dir.join("index.json.sig")).unwrap();

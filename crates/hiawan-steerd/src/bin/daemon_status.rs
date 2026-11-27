@@ -57,6 +57,8 @@ pub(crate) fn status_views(
     let fptn = FptnStatusView {
         phase: fptn_phase_label(sup.fptn.phase).to_string(),
         tun: sup.fptn.tun.clone(),
+        rtt_ms: sup.fptn.last_probe_rtt_ms,
+        probe_rtt_ms: sup.fptn.last_probe_rtt_ms,
         ..Default::default()
     };
     let budget = RssBudgetView {

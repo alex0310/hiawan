@@ -440,3 +440,39 @@ fn only_one_awg_output_is_allowed() {
         err.message
     );
 }
+
+#[test]
+fn box_output_defaults_engine_and_outbound() {
+    let text = r#"{
+  "version": 2,
+  "lan": { "devices": ["br-lan"] },
+  "outputs": {
+    "direct": { "kind": "direct" },
+    "b": { "kind": "plugin", "plugin": "box",
+           "box": { "server": "127.0.0.1", "port": 1080, "credential": "secret" } }
+  },
+  "rules": [ { "name": "all", "out": "direct" } ],
+  "plugins": { "allow": ["box"] }
+}"#;
+    let spec = parse_spec(text).unwrap();
+    let b = spec.outputs.get("b").unwrap().box_config.as_ref().unwrap();
+    assert_eq!(b.engine, "light");
+    assert_eq!(b.outbound_kind, "socks5");
+    assert_eq!(b.credential, "secret");
+}
+
+#[test]
+fn box_output_requires_box_section() {
+    let text = r#"{
+  "version": 2,
+  "lan": { "devices": ["br-lan"] },
+  "outputs": {
+    "direct": { "kind": "direct" },
+    "b": { "kind": "plugin", "plugin": "box" }
+  },
+  "rules": [ { "name": "all", "out": "direct" } ],
+  "plugins": { "allow": ["box"] }
+}"#;
+    let err = parse_spec(text).unwrap_err();
+    assert!(err.message.contains("требует box"));
+}

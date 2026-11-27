@@ -1,0 +1,70 @@
+use super::*;
+use std::io::{BufRead, BufReader};
+
+fn profile(listen: &str, server: &str, port: u16, engine: &str) -> String {
+    format!(
+        r#"{{"engine":"{engine}","outbound_kind":"socks5","listen":"{listen}","server":"{server}","port":{port},"fwmark":0}}"#
+    )
+}
+
+#[test]
+fn set_mark_is_best_effort() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    // Без CAP_NET_ADMIN ядро вариантно возвращает EPERM — оба исхода допустимы.
+    let _ = set_so_mark(&stream, 0);
+}
+
+#[test]
+fn light_engine_proxies_socks5_tcp() {
+    let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+    let up_addr = upstream.local_addr().unwrap();
+    let echo = thread::spawn(move || {
+        let (mut s, _) = upstream.accept().unwrap();
+        let mut reader = BufReader::new(s.try_clone().unwrap());
+        let mut line = String::new();
+        if reader.read_line(&mut line).is_ok() {
+            let _ = s.write_all(line.as_bytes());
+        }
+    });
+
+    let mut engine = LightEngine::default();
+    let params = BoxStartParams {
+        profile: profile("127.0.0.1:0", "127.0.0.1", up_addr.port(), "light"),
+        outbound_kind: "socks5".into(),
+        fwmark: 0,
+    };
+    let started = engine.start(&params).unwrap();
+    let proxy = started.proxy.unwrap();
+    let mut client = TcpStream::connect(&proxy).unwrap();
+    let host = b"127.0.0.1";
+    let mut req = vec![5, 1, 0, 3, host.len() as u8];
+    req.extend_from_slice(host);
+    req.extend_from_slice(&up_addr.port().to_be_bytes());
+    client.write_all(&[5, 1, 0]).unwrap();
+    let mut reply = [0u8; 2];
+    client.read_exact(&mut reply).unwrap();
+    assert_eq!(reply, [5, 0]);
+    client.write_all(&req).unwrap();
+    let mut ok = [0u8; 10];
+    client.read_exact(&mut ok).unwrap();
+    assert_eq!(&ok[..2], &[5, 0]);
+    client.write_all(b"ping\n").unwrap();
+    let mut line = String::new();
+    BufReader::new(client.try_clone().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line, "ping\n");
+
+    assert_eq!(engine.status().state, "running");
+    assert!(engine.stop().unwrap());
+    assert_eq!(engine.status().state, "down");
+    echo.join().unwrap();
+
+    let bad = BoxStartParams {
+        profile: profile("127.0.0.1:0", "127.0.0.1", 1, "external"),
+        outbound_kind: "socks5".into(),
+        fwmark: 0,
+    };
+    assert!(engine.start(&bad).is_err());
+}

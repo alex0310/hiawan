@@ -6,6 +6,7 @@
 //! вся логика покрывалась unit-тестами без запуска демона.
 
 pub mod awg_config;
+pub mod box_runtime;
 pub mod catalog;
 pub mod coexistence;
 pub mod config;

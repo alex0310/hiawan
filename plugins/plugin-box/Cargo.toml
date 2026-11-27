@@ -1,0 +1,19 @@
+[package]
+name = "hiawan-plugin-box"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Hiawan resident box plugin (vless/trojan/shadowsocks/socks5/http bridge)"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "plugin-box"
+path = "src/main.rs"
+
+[dependencies]
+hiawan-plugin-sdk = { version = "0.1.0", path = "../../crates/hiawan-plugin-sdk" }
+serde_json = "1"
+libc = "0.2"

@@ -7,6 +7,61 @@ fn hex(s: &str) -> Vec<u8> {
         .collect()
 }
 
+const GOLDEN: &str = include_str!("../../../../tests/reference/fptn/yaff_golden.txt");
+
+/// Вектор из файла-фикстуры, снятого с C++ 0.4.6 (gen.cpp в tests/reference/fptn).
+fn golden(name: &str) -> Vec<u8> {
+    for line in GOLDEN.lines() {
+        let Some((key, bytes)) = line.split_once(':') else {
+            continue;
+        };
+        if key == name {
+            return hex(bytes);
+        }
+    }
+    panic!("нет golden-вектора {name}");
+}
+
+#[test]
+fn fixture_vectors_match_cpp_reference() {
+    let ipv4 = [0x0a, 0x00, 0x00, 0x02];
+    let ipv6 = [
+        0xfd, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x02,
+    ];
+    assert_eq!(
+        serialize_ip_assignment_message(&ipv4, &ipv6),
+        golden("ip_assignment")
+    );
+    assert_eq!(
+        serialize_ip_packet_message(b"hello", None),
+        golden("inner_ip_packet")
+    );
+    let one = [IpPacketData {
+        payload: b"hello",
+        padding_data: None,
+    }];
+    assert_eq!(
+        serialize_batch_message(&one).unwrap(),
+        golden("batch_single")
+    );
+    let two = [
+        IpPacketData {
+            payload: b"hello",
+            padding_data: None,
+        },
+        IpPacketData {
+            payload: b"world!!",
+            padding_data: None,
+        },
+    ];
+    assert_eq!(serialize_batch_message(&two).unwrap(), golden("batch_two"));
+    assert_eq!(
+        parse_message(&golden("batch_single")),
+        Some(Incoming::Batch(vec![b"hello".to_vec()]))
+    );
+}
+
 // Golden vectors produced by the reference C++ YAFF library (see gen.cpp).
 
 #[test]

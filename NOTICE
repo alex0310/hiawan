@@ -11,8 +11,11 @@ Third-party notices
 * fptn-client-rs v0.1.8 — MIT
   Copyright (C) 2026 developed by volunteers
   SPDX-License-Identifier: MIT
-  Used as the vendored `plugins/fptn/vendor/fptn-client-rs/` plugin (§10.1 of
-  own-core-prompt.md). MIT is compatible with GPL-3.0-only.
+  The FPTN plugin is an independent Rust implementation; no source code is
+  vendored. Reference data is reused under `tests/reference/fptn/`: YAFF
+  golden vectors from `tools/yaff-golden/gen.cpp`. The split-tunnel domain
+  list is external (`split_tunnel_domains_file`), not embedded or shipped.
+  MIT is compatible with GPL-3.0-only.
 
 * FPTN upstream (fptn-project/fptn) — MIT
   Used as a protocol reference and golden-test oracle only; the C++ client is

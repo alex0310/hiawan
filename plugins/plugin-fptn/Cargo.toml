@@ -13,6 +13,10 @@ path = "src/lib.rs"
 name = "plugin-fptn"
 path = "src/main.rs"
 
+[[bin]]
+name = "fptn-tcp-probe"
+path = "src/bin/fptn-tcp-probe.rs"
+
 [dependencies]
 hiawan-plugin-sdk = { version = "0.1.0", path = "../../crates/hiawan-plugin-sdk" }
 log = { version = "0.4", default-features = false }
@@ -21,3 +25,6 @@ ring = "0.17"
 getrandom = "0.2"
 libc = "0.2"
 brotli-decompressor = { version = "6", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+base64 = "0.22"

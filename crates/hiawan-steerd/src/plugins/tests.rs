@@ -256,7 +256,7 @@ fn prepare_plugin_runtime_and_cleanup_socket() {
     // Попытка создать runtime в /run может быть недоступна в тестовом окружении;
     // проверяем, что функция возвращает Result и корректно ведёт себя при успехе/ошибке.
     let dns = json!({"fakeip":"198.18.0.0/15","cache":true,"servers":[]});
-    let r = prepare_plugin_runtime(&name, Some(&dns));
+    let r = prepare_plugin_runtime(&name, Some(&dns), None);
     if let Ok(()) = r {
         let cfg = plugin_config_path(&name);
         // Если удалось (есть права на /run/hiawan/plugins), проверим содержимое.
@@ -267,7 +267,7 @@ fn prepare_plugin_runtime_and_cleanup_socket() {
         }
     }
     // Для не-dnsd config не пишется (проверка через отдельный вызов при доступности)
-    let r2 = prepare_plugin_runtime(&format!("{name}-fptn"), None);
+    let r2 = prepare_plugin_runtime(&format!("{name}-fptn"), None, None);
     if let Ok(()) = r2 {
         let cfg = plugin_config_path(&format!("{name}-fptn"));
         assert!(!cfg.exists());
@@ -461,4 +461,16 @@ fn awg_runtime_config_is_0600_and_matches_plugin_contract() {
             .count(),
         0
     );
+}
+
+#[test]
+fn box_config_debug_redacts_profile() {
+    let c = super::BoxPluginConfig {
+        output_name: "box".into(),
+        profile_json: "SECRET-PROFILE".into(),
+        route_id: 1,
+    };
+    let text = format!("{c:?}");
+    assert!(text.contains("<redacted>"));
+    assert!(!text.contains("SECRET-PROFILE"));
 }

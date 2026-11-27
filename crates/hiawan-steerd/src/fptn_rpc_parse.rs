@@ -51,6 +51,26 @@ fn parse_event(text: &str) -> FptnEvent {
         };
     };
     // Heuristic: distinguish by fields.
+    if let Some(rtt_ms) = result.get("rtt_ms").and_then(|v| v.as_u64()) {
+        return FptnEvent::ProbeOk { id, rtt_ms };
+    }
+    if let Some(domains) = result.get("domains").and_then(|v| v.as_array()) {
+        return FptnEvent::DomainsOk {
+            id,
+            domains: domains
+                .iter()
+                .filter_map(|x| x.as_str().map(ToString::to_string))
+                .collect(),
+        };
+    }
+    if result.get("endpoints").is_some() && result.get("servers").is_some() {
+        return FptnEvent::CheckOk {
+            id,
+            servers: result.get("servers").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+            endpoints: result.get("endpoints").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+            version: result.get("version").and_then(|v| v.as_i64()).unwrap_or(0),
+        };
+    }
     if result.get("stopped").is_some() {
         let stopped = result
             .get("stopped")

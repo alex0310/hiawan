@@ -34,6 +34,56 @@ fn start_params() -> FptnStartParams {
 }
 
 #[test]
+fn check_probe_domains_requests_and_responses() {
+    let p = tmp_sock("ext");
+    let listener = UnixListener::bind(&p).unwrap();
+    let mut client = FptnRpcClient::new(&p);
+    assert!(client.try_connect().unwrap());
+    let (mut server, _) = listener.accept().unwrap();
+
+    let id = client.send_check("fptn:token").unwrap();
+    client.flush_write().unwrap();
+    let v: Value = serde_json::from_str(recv_line(&mut server).trim()).unwrap();
+    assert_eq!(v["method"], "fptn.check");
+    assert_eq!(v["id"], id);
+    assert_eq!(
+        parse_event(
+            r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true,"servers":2,"endpoints":3,"version":1}}"#
+        ),
+        FptnEvent::CheckOk {
+            id: 1,
+            servers: 2,
+            endpoints: 3,
+            version: 1
+        }
+    );
+
+    client.send_probe("127.0.0.1", 443, 1000).unwrap();
+    client.flush_write().unwrap();
+    let v: Value = serde_json::from_str(recv_line(&mut server).trim()).unwrap();
+    assert_eq!(v["method"], "fptn.probe");
+    assert_eq!(v["params"]["port"], 443);
+    assert_eq!(
+        parse_event(r#"{"jsonrpc":"2.0","id":2,"result":{"ok":true,"rtt_ms":12}}"#),
+        FptnEvent::ProbeOk { id: 2, rtt_ms: 12 }
+    );
+
+    client
+        .send_domains("/etc/hiawan/fptn-split-domains.txt")
+        .unwrap();
+    client.flush_write().unwrap();
+    let v: Value = serde_json::from_str(recv_line(&mut server).trim()).unwrap();
+    assert_eq!(v["method"], "fptn.domains");
+    assert_eq!(
+        parse_event(r#"{"jsonrpc":"2.0","id":3,"result":{"domains":["a.com","b.com"]}}"#),
+        FptnEvent::DomainsOk {
+            id: 3,
+            domains: vec!["a.com".into(), "b.com".into()]
+        }
+    );
+}
+
+#[test]
 fn connect_missing_returns_false() {
     let p = tmp_sock("missing");
     let mut c = FptnRpcClient::new(&p);

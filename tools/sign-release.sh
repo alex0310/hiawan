@@ -38,7 +38,7 @@ check_seed "HIAWAN_RELEASE_SIGN_KEY" "$RELEASE_KEY"
 rm -rf "$OUT"
 mkdir -p "$OUT/plugin-stage" "$OUT/keys"
 
-for plugin in dnsd fptn awg; do
+for plugin in dnsd fptn box awg; do
     [ -f "$BIN/plugin-$plugin" ] || fail "нет $BIN/plugin-$plugin"
     cp "$BIN/plugin-$plugin" "$OUT/plugin-stage/plugin-$plugin"
     manifest="$HIAWAN_SRC/plugins/plugin-$plugin/plugin.json"
@@ -80,7 +80,7 @@ set -- release \
 for f in "$OUT/index.json" "$OUT/index.json.sig" "$OUT/keys/plugins.pub"; do
     set -- "$@" --file "$f"
 done
-for plugin in dnsd fptn awg; do
+for plugin in dnsd fptn box awg; do
     set -- "$@" --file "$OUT/plugin-stage/plugin-$plugin"
     set -- "$@" --file "$OUT/plugin-stage/plugin-$plugin.json"
 done

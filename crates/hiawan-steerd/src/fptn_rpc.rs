@@ -101,6 +101,20 @@ pub enum FptnEvent {
     },
     State(FptnStateNotif),
     Stats(FptnStatsNotif),
+    CheckOk {
+        id: u64,
+        servers: usize,
+        endpoints: usize,
+        version: i64,
+    },
+    ProbeOk {
+        id: u64,
+        rtt_ms: u64,
+    },
+    DomainsOk {
+        id: u64,
+        domains: Vec<String>,
+    },
     Error {
         id: Option<u64>,
         error: FptnRpcError,
@@ -110,6 +124,8 @@ pub enum FptnEvent {
 #[derive(Debug)]
 pub struct FptnRpcClient {
     path: PathBuf,
+    /// Префикс методов: `fptn` для plugin-fptn, `box` для plugin-box.
+    pub prefix: String,
     fd: Option<RawFd>,
     read_buf: Vec<u8>,
     write_buf: VecDeque<u8>,
@@ -120,8 +136,13 @@ pub struct FptnRpcClient {
 
 impl FptnRpcClient {
     pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self::with_prefix(path, "fptn")
+    }
+
+    pub fn with_prefix(path: impl Into<PathBuf>, prefix: &str) -> Self {
         FptnRpcClient {
             path: path.into(),
+            prefix: prefix.to_string(),
             fd: None,
             read_buf: Vec::new(),
             write_buf: VecDeque::new(),
@@ -257,12 +278,12 @@ impl FptnRpcClient {
         ))
     }
 
-    fn queue_line(&mut self, line: &str) {
+    pub(crate) fn queue_line(&mut self, line: &str) {
         self.write_buf.extend(line.as_bytes());
         self.write_buf.push_back(b'\n');
     }
 
-    fn alloc_id(&mut self) -> u64 {
+    pub(crate) fn alloc_id(&mut self) -> u64 {
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1).max(1);
         id
@@ -276,7 +297,7 @@ impl FptnRpcClient {
         let msg = json!({
             "jsonrpc": "2.0",
             "id": id,
-            "method": "fptn.start",
+            "method": std::format!("{}.start", self.prefix),
             "params": {
                 "keepalive_idle": params.keepalive_idle,
                 "access_token": params.access_token,
@@ -298,7 +319,7 @@ impl FptnRpcClient {
         let msg = json!({
             "jsonrpc": "2.0",
             "id": id,
-            "method": "fptn.stop",
+            "method": std::format!("{}.stop", self.prefix),
             "params": {}
         });
         self.queue_line(&msg.to_string());
@@ -313,8 +334,59 @@ impl FptnRpcClient {
         let msg = json!({
             "jsonrpc": "2.0",
             "id": id,
-            "method": "fptn.status",
+            "method": std::format!("{}.status", self.prefix),
             "params": {}
+        });
+        self.queue_line(&msg.to_string());
+        Ok(id)
+    }
+
+    /// `fptn.check`: валидация токена; сам токен уходит только в локальный UDS.
+    pub fn send_check(&mut self, token: &str) -> Result<u64, FptnRpcError> {
+        if self.fd.is_none() {
+            return Err(FptnRpcError::NotConnected);
+        }
+        let id = self.alloc_id();
+        let msg = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": std::format!("{}.check", self.prefix),
+            "params": { "access_token": token }
+        });
+        self.queue_line(&msg.to_string());
+        Ok(id)
+    }
+
+    pub fn send_probe(
+        &mut self,
+        host: &str,
+        port: u16,
+        timeout_ms: u64,
+    ) -> Result<u64, FptnRpcError> {
+        if self.fd.is_none() {
+            return Err(FptnRpcError::NotConnected);
+        }
+        let id = self.alloc_id();
+        let msg = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": std::format!("{}.probe", self.prefix),
+            "params": { "host": host, "port": port, "timeout_ms": timeout_ms }
+        });
+        self.queue_line(&msg.to_string());
+        Ok(id)
+    }
+
+    pub fn send_domains(&mut self, path: &str) -> Result<u64, FptnRpcError> {
+        if self.fd.is_none() {
+            return Err(FptnRpcError::NotConnected);
+        }
+        let id = self.alloc_id();
+        let msg = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": std::format!("{}.domains", self.prefix),
+            "params": { "path": path }
         });
         self.queue_line(&msg.to_string());
         Ok(id)
@@ -386,7 +458,7 @@ impl FptnRpcClient {
         self.drain_events()
     }
 
-    fn drain_events(&mut self) -> Result<Vec<FptnEvent>, FptnRpcError> {
+    pub(crate) fn drain_events(&mut self) -> Result<Vec<FptnEvent>, FptnRpcError> {
         let mut out = Vec::new();
         while let Some(pos) = self.read_buf.iter().position(|b| *b == b'\n') {
             let line: Vec<u8> = self.read_buf.drain(..=pos).collect();
@@ -419,11 +491,9 @@ impl FptnRpcClient {
 
 include!("fptn_rpc_parse.rs");
 
-impl Drop for FptnRpcClient {
-    fn drop(&mut self) {
-        self.close();
-    }
-}
+#[path = "fptn_rpc/box_client.rs"]
+mod box_client;
+pub use box_client::BoxStartParams;
 
 #[cfg(test)]
 mod tests;

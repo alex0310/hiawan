@@ -401,3 +401,26 @@ mod tests_index;
 
 #[path = "tests_more.rs"]
 mod tests_more;
+
+#[test]
+fn box_fd_helpers_are_safe_without_plugin() {
+    let mut sup = PluginSupervisor::default();
+    assert_eq!(sup.box_fd(), None);
+    let mut logs = Vec::new();
+    sup.handle_box_fd(&mut |m| logs.push(m.to_string()));
+}
+
+#[test]
+fn try_start_box_finds_profile_in_memory() {
+    use crate::plugins::BoxPluginConfig;
+    let mut s = PluginSupervisor::default();
+    s.last_box_configs.push(BoxPluginConfig {
+        output_name: "box".into(),
+        profile_json: r#"{"outbound_kind":"socks5"}"#.into(),
+        route_id: 1,
+    });
+    s.plugins
+        .insert("box".into(), RuntimePlugin::new("box".into(), 1));
+    let c = cfg("/no/such/spec.json", true);
+    s.try_start("box", &c, None, 1000, &mut |_| {});
+}

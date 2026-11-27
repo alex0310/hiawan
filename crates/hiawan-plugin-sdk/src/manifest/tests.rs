@@ -3,6 +3,7 @@ use super::*;
 const DNSD: &str = include_str!("../../../../plugins/plugin-dnsd/plugin.json");
 const FPTN: &str = include_str!("../../../../plugins/plugin-fptn/plugin.json");
 const AWG: &str = include_str!("../../../../plugins/awg/plugin.json");
+const BOX: &str = include_str!("../../../../plugins/plugin-box/plugin.json");
 
 // Компактная копия для точечных мутаций: в include_str! пробелы мешают
 // точному совпадению фрагментов в тестах.
@@ -21,7 +22,7 @@ fn mutate(from: &str, old: &str, new: &str) -> String {
 
 #[test]
 fn bundled_manifests_are_valid() {
-    for text in [DNSD, FPTN, AWG] {
+    for text in [DNSD, FPTN, AWG, BOX] {
         let m = parse_manifest(text).unwrap();
         assert_eq!(m.hiawan_api, "^1.0");
         assert_eq!(m.max_rss_mb, 5);

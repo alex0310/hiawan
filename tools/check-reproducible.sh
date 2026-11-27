@@ -12,8 +12,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 WORK=${HIAWAN_REPRO_WORK:-/tmp/opencode/hiawan-repro}
 TARGET=${HIAWAN_REPRO_TARGET:-x86_64-unknown-linux-gnu}
-PACKAGES="-p hiawan-steerd -p hiawan-ctl -p hiawan-masque -p hiawan-plugin-dnsd -p hiawan-plugin-fptn -p hiawan-plugin-awg"
-BINARIES="hiawan-steerd hiawan-sign hiawan-ctl hiawan-masque plugin-dnsd plugin-fptn plugin-awg"
+PACKAGES="-p hiawan-steerd -p hiawan-ctl -p hiawan-masque -p hiawan-plugin-dnsd -p hiawan-plugin-fptn -p hiawan-plugin-awg -p hiawan-plugin-box"
+BINARIES="hiawan-steerd hiawan-sign hiawan-ctl hiawan-masque plugin-dnsd plugin-fptn fptn-tcp-probe plugin-box plugin-awg"
 
 for tool in cargo sha256sum diff; do
     command -v "$tool" >/dev/null 2>&1 || fail "утилита $tool не найдена"
@@ -35,6 +35,6 @@ done
 (cd "$WORK/b/$TARGET/release" && sha256sum $BINARIES) >"$WORK/SHA256_B"
 diff -u "$WORK/SHA256_A" "$WORK/SHA256_B" || fail "две сборки имеют разные sha256"
 
-printf '{"check":"reproducible","target":"%s","epoch":"%s","binaries":7,"identical_sha256":true,"work":"%s"}\n' \
+printf '{"check":"reproducible","target":"%s","epoch":"%s","binaries":9,"identical_sha256":true,"work":"%s"}\n' \
     "$TARGET" "$SOURCE_DATE_EPOCH" "$WORK"
-echo "OK: 7 бинарников (включая hiawan-sign), две независимые сборки с sha256 совпадают" >&2
+echo "OK: 9 бинарников (включая hiawan-sign, fptn-tcp-probe и plugin-box), две независимые сборки с sha256 совпадают" >&2

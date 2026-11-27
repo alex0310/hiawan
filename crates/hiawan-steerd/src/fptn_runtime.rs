@@ -32,6 +32,10 @@ pub struct FptnRuntime {
     pub pending_start_id: Option<u64>,
     pub pending_stop_id: Option<u64>,
     pub next_connect_ms: u64,
+    /// Последние ответы fptn.check/probe/domains (для метрик/диагностики).
+    pub last_check_ok: bool,
+    pub last_probe_rtt_ms: u64,
+    pub domains_count: usize,
     pub epfd: Option<RawFd>,
     pub registered_fd: Option<RawFd>,
 }
@@ -48,6 +52,9 @@ impl FptnRuntime {
             pending_start_id: None,
             pending_stop_id: None,
             next_connect_ms: 0,
+            last_check_ok: false,
+            last_probe_rtt_ms: 0,
+            domains_count: 0,
             epfd: None,
             registered_fd: None,
         }
@@ -286,6 +293,22 @@ impl FptnRuntime {
                 }
             }
             FptnEvent::Stats(st) => log(&format_stats(&st)),
+            FptnEvent::CheckOk {
+                servers, endpoints, ..
+            } => {
+                self.last_check_ok = true;
+                log(&format!(
+                    "fptn: check ok servers={servers} endpoints={endpoints}"
+                ));
+            }
+            FptnEvent::ProbeOk { rtt_ms, .. } => {
+                self.last_probe_rtt_ms = rtt_ms;
+                log(&format!("fptn: probe rtt_ms={rtt_ms}"));
+            }
+            FptnEvent::DomainsOk { domains, .. } => {
+                self.domains_count = domains.len();
+                log(&format!("fptn: domains={}", domains.len()));
+            }
             FptnEvent::Error { error, .. } => {
                 log(&format!("fptn: rpc error: {error}"));
                 self.cleanup_routes(rt, log);

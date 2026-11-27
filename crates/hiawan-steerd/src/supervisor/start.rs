@@ -114,7 +114,12 @@ impl PluginSupervisor {
             ));
         }
 
-        if let Err(e) = prepare_plugin_runtime(name, dns_config) {
+        let box_profile = self
+            .last_box_configs
+            .iter()
+            .find(|c| c.output_name == name)
+            .cloned();
+        if let Err(e) = prepare_plugin_runtime(name, dns_config, box_profile.as_ref()) {
             p.failures = p.failures.saturating_add(1);
             p.entry.state = PluginState::Backoff {
                 failures: p.failures,
@@ -162,6 +167,9 @@ impl PluginSupervisor {
                 log(&format!("plugin {name}: готов pid={pid}"));
                 if name == "fptn" {
                     self.fptn.on_plugin_started(now_ms, log);
+                }
+                if name == "box" {
+                    self.box_runtime.on_plugin_started();
                 }
             }
             Ok(pid) => {

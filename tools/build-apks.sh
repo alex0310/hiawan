@@ -32,7 +32,7 @@ BIN="$HIAWAN_SRC/target/$TARGET/release"
 FILES="$HIAWAN_SRC/feeds/hiawan/hiawan/files"
 
 for d in "$APK" "$BIN/hiawan-steerd" "$BIN/hiawan-ctl" "$BIN/hiawan-masque" \
-         "$BIN/plugin-dnsd" "$BIN/plugin-fptn" "$BIN/plugin-awg"; do
+         "$BIN/plugin-dnsd" "$BIN/plugin-fptn" "$BIN/fptn-tcp-probe" "$BIN/plugin-box" "$BIN/plugin-awg"; do
     [ -e "$d" ] || { echo "нет $d" >&2; exit 1; }
 done
 rm -rf "$WORK" "$OUT"
@@ -208,7 +208,7 @@ mkpkg hiawan-masque "Hiawan MASQUE tunnel" \
 
 # Плагины: бинарник + plugin.json (+ подписи, если есть). awg — короткоживущий
 # конфигуратор, остальные — резидентные; оба класса упаковываются одинаково.
-for plugin in dnsd fptn awg; do
+for plugin in dnsd fptn box awg; do
     D="$WORK/hiawan-plugin-$plugin"
     mkdir -p "$D/usr/libexec/hiawan"
     src="$BIN/plugin-$plugin"
@@ -218,6 +218,11 @@ for plugin in dnsd fptn awg; do
     [ -f "$manifest_src" ] || { echo "нет $manifest_src" >&2; exit 1; }
     cp "$manifest_src" "$D/usr/libexec/hiawan/plugin-$plugin.json"
     [ ! -f "$src.minisig" ] || cp "$src.minisig" "$D/usr/libexec/hiawan/plugin-$plugin.minisig"
+    if [ "$plugin" = fptn ]; then
+        mkdir -p "$D/usr/bin"
+        cp "$BIN/fptn-tcp-probe" "$D/usr/bin/fptn-tcp-probe"
+        chmod 0755 "$D/usr/bin/fptn-tcp-probe"
+    fi
     if [ "$plugin" = awg ]; then
         deps="ip-full kmod-wireguard"
     else

@@ -2,6 +2,9 @@
 //! Одна ответственность: сериализация RTM_*RULE/ROUTE и обмен ACK по NETLINK_ROUTE.
 
 use crate::plugins::FptnPluginConfig;
+
+#[path = "rtnetlink/tunnel.rs"]
+mod tunnel;
 use hiawan_core::rules::{IpRuleSpec, RouteFamily, RouteSpec};
 use std::ffi::CString;
 use std::fmt;
@@ -10,6 +13,7 @@ use std::mem;
 use std::os::unix::io::RawFd;
 use std::string::{String, ToString};
 use std::vec::Vec;
+pub use tunnel::{apply_tunnel_routing, cleanup_tunnel_routing, TunnelRouteIds};
 
 pub const NLMSG_ALIGNTO: usize = 4;
 pub const RT_TABLE_MAIN: u32 = 254;
@@ -401,23 +405,14 @@ impl Drop for Rtnetlink {
     }
 }
 
-/// Накатать маршруты/правила fptn после успешного fptn.start.
+/// Обратная совместимость: fptn-обёртка над обобщённым конвейером.
 pub fn apply_fptn_routing(
     rt: &mut Rtnetlink,
     cfg: &FptnPluginConfig,
     tun: &str,
     has_ipv6: bool,
 ) -> Result<(), RtError> {
-    let rule = IpRuleSpec::new(cfg.route_id, cfg.table(), cfg.rule_priority());
-    let v4 = RouteSpec::default_v4(cfg.table(), tun);
-    rt.apply_route(&v4)?;
-    rt.apply_rule(&rule, RouteFamily::V4)?;
-    if has_ipv6 {
-        let v6 = RouteSpec::default_v6(cfg.table(), tun);
-        rt.apply_route(&v6)?;
-        rt.apply_rule(&rule, RouteFamily::V6)?;
-    }
-    Ok(())
+    apply_tunnel_routing(rt, TunnelRouteIds::new(cfg.route_id), tun, has_ipv6)
 }
 
 /// Очистить маршруты/правила fptn (при stop/error/crash). Ошибки логируются вызывающим.
@@ -427,19 +422,7 @@ pub fn cleanup_fptn_routing(
     tun: Option<&str>,
     had_ipv6: bool,
 ) {
-    let rule = IpRuleSpec::new(cfg.route_id, cfg.table(), cfg.rule_priority());
-    let _ = rt.del_rule(&rule, RouteFamily::V4);
-    if had_ipv6 {
-        let _ = rt.del_rule(&rule, RouteFamily::V6);
-    }
-    if let Some(tun) = tun {
-        let v4 = RouteSpec::default_v4(cfg.table(), tun);
-        let _ = rt.del_route(&v4);
-        if had_ipv6 {
-            let v6 = RouteSpec::default_v6(cfg.table(), tun);
-            let _ = rt.del_route(&v6);
-        }
-    }
+    cleanup_tunnel_routing(rt, TunnelRouteIds::new(cfg.route_id), tun, had_ipv6);
 }
 
 /// Тестовая пара: клиент с socketpair и фоновый поток, отвечающий нулевым

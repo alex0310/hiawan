@@ -6,6 +6,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use serde::Deserialize;
 
+mod box_output;
+pub use box_output::BoxOutput;
+
 pub type Name = String;
 
 /// Корень спеки. `deny_unknown_fields` на каждом уровне даёт строгий отказ
@@ -124,8 +127,6 @@ impl OneOrMany {
     }
 }
 
-/// Все виды выхода описаны одной структурой: это позволяет `deny_unknown_fields`
-/// отсечь опечатку, а `unexpected_fields()` — ключ чужого вида (§4).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Output {
@@ -136,6 +137,8 @@ pub struct Output {
     pub on_fail: Option<OnFail>,
     #[serde(default)]
     pub plugin: Option<String>,
+    #[serde(rename = "box", default)]
+    pub box_config: Option<BoxOutput>,
     #[serde(default)]
     pub over: Option<String>,
     #[serde(default)]

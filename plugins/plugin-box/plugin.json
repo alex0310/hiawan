@@ -1,0 +1,23 @@
+{
+  "id": "box",
+  "version": "0.1.0",
+  "compat": { "hiawan-api": "^1.0" },
+  "provides": { "kinds": ["box"] },
+  "caps": ["tun", "mark", "dns", "ipv6", "split"],
+  "class": "resident",
+  "helper": { "prog": "/usr/libexec/hiawan/plugin-box" },
+  "health": { "mode": "tcp", "probe": "box-check", "timeout_ms": 2000 },
+  "limits": { "max_rss_mb": 5 },
+  "license": "GPL-3.0-only",
+  "arch": [
+    "aarch64_cortex-a53",
+    "aarch64_cortex-a72",
+    "aarch64_generic",
+    "arm_cortex-a7",
+    "arm_cortex-a9_vfpv3-d16",
+    "mipsel_24kc",
+    "x86_64",
+    "i386_pentium4",
+    "riscv64_generic"
+  ]
+}

@@ -427,6 +427,9 @@ pub fn run() -> i32 {
                     }
                 };
                 supervisor.handle_fptn_fd(now, &mut sink);
+            } else if supervisor.box_fd() == Some(fd) {
+                let mut sink = |m: &str| log(&mut ring, LogLevel::Info, m);
+                supervisor.handle_box_fd(&mut sink);
             }
         }
         // Переоценить таймер после событий (apply/sigchld могут создать дедлайны).

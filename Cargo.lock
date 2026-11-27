@@ -337,6 +337,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hiawan-plugin-box"
+version = "0.1.0"
+dependencies = [
+ "hiawan-plugin-sdk",
+ "libc",
+ "serde_json",
+]
+
+[[package]]
 name = "hiawan-plugin-dnsd"
 version = "0.1.0"
 dependencies = [
@@ -351,6 +360,7 @@ dependencies = [
 name = "hiawan-plugin-fptn"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "brotli-decompressor",
  "getrandom 0.2.17",
  "hiawan-plugin-sdk",
