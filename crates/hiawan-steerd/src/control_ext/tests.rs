@@ -1,6 +1,7 @@
 use super::*;
 use hiawan_core::explain;
 use hiawan_core::logbuf::LogLevel;
+use std::collections::BTreeSet;
 
 fn ring_with_events() -> LogRing {
     let mut r = LogRing::new(8 * hiawan_core::logbuf::LOG_SLOT_SIZE).unwrap();
@@ -85,6 +86,48 @@ fn rejects_bad_params_without_falling_through() {
         parse(r#"{"method":"apply.dryRun","params":{"spec":"../evil"}}"#),
         Some(ExtendedRequest::ApplyDryRun { spec: None })
     );
+}
+
+/// §13/§14: `diag` не должен раскрывать данные хоста/сети. Проверяем точный
+/// whitelist полей и отсутствие следов /etc/passwd, DHCP, device-tree и HTTP.
+#[test]
+fn diag_response_exposes_only_whitelisted_fields() {
+    let view = DiagView {
+        spec_path: "/etc/hiawan/spec.json",
+        spec_exists: true,
+        genl_ready: true,
+        plugins_managed: 0,
+        degraded: false,
+    };
+    let text = render_diag_response(&view);
+    let obj: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let keys: BTreeSet<&str> = obj["result"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let expected: BTreeSet<&str> = [
+        "version",
+        "spec_path",
+        "spec_exists",
+        "genl_ready",
+        "plugins_managed",
+        "degraded",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(keys, expected);
+    for forbidden in [
+        "passwd",
+        "leases",
+        "board_name",
+        "device-tree",
+        "http",
+        "connect",
+    ] {
+        assert!(!text.contains(forbidden), "diag утечка: {forbidden}");
+    }
 }
 
 #[test]
