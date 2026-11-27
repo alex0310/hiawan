@@ -204,6 +204,19 @@ pub fn event_kind(message: &str) -> Option<&'static str> {
     None
 }
 
+/// Путь файла списка из спеки: только относительный, без `..` (§13 ТЗ).
+pub fn list_path_is_safe(path: &str) -> bool {
+    if path.is_empty() || std::path::Path::new(path).is_absolute() {
+        return false;
+    }
+    !std::path::Path::new(path).components().any(|c| {
+        matches!(
+            c,
+            std::path::Component::ParentDir | std::path::Component::RootDir
+        )
+    })
+}
+
 pub fn snapshot_path() -> &'static str {
     SNAPSHOT_PATH
 }

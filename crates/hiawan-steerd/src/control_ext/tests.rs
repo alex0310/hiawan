@@ -131,6 +131,16 @@ fn diag_response_exposes_only_whitelisted_fields() {
 }
 
 #[test]
+fn list_paths_are_validated() {
+    assert!(list_path_is_safe("lists/work.dom"));
+    assert!(list_path_is_safe("./work.dom"));
+    assert!(!list_path_is_safe(""));
+    assert!(!list_path_is_safe("/etc/passwd"));
+    assert!(!list_path_is_safe("../work.dom"));
+    assert!(!list_path_is_safe("a/../../b"));
+}
+
+#[test]
 fn renders_diag_explain_and_operation() {
     let diag = DiagView {
         spec_path: "/etc/hiawan/spec.json",

@@ -61,3 +61,30 @@ fn no_rules_means_default() {
     assert_eq!(e.output, "default");
     assert!(e.reason.contains("по умолчанию"));
 }
+
+#[test]
+fn external_lists_and_cidrs_are_matched() {
+    let parsed = parse_list_text("# comment\n EXAMPLE.COM. \n10.0.0.0/8\n\n");
+    assert_eq!(
+        parsed,
+        vec!["example.com".to_string(), "10.0.0.0/8".to_string()]
+    );
+    assert!(entry_matches("example.com", "www.example.com"));
+    assert!(entry_matches("10.0.0.0/8", "10.1.2.3"));
+    assert!(!entry_matches("10.0.0.0/8", "11.1.2.3"));
+    assert!(parse_cidr_v4("10.0.0.0/33").is_none());
+    assert!(parse_cidr_v4("bad").is_none());
+
+    let mut lists = alloc::collections::BTreeMap::new();
+    lists.insert("example".to_string(), parsed);
+    let e = explain_with_lists(SPEC, "www.example.com", &lists).unwrap();
+    assert_eq!(e.rule.as_deref(), Some("first"));
+    let e = explain_with_lists(SPEC, "10.1.2.3", &lists).unwrap();
+    assert_eq!(e.rule.as_deref(), Some("first"));
+    let e = explain_with_lists(SPEC, "other.test", &lists).unwrap();
+    assert_eq!(e.rule.as_deref(), Some("all"));
+    assert_eq!(
+        explain_with_lists(SPEC, "", &lists).unwrap_err(),
+        ExplainError::EmptyQuery
+    );
+}

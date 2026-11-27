@@ -7,8 +7,10 @@ use hiawan_core::logbuf::LogRing;
 use hiawan_steerd::control_ext::{self, DiagView, ExtendedRequest, SNAPSHOT_PATH};
 use hiawan_steerd::supervisor::{PluginSupervisor, SupervisorConfig};
 use hiawan_steerd::warp_runtime::WarpRuntime;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
+use std::io::Read;
 use std::path::Path;
 
 pub struct ExtContext<'a> {
@@ -94,7 +96,31 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
         }
         ExtendedRequest::Explain { query } => {
             let text = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
-            match hiawan_core::explain::explain(&text, &query) {
+            let mut lists: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            if let Ok(spec) = hiawan_core::spec::parse_spec(&text) {
+                let base = Path::new(&ctx.scfg.spec_path)
+                    .parent()
+                    .unwrap_or_else(|| Path::new("/"));
+                for (name, list) in spec.lists {
+                    let Some(file) = list.domains_file.as_ref().or(list.prefixes_file.as_ref())
+                    else {
+                        continue;
+                    };
+                    if !control_ext::list_path_is_safe(file) {
+                        continue;
+                    }
+                    let Ok(f) = fs::File::open(base.join(file)) else {
+                        continue;
+                    };
+                    let mut buf = Vec::new();
+                    let _ = f.take(1024 * 1024).read_to_end(&mut buf);
+                    lists.insert(
+                        name,
+                        hiawan_core::explain::parse_list_text(&String::from_utf8_lossy(&buf)),
+                    );
+                }
+            }
+            match hiawan_core::explain::explain_with_lists(&text, &query, &lists) {
                 Ok(e) => control_ext::render_explain_response(&e),
                 Err(e) => control_ext::render_operation_response(false, &e.to_string()),
             }
