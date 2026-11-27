@@ -6,6 +6,7 @@ pub mod config;
 pub mod engine;
 pub mod external;
 pub mod rpc;
+pub mod sni;
 pub mod split;
 
 use hiawan_plugin_sdk::env::PluginEnv;

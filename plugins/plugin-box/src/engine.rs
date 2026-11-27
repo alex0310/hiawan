@@ -179,7 +179,48 @@ fn handshake(client: &mut TcpStream) -> Result<(String, u16, bool), String> {
     }
 }
 
-fn relay(mut a: TcpStream, mut b: TcpStream) {
+/// Прочитать первые байты потока и извлечь SNI из TLS ClientHello.
+/// Таймаут сбрасывается до возврата: иначе он унаследуется релеем и разорвёт
+/// долгоживущее соединение.
+fn sniff_sni(client: &mut TcpStream) -> (Vec<u8>, Option<String>) {
+    let _ = client.set_read_timeout(Some(Duration::from_millis(200)));
+    let out = sniff_sni_inner(client);
+    let _ = client.set_read_timeout(None);
+    out
+}
+
+fn sniff_sni_inner(client: &mut TcpStream) -> (Vec<u8>, Option<String>) {
+    let mut seen = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 2048];
+    for _ in 0..8 {
+        if let Some(host) = crate::sni::parse_clienthello(&seen) {
+            return (seen, Some(host));
+        }
+        match client.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => seen.extend_from_slice(&chunk[..n]),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                break;
+            }
+            Err(_) => break,
+        }
+        if seen.len() >= 16 * 1024 {
+            break;
+        }
+    }
+    let host = crate::sni::parse_clienthello(&seen);
+    (seen, host)
+}
+
+fn relay(mut a: TcpStream, mut b: TcpStream, prefix: Vec<u8>) {
+    if !prefix.is_empty() {
+        let _ = b.write_all(&prefix);
+    }
     let mut b_read = match b.try_clone() {
         Ok(s) => s,
         Err(_) => return,
@@ -261,13 +302,30 @@ impl LightEngine {
                 Ok(t) => t,
                 Err(_) => continue,
             };
-            // Hostname-split: домены из внешнего списка идут напрямую, без
-            // upstream и без fwmark. Остальные — через настроенный туннель.
-            let direct = crate::split::is_split(&split, &host);
+            if socks5 {
+                let _ = client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+            }
+            // Пассивный SNI-sniff: CONNECT может содержать IP, но ClientHello
+            // несёт домен. Он имеет приоритет над именем из запроса.
+            let (prefix, sni) = sniff_sni(&mut client);
+            let sni_direct = sni
+                .as_deref()
+                .map(|name| crate::split::is_split(&split, name))
+                .unwrap_or(false);
+            let direct = sni_direct || crate::split::is_split(&split, &host);
+            let dial_host = if sni_direct {
+                sni.clone().unwrap_or(host.clone())
+            } else {
+                host.clone()
+            };
             let address = if direct {
-                match (host.as_str(), target_port).to_socket_addrs() {
+                match (dial_host.as_str(), target_port).to_socket_addrs() {
                     Ok(mut addrs) => addrs.next(),
-                    Err(_) => None,
+                    // SNI может не резолвиться: тогда остаёмся на IP из CONNECT.
+                    Err(_) => match (host.as_str(), target_port).to_socket_addrs() {
+                        Ok(mut addrs) => addrs.next(),
+                        Err(_) => None,
+                    },
                 }
             } else {
                 match format!("{server}:{port}").parse() {
@@ -276,24 +334,15 @@ impl LightEngine {
                 }
             };
             let Some(address) = address else {
-                if socks5 {
-                    let _ = client.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]);
-                }
                 continue;
             };
             let Ok(upstream) = TcpStream::connect_timeout(&address, Duration::from_secs(5)) else {
-                if socks5 {
-                    let _ = client.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]);
-                }
                 continue;
             };
             if fwmark != 0 && !direct {
                 let _ = set_so_mark(&upstream, fwmark);
             }
-            if socks5 {
-                let _ = client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
-            }
-            let _ = thread::spawn(move || relay(client, upstream));
+            let _ = thread::spawn(move || relay(client, upstream, prefix));
         }
     }
 }
