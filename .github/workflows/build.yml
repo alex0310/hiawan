@@ -86,29 +86,76 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # §12: 11 архитектур под OpenWrt 25.12.6. sdk_file задан явно:
+          # ARM-таргеты используют суффикс _musl_eabi, остальные _musl.
           - arch: aarch64_cortex-a53
             target: mediatek/filogic
+            sdk_file: openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+            rust_target: aarch64-unknown-linux-musl
+            cross: aarch64-openwrt-linux-musl-
+            linux_arch: arm64
+          - arch: aarch64_cortex-a72
+            target: bcm27xx/bcm2711
+            sdk_file: openwrt-sdk-25.12.6-bcm27xx-bcm2711_gcc-14.3.0_musl.Linux-x86_64.tar.zst
             rust_target: aarch64-unknown-linux-musl
             cross: aarch64-openwrt-linux-musl-
             linux_arch: arm64
           - arch: aarch64_generic
             target: armsr/armv8
+            sdk_file: openwrt-sdk-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst
             rust_target: aarch64-unknown-linux-musl
             cross: aarch64-openwrt-linux-musl-
             linux_arch: arm64
+          - arch: arm_cortex-a7
+            target: ipq40xx/generic
+            sdk_file: openwrt-sdk-25.12.6-ipq40xx-generic_gcc-14.3.0_musl_eabi.Linux-x86_64.tar.zst
+            rust_target: armv7-unknown-linux-musleabihf
+            cross: arm-openwrt-linux-musleabihf-
+            linux_arch: arm
+          - arch: arm_cortex-a9
+            target: ipq806x/generic
+            sdk_file: openwrt-sdk-25.12.6-ipq806x-generic_gcc-14.3.0_musl_eabi.Linux-x86_64.tar.zst
+            rust_target: armv7-unknown-linux-musleabihf
+            cross: arm-openwrt-linux-musleabihf-
+            linux_arch: arm
+          - arch: armv6
+            target: bcm27xx/bcm2708
+            sdk_file: openwrt-sdk-25.12.6-bcm27xx-bcm2708_gcc-14.3.0_musl_eabi.Linux-x86_64.tar.zst
+            # Rust std tier 3: только kmod (userspace честно не собирается).
+            rust_target: ""
+            cross: arm-openwrt-linux-musleabihf-
+            linux_arch: arm
+          - arch: mips_24kc
+            target: ath79/generic
+            sdk_file: openwrt-sdk-25.12.6-ath79-generic_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+            rust_target: ""
+            cross: mips-openwrt-linux-musl-
+            linux_arch: mips
           - arch: mipsel_24kc
             target: ramips/mt7621
-            # Rust std для mipsel-unknown-linux-musl — tier 3: в этой матрице
-            # только kmod; userspace проверяется отдельным job mipsel через
-            # nightly -Z build-std + SDK 24.10.
+            sdk_file: openwrt-sdk-25.12.6-ramips-mt7621_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+            # Rust std для mipsel tier 3: только kmod; userspace — отдельный job.
             rust_target: ""
             cross: mipsel-openwrt-linux-musl-
             linux_arch: mips
+          - arch: riscv64
+            target: sifiveu/generic
+            sdk_file: openwrt-sdk-25.12.6-sifiveu-generic_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+            rust_target: riscv64gc-unknown-linux-musl
+            cross: riscv64-openwrt-linux-musl-
+            linux_arch: riscv
           - arch: x86_64
             target: x86/64
+            sdk_file: openwrt-sdk-25.12.6-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
             rust_target: x86_64-unknown-linux-musl
             cross: x86_64-openwrt-linux-musl-
             linux_arch: x86_64
+          - arch: i386_pentium4
+            target: x86/generic
+            sdk_file: openwrt-sdk-25.12.6-x86-generic_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+            rust_target: i686-unknown-linux-musl
+            cross: i686-openwrt-linux-musl-
+            linux_arch: i386
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -120,14 +167,14 @@ jobs:
       - name: Build userspace (.apk) and kmod against OpenWrt 25.12.6 SDK
         env:
           SDK_TARGET: ${{ matrix.target }}
+          SDK_FILE: ${{ matrix.sdk_file }}
           CI_ARCH: ${{ matrix.arch }}
           CI_RUST_TARGET: ${{ matrix.rust_target }}
           CI_CROSS: ${{ matrix.cross }}
           CI_LINUX_ARCH: ${{ matrix.linux_arch }}
         run: |
-          SDK_NAME=$(printf '%s' "$SDK_TARGET" | tr / -)
           HIAWAN_CI_ARCH="$CI_ARCH" \
-          HIAWAN_CI_SDK_URL="https://downloads.openwrt.org/releases/25.12.6/targets/$SDK_TARGET/openwrt-sdk-25.12.6-${SDK_NAME}_gcc-14.3.0_musl.Linux-x86_64.tar.zst" \
+          HIAWAN_CI_SDK_URL="https://downloads.openwrt.org/releases/25.12.6/targets/$SDK_TARGET/$SDK_FILE" \
           HIAWAN_CI_RUST_TARGET="$CI_RUST_TARGET" \
           HIAWAN_CI_CROSS="$CI_CROSS" \
           HIAWAN_CI_LINUX_ARCH="$CI_LINUX_ARCH" \

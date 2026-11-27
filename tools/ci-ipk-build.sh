@@ -27,7 +27,7 @@ OUT=${HIAWAN_CI_OUT:-$REPO/ci-artifacts/ipk-$ARCH}
 PREBUILT=${HIAWAN_CI_PREBUILT:-0}
 
 if [ "$PREBUILT" = 1 ]; then
-    for bin in hiawan-steerd hiawan-ctl hiawan-masque plugin-dnsd plugin-fptn plugin-awg; do
+    for bin in hiawan-steerd hiawan-ctl hiawan-masque plugin-dnsd plugin-fptn plugin-box plugin-awg; do
         [ -x "$REPO/target/$RUST_TARGET/release/$bin" ] ||
             fail "нет готового бинарника $bin (HIAWAN_CI_PREBUILT=1)"
     done
@@ -41,7 +41,7 @@ else
     rustup target add "$RUST_TARGET"
     RUSTFLAGS="-D warnings" cargo zigbuild --release --target "$RUST_TARGET" \
         -p hiawan-steerd -p hiawan-ctl -p hiawan-masque \
-        -p hiawan-plugin-dnsd -p hiawan-plugin-fptn -p hiawan-plugin-awg --bins
+        -p hiawan-plugin-dnsd -p hiawan-plugin-fptn -p hiawan-plugin-box -p hiawan-plugin-awg --bins
 fi
 
 mkdir -p "$OUT"
@@ -50,7 +50,7 @@ HIAWAN_SRC="$REPO" TARGET="$RUST_TARGET" ARCH="$ARCH" OUT="$OUT" \
     sh "$REPO/tools/build-ipks.sh"
 
 COUNT=$(find "$OUT" -maxdepth 1 -type f -name '*.ipk' | wc -l)
-[ "$COUNT" -eq 5 ] || fail "ожидалось 5 .ipk, получено $COUNT"
+[ "$COUNT" -eq 6 ] || fail "ожидалось 6 .ipk, получено $COUNT"
 (cd "$OUT" && sha256sum -c SHA256SUMS >/dev/null) || fail "SHA256SUMS не сходится"
 printf '{"arch":"%s","rust_target":"%s","prebuilt":%s,"packages":%s,"out":"%s"}\n' \
     "$ARCH" "$RUST_TARGET" "$PREBUILT" "$COUNT" "$OUT"
