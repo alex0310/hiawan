@@ -1,7 +1,7 @@
 //! Реальный FPTN backend: фоновый поток туннеля + снимок состояния для RPC.
 
 use crate::rpc::{FptnBackend, StartParams, StartResult, StateNotif, StatsNotif, StatusResult};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -17,6 +17,9 @@ const DEFAULT_DECOY_SNI: &str = "google.com";
 /// below is small enough to keep 18 workers under the supervisor's 16 MB
 /// address-space limit.
 const MAX_LOGIN_CANDIDATES: usize = 18;
+
+/// Номер попытки для ротации стратегий `rolling`/`dual`/`triple`/`browser`.
+static ROTATION: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Debug)]
 pub struct TunnelSnapshot {
@@ -179,20 +182,42 @@ fn worker_main(
     // §10.1: часы роутера часто расходятся до DHCP/NTP; синхронизируем время
     // до логина и DNS, иначе obfuscator отвергает корректный ответ сервера.
     let _ = crate::time::sync_at_startup();
-    match setup_tunnel(&params, &snap) {
-        Ok((result, tun, ws, assigned)) => {
-            let _ = tx.send(Ok(result));
-            relay_loop(tun, ws, assigned, params.keepalive_idle, &stop, &snap);
-            if let Ok(mut g) = snap.lock() {
-                g.state = "down".into();
+    let lifetime = crate::strategy::parse_lifetime(&params.tunnel_lifetime);
+    let mut first = true;
+    while !stop.load(Ordering::Relaxed) {
+        match setup_tunnel(&params, &snap) {
+            Ok((result, tun, ws, assigned)) => {
+                if first {
+                    let _ = tx.send(Ok(result));
+                    first = false;
+                }
+                relay_loop(
+                    tun,
+                    ws,
+                    assigned,
+                    params.keepalive_idle,
+                    lifetime,
+                    &stop,
+                    &snap,
+                );
+                if let Ok(mut g) = snap.lock() {
+                    g.state = "reconnecting".into();
+                }
+            }
+            Err(e) => {
+                if first {
+                    let _ = tx.send(Err(e));
+                    first = false;
+                }
+                if let Ok(mut g) = snap.lock() {
+                    g.state = "error".into();
+                }
             }
         }
-        Err(e) => {
-            if let Ok(mut g) = snap.lock() {
-                g.state = "error".into();
-            }
-            let _ = tx.send(Err(e));
+        if stop.load(Ordering::Relaxed) {
+            break;
         }
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 
@@ -207,17 +232,19 @@ struct Assigned {
 /// literal, and the FPTN server has no cached ServerHello for an IP, so a
 /// handshake with an IP SNI fails with `no decoy ServerHello`. Upstream uses
 /// `google.com` by default (`FPTN_DEFAULT_SNI`).
-fn select_login_target(
+fn select_login_target_with_strategy(
     cfg: &crate::config::ClientConfig,
     preferred: &str,
     sni: &str,
+    strategy: crate::strategy::Strategy,
+    rotation: usize,
 ) -> Result<(Vec<crate::config::ServerInfo>, String), String> {
     let names: Vec<String> = preferred
         .split(',')
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
         .collect();
-    let candidates = cfg.selected_servers(&names);
+    let candidates = crate::strategy::select(&cfg.selected_servers(&names), strategy, rotation);
     if candidates.is_empty() {
         return Err("no servers in token".into());
     }
@@ -320,7 +347,14 @@ fn setup_tunnel(
         "token",
         crate::config::ClientConfig::parse_token(&params.access_token),
     )?;
-    let (candidates, sni) = select_login_target(&cfg, &params.preferred_server, &params.sni)?;
+    let rotation = ROTATION.fetch_add(1, Ordering::Relaxed);
+    let (candidates, sni) = select_login_target_with_strategy(
+        &cfg,
+        &params.preferred_server,
+        &params.sni,
+        crate::strategy::parse(&params.connection_strategy),
+        rotation,
+    )?;
     let reality = true;
     let (server, token) = login_race(
         &candidates,

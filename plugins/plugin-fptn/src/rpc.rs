@@ -22,6 +22,10 @@ pub struct StartParams {
     pub sni: String,
     /// Comma-separated server names to select from the token. Empty means all.
     pub preferred_server: String,
+    /// `connection_strategy` из спеки: rolling/dual/triple/browser-mimicry.
+    pub connection_strategy: String,
+    /// `tunnel_lifetime` из спеки: число секунд, `Nm` или `Nh`.
+    pub tunnel_lifetime: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -298,6 +302,13 @@ impl RpcServer {
     }
 }
 
+fn str_field<'a>(p: &'a JVal, key: &str) -> &'a str {
+    match p.get(key) {
+        Some(JVal::Str(s)) => s,
+        _ => "",
+    }
+}
+
 fn parse_start_params(p: &JVal) -> Result<StartParams, String> {
     let keepalive_idle = p
         .get("keepalive_idle")
@@ -319,6 +330,8 @@ fn parse_start_params(p: &JVal) -> Result<StartParams, String> {
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
+    let connection_strategy = str_field(p, "connection_strategy").to_string();
+    let tunnel_lifetime = str_field(p, "tunnel_lifetime").to_string();
     let vpn_dns = match p.get("vpn_dns").and_then(|v| v.as_arr()) {
         Some(arr) => arr
             .iter()
@@ -333,6 +346,8 @@ fn parse_start_params(p: &JVal) -> Result<StartParams, String> {
         fwmark,
         sni,
         preferred_server,
+        connection_strategy,
+        tunnel_lifetime,
     })
 }
 

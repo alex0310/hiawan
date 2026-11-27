@@ -12,6 +12,7 @@ pub mod net;
 pub mod probe;
 pub mod protocol;
 pub mod rpc;
+pub mod strategy;
 pub mod time;
 pub mod transport;
 pub mod tun;

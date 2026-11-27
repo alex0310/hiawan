@@ -183,6 +183,8 @@ impl FptnRuntime {
             fwmark,
             sni: cfg.sni,
             preferred_server: cfg.preferred_server,
+            connection_strategy: cfg.connection_strategy,
+            tunnel_lifetime: cfg.tunnel_lifetime,
         };
         match self.client.send_start(&params) {
             Ok(id) => {

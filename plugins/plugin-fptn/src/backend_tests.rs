@@ -27,9 +27,11 @@ fn test_cfg() -> crate::config::ClientConfig {
 #[test]
 fn select_login_target_defaults_to_google_com_sni() {
     let cfg = test_cfg();
-    let (servers, sni) = select_login_target(&cfg, "", "").unwrap();
-    // All servers in token order, and a DNS decoy (never an IP literal).
-    assert_eq!(servers.len(), 2);
+    let (servers, sni) =
+        select_login_target_with_strategy(&cfg, "", "", crate::strategy::Strategy::Rolling, 0)
+            .unwrap();
+    // Rolling window — один сервер из токена, и DNS-decoy (никогда IP).
+    assert_eq!(servers.len(), 1);
     assert_eq!(servers[0].host, "1.2.3.4");
     assert_eq!(sni, "google.com");
 }
@@ -37,31 +39,25 @@ fn select_login_target_defaults_to_google_com_sni() {
 #[test]
 fn select_login_target_honours_preferences() {
     let cfg = test_cfg();
-    let (servers, sni) = select_login_target(&cfg, "  b ", "decoy.example").unwrap();
+    let (servers, sni) = select_login_target_with_strategy(
+        &cfg,
+        "  b ",
+        "decoy.example",
+        crate::strategy::Strategy::Rolling,
+        0,
+    )
+    .unwrap();
     assert_eq!(servers.len(), 1);
     assert_eq!(servers[0].host, "5.6.7.8");
     assert_eq!(sni, "decoy.example");
-    assert!(select_login_target(&cfg, "missing", "").is_err());
-}
-
-#[test]
-fn pick_login_candidates_covers_full_upstream_token() {
-    let cfg = test_cfg();
-    let one = &cfg.servers[0];
-    let servers: Vec<crate::config::ServerInfo> = (0..MAX_LOGIN_CANDIDATES + 4)
-        .map(|i| crate::config::ServerInfo {
-            name: format!("S{i}"),
-            ..one.clone()
-        })
-        .collect();
-    let picked = pick_login_candidates(&servers);
-    // Poland-1 is the 11th node in the current token, so "first 8" was not
-    // enough. Cover the whole token while keeping the cap bounded.
-    assert_eq!(picked.len(), MAX_LOGIN_CANDIDATES);
-    assert_eq!(
-        picked.last().unwrap().name,
-        format!("S{}", MAX_LOGIN_CANDIDATES - 1)
-    );
+    assert!(select_login_target_with_strategy(
+        &cfg,
+        "missing",
+        "",
+        crate::strategy::Strategy::Rolling,
+        0
+    )
+    .is_err());
 }
 
 #[test]
@@ -70,7 +66,9 @@ fn login_race_reports_empty_and_unreachable() {
     assert!(login_race(&[], sni, "u", "p", true, Duration::from_millis(50), 0).is_err());
 
     let cfg = test_cfg();
-    let (servers, _) = select_login_target(&cfg, "", "").unwrap();
+    let (servers, _) =
+        select_login_target_with_strategy(&cfg, "", "", crate::strategy::Strategy::Rolling, 0)
+            .unwrap();
     // 127.0.0.1:1 refuses connections immediately; all workers fail fast.
     let down: Vec<crate::config::ServerInfo> = servers
         .into_iter()
@@ -102,6 +100,8 @@ fn empty_params() -> StartParams {
         fwmark: 0,
         sni: String::new(),
         preferred_server: String::new(),
+        connection_strategy: String::new(),
+        tunnel_lifetime: String::new(),
     }
 }
 
@@ -458,7 +458,7 @@ fn concrete_relay_paths() {
 
     let stop = Arc::new(AtomicBool::new(true));
     let snap = Arc::new(Mutex::new(TunnelSnapshot::default()));
-    relay_loop(tun, ws, assigned, None, &stop, &snap);
+    relay_loop(tun, ws, assigned, None, None, &stop, &snap);
 
     drop(server);
     let _ = std::fs::remove_file(path);
@@ -473,7 +473,11 @@ fn relay_loop_exits_when_stopped() {
         MockWs::default(),
         test_assigned(),
         None,
+        None,
         &stop,
         &snap,
     );
 }
+
+#[path = "backend_extra_tests.rs"]
+mod extra_tests;

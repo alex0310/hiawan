@@ -64,6 +64,7 @@ fn relay_loop<T: RelayTun, W: RelayWs>(
     mut ws: W,
     assigned: Assigned,
     keepalive_idle: Option<u32>,
+    lifetime: Option<std::time::Duration>,
     stop: &Arc<AtomicBool>,
     snap: &Arc<Mutex<TunnelSnapshot>>,
 ) {
@@ -72,7 +73,15 @@ fn relay_loop<T: RelayTun, W: RelayWs>(
     let mut spare: Vec<Vec<u8>> = Vec::with_capacity(64);
     let mut rbuf = [0u8; 2048];
     let mut ka = crate::keepalive::Keepalive::from_idle_secs(Instant::now(), keepalive_idle);
+    let started_at = Instant::now();
     while !stop.load(Ordering::Relaxed) {
+        match lifetime {
+            Some(limit) if started_at.elapsed() >= limit => {
+                set_state_simple(snap, "reconnecting");
+                return;
+            }
+            _ => {}
+        }
         let ws_fd = ws.raw_fd();
         let mut pfds = [
             libc::pollfd {

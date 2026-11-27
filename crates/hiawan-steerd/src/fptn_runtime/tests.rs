@@ -49,6 +49,8 @@ fn cfg() -> FptnPluginConfig {
         route_id: 1,
         sni: "google.com".into(),
         preferred_server: String::new(),
+        connection_strategy: String::new(),
+        tunnel_lifetime: String::new(),
         enable_split_tunnel: true,
         split_tunnel_mode: "domains".into(),
         split_tunnel_domains_file: "vpn.txt".into(),

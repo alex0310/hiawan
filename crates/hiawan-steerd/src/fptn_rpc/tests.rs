@@ -30,6 +30,8 @@ fn start_params() -> FptnStartParams {
         fwmark: 0x0001_0000,
         sni: "google.com".into(),
         preferred_server: "Germany-1".into(),
+        connection_strategy: "rolling-tunnel".into(),
+        tunnel_lifetime: String::new(),
     }
 }
 
@@ -283,6 +285,8 @@ fn send_when_not_connected_fails() {
             fwmark: 0,
             sni: String::new(),
             preferred_server: String::new(),
+            connection_strategy: String::new(),
+            tunnel_lifetime: String::new(),
         }),
         Err(FptnRpcError::NotConnected)
     ));

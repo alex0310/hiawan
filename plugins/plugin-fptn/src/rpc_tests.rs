@@ -265,6 +265,8 @@ fn stub_backend_covers_trait_methods() {
         fwmark: 0,
         sni: String::new(),
         preferred_server: String::new(),
+        connection_strategy: String::new(),
+        tunnel_lifetime: String::new(),
     };
     let mut b = StubBackend::default();
     assert_eq!(StubBackend::new().status().state, "down");

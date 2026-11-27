@@ -61,6 +61,10 @@ pub struct FptnPluginConfig {
     pub sni: String,
     /// Optional comma-separated server names from the token. Empty means all.
     pub preferred_server: String,
+    /// Стратегия пула: rolling/dual/triple/browser-mimicry.
+    pub connection_strategy: String,
+    /// Время жизни туннеля: число секунд, `Nm` или `Nh`.
+    pub tunnel_lifetime: String,
     /// Split-tunnel gate from the spec (`enable_split_tunnel`).
     pub enable_split_tunnel: bool,
     /// Split-tunnel mode from the spec (`split_tunnel_mode`).
@@ -187,6 +191,8 @@ pub fn extract_fptn_configs(spec: &hiawan_core::model::Spec) -> Vec<FptnPluginCo
             route_id: next_route_id,
             sni,
             preferred_server,
+            connection_strategy: output.connection_strategy.clone().unwrap_or_default(),
+            tunnel_lifetime: output.tunnel_lifetime.clone().unwrap_or_default(),
             enable_split_tunnel,
             split_tunnel_mode,
             split_tunnel_domains_file,
