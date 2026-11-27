@@ -49,7 +49,7 @@ if [ -n "$RUST_TARGET" ]; then
     export PATH
     rustup target add "$RUST_TARGET"
     RUSTFLAGS="-D warnings" cargo zigbuild --release --target "$RUST_TARGET" \
-        -p hiawan-steerd -p hiawan-ctl -p hiawan-masque \
+        -p hiawan-steerd -p hiawan-ctl -p hiawan-masque -p hiawan-box-connector \
         -p hiawan-plugin-dnsd -p hiawan-plugin-fptn -p hiawan-plugin-box -p hiawan-plugin-awg --bins
     export HIAWAN_SRC="$REPO"
 fi

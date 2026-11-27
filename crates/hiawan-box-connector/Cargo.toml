@@ -1,0 +1,18 @@
+[package]
+name = "hiawan-box-connector"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Thin offline sing-box -> hiawan spec connector (not part of the kernel)"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "hiawan-box-connector"
+path = "src/main.rs"
+
+[dependencies]
+hiawan-core = { path = "../hiawan-core", version = "0.1.0" }
+serde_json = "1"

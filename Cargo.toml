@@ -6,6 +6,7 @@ members = [
   "crates/hiawan-ctl",
   "crates/hiawan-masque",
   "crates/hiawan-plugin-sdk",
+  "crates/hiawan-box-connector",
   "plugins/plugin-dnsd",
   "plugins/plugin-fptn",
   "plugins/plugin-box",

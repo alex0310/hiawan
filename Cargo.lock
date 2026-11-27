@@ -298,6 +298,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hiawan-box-connector"
+version = "0.1.0"
+dependencies = [
+ "hiawan-core",
+ "serde_json",
+]
+
+[[package]]
 name = "hiawan-core"
 version = "0.1.0"
 dependencies = [
