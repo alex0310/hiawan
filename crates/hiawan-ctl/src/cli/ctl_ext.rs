@@ -1,8 +1,10 @@
 //! Разбор ctl-команд §6 ТЗ, вынесенный из `cli.rs` по лимиту 500 строк.
 
 use super::{Args, CliError, Command};
+use alloc::format;
+use alloc::string::ToString;
 
-fn num<T: std::str::FromStr>(s: &str) -> Result<T, CliError> {
+fn num<T: core::str::FromStr>(s: &str) -> Result<T, CliError> {
     s.parse::<T>()
         .map_err(|_| CliError::BadNumber(s.to_string()))
 }

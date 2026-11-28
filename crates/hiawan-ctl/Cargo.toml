@@ -10,6 +10,15 @@ autobins = false
 [[bin]]
 name = "hiawan-ctl"
 path = "src/bin/hiawan-ctl.rs"
+# CLI использует сокеты/файлы/curl — без std-io собирается только lib.
+required-features = ["std-io"]
+
+[features]
+# I/O-модули (upstream/warp) требуют std и ring/rustls. По умолчанию включены,
+# чтобы рабочий CLI не изменился; проверка `--no-default-features` собирает
+# pure-часть библиотеки как `#![no_std] + alloc` (§1/§3 ТЗ).
+default = ["std-io"]
+std-io = []
 
 [dependencies]
 hiawan-core = { path = "../hiawan-core", version = "0.1.0" }

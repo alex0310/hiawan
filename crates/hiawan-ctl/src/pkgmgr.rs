@@ -2,6 +2,9 @@
 //! 25.12 = `apk`, 24.10 = `opkg`. Прямых вызовов `opkg` в коде нет:
 //! все команды формируются через `PkgManager` в единой точке.
 
+use alloc::format;
+use alloc::string::String;
+#[cfg(any(test, feature = "std-io"))]
 use std::path::Path;
 
 pub const APK_BINARY: &str = "/usr/bin/apk";
@@ -25,6 +28,7 @@ impl PkgManager {
         }
     }
 
+    #[cfg(any(test, feature = "std-io"))]
     pub fn detect_runtime() -> Option<PkgManager> {
         PkgManager::detect_from_paths(
             Path::new(APK_BINARY).exists(),
@@ -46,23 +50,23 @@ impl PkgManager {
     /// Унифицированная проверка установленной зависимости.
     pub fn check_installed_cmd(&self, pkg: &str) -> String {
         match self {
-            PkgManager::Apk => std::format!("apk info -e {}", pkg),
-            PkgManager::Opkg => std::format!("opkg list-installed | grep -q \"^{} \"", pkg),
+            PkgManager::Apk => format!("apk info -e {}", pkg),
+            PkgManager::Opkg => format!("opkg list-installed | grep -q \"^{} \"", pkg),
         }
     }
 
     pub fn install_cmd(&self, pkg: &str) -> String {
         match self {
-            PkgManager::Apk => std::format!("apk add --allow-untrusted {}", pkg),
-            PkgManager::Opkg => std::format!("opkg install {}", pkg),
+            PkgManager::Apk => format!("apk add --allow-untrusted {}", pkg),
+            PkgManager::Opkg => format!("opkg install {}", pkg),
         }
     }
 
     /// Команда установки локального пакета (используется `install.sh`).
     pub fn install_local_cmd(&self, path: &str) -> String {
         match self {
-            PkgManager::Apk => std::format!("apk add --allow-untrusted {}", path),
-            PkgManager::Opkg => std::format!("opkg install {}", path),
+            PkgManager::Apk => format!("apk add --allow-untrusted {}", path),
+            PkgManager::Opkg => format!("opkg install {}", path),
         }
     }
 

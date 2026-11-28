@@ -3,6 +3,10 @@
 //! Вся работа с файлами остаётся в `bin/glue.rs`; здесь только проверка прав,
 //! сборка секции `outputs.<name>` и безопасное для логов резюме (без ключей).
 
+use alloc::format;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
 use hiawan_core::awg_conf::{parse, render, AwgConf, ConfError};
 use hiawan_core::spec::valid_iface_name;
 use serde_json::{json, Value};

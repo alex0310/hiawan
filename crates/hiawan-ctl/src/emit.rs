@@ -1,6 +1,10 @@
 //! Обёртки `hiawan-ctl` над генератором `hiawan-core::rules`.
 //! CLI печатает готовый текст, не вызывая `nft`/`ip` напрямую.
 
+use alloc::format;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
 use hiawan_core::rules;
 
 pub fn emit_nft() -> String {
@@ -26,7 +30,7 @@ pub fn emit_dnsmasq_nftset(domains: &[&str], family: u8, table: &str, set: &str)
 /// `hiawan-ctl logs` → JSON-RPC `get_logs` к ring-buffer в `steerd`.
 /// Уровень: 0 = ERROR, 1 = WARN, 2 = INFO, 3 = DEBUG.
 pub fn render_get_logs_request(min_level: u8, limit: usize) -> String {
-    std::format!(
+    format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"get_logs\",\"params\":{{\"min_level\":{},\"limit\":{}}}}}",
         min_level,
         limit
@@ -68,7 +72,7 @@ pub fn render_tunnel_request(action: crate::cli::TunnelAction) -> String {
         crate::cli::TunnelAction::Down => "warp.down",
         crate::cli::TunnelAction::Status => "status",
     };
-    std::format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"{method}\"}}")
+    format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"{method}\"}}")
 }
 
 #[cfg(test)]

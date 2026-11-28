@@ -1,6 +1,8 @@
 //! Рендеринг команд внешнего HTTP-клиента (curl) и разбор ответа.
 
-use std::string::{String, ToString};
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec;
 
 /// Одинарные кавычки для `sh -c`: тело JSON и URL не должны интерпретироваться.
 pub fn shell_quote(s: &str) -> String {

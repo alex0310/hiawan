@@ -1,11 +1,14 @@
 //! Чистые форматтеры отчётов и разбор EMU-лога (вынесены из `cli.rs`).
 
 use super::{CliError, UART_LOG};
-use std::string::String;
-use std::vec::Vec;
+use alloc::string::String;
+use alloc::string::ToString;
+#[cfg(any(test, feature = "std-io"))]
+use alloc::vec::Vec;
 
 /// Команды снятия туннеля WARP: делегируем в `warp::render_warp_down_commands`,
 /// чтобы не дублировать логику очистки nft/ip rule/ключа.
+#[cfg(any(test, feature = "std-io"))]
 pub fn render_warp_down_commands() -> Vec<String> {
     crate::warp::render_warp_down_commands(None)
 }

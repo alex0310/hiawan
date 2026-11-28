@@ -1,7 +1,8 @@
 //! Разбор `/etc/openwrt_release` и выбор формата пакета (§22 ТЗ).
 //! `DISTRIB_RELEASE` и `DISTRIB_ARCH` читаются как пары `KEY='value'`.
 
-use std::string::{String, ToString};
+use alloc::format;
+use alloc::string::{String, ToString};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseInfo {
@@ -16,8 +17,8 @@ pub enum ReleaseError {
     BadRelease,
 }
 
-impl std::fmt::Display for ReleaseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for ReleaseError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             ReleaseError::MissingRelease => write!(f, "нет DISTRIB_RELEASE"),
             ReleaseError::MissingArch => write!(f, "нет DISTRIB_ARCH"),
@@ -89,7 +90,7 @@ impl ReleaseInfo {
         }
     }
     pub fn package_name(&self, name: &str, version: &str) -> String {
-        std::format!(
+        format!(
             "{}_{}_{}.{}",
             name,
             version,

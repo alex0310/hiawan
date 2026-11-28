@@ -3,9 +3,10 @@
 //! Никаких syscalls, файлов и процессов — всё это остаётся в `bin/hiawan-ctl.rs`.
 
 use crate::awg_import;
-use std::fmt;
-use std::string::{String, ToString};
-use std::vec::Vec;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::fmt;
 
 pub const DEFAULT_CTL_SOCKET: &str = "/run/hiawan/ctl.sock";
 pub const DEFAULT_WARP_PROFILE: &str = "/etc/hiawan/warp.json";
@@ -217,9 +218,9 @@ impl fmt::Display for CliError {
     }
 }
 
-impl std::error::Error for CliError {}
+impl core::error::Error for CliError {}
 
-fn num<T: std::str::FromStr>(s: &str) -> Result<T, CliError> {
+fn num<T: core::str::FromStr>(s: &str) -> Result<T, CliError> {
     s.parse::<T>()
         .map_err(|_| CliError::BadNumber(s.to_string()))
 }

@@ -3,7 +3,7 @@
 //! Некорректный раздел означает «не трогать MASQUE» — plugin-apply не срываем.
 
 use crate::cli::DEFAULT_MASQUE_PROFILE;
-use std::string::{String, ToString};
+use alloc::string::{String, ToString};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MasqueSpec {

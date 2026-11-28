@@ -1,6 +1,9 @@
 //! Небольшой читатель флагов CLI: флаги можно задавать в любом порядке.
 
 use super::CliError;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 
 pub(crate) struct Args {
     items: Vec<String>,
@@ -36,7 +39,7 @@ impl Args {
         }
     }
     pub(crate) fn tail(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.items)
+        core::mem::take(&mut self.items)
     }
     pub(crate) fn finish(&self, command: &str) -> Result<(), CliError> {
         if self.items.is_empty() {
