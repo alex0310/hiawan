@@ -3,7 +3,6 @@
 use crate::config::{DnsdConfig, Upstream};
 use crate::dns_wire;
 use hiawan_plugin_sdk::json;
-use hiawan_plugin_sdk::signal;
 use hiawan_plugin_sdk::uds::UdsNdjsonClient;
 use std::cell::RefCell;
 use std::io;
@@ -207,10 +206,10 @@ pub fn bind_any_for(addr: SocketAddr) -> SocketAddr {
 }
 
 /// Главный цикл forwarder. Возвращает 0 при graceful shutdown.
-pub fn run_loop(fwd: &Forwarder, sock: &UdpSocket) -> io::Result<()> {
+pub fn run_loop(fwd: &Forwarder, sock: &UdpSocket, shutdown: &dyn Fn() -> bool) -> io::Result<()> {
     let mut buf = [0u8; dns_wire::MAX_DNS_UDP];
     let mut dns_client = UdsNdjsonClient::new(fwd.dns_sock_path.clone());
-    while !signal::shutdown_requested() {
+    while !shutdown() {
         match sock.recv_from(&mut buf) {
             Ok((n, src)) => {
                 let _ = fwd.handle_query(sock, &buf[..n], src, &mut dns_client);
@@ -232,6 +231,7 @@ pub fn run_loop(fwd: &Forwarder, sock: &UdpSocket) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::config::DnsdConfig;
+    use hiawan_plugin_sdk::signal;
     use std::net::UdpSocket as StdUdp;
     use std::sync::Mutex;
     use std::thread;
@@ -411,7 +411,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(80));
             signal::request_shutdown();
         });
-        run_loop(&fwd, &sock).unwrap();
+        run_loop(&fwd, &sock, &signal::shutdown_requested).unwrap();
         let _ = h.join();
         signal::reset_shutdown_flag();
     }
