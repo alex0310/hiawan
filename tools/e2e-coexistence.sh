@@ -50,16 +50,13 @@ DM_OLD=''
 DMP_OLD=''
 FAILED=0
 
-say() { printf '%s\n' "$*"; }
-fail() { say "FAIL: $*"; FAILED=1; }
-ok() { say "OK: $*"; }
+# Общие say/ok/fail/need — в e2e-common.sh; локальные врапперы сохраняют API.
+. "$(dirname "$0")/e2e-common.sh"
+say() { e2e_say "$@"; }
+fail() { e2e_fail "$@"; }
+ok() { e2e_ok "$@"; }
 
-need() {
-    command -v "$1" >/dev/null 2>&1 || {
-        say "FAIL: не найдена утилита '$1'"
-        exit 1
-    }
-}
+need() { e2e_need "$@"; }
 
 metric() {
     # $1 — имя метрики. Сразу после apply ctl/metrics могут не ответить:

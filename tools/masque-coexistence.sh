@@ -59,16 +59,13 @@ ROUTE_ADDED=0
 PID=
 FAILED=0
 
-say() { printf '%s\n' "$*"; }
-ok() { say "OK: $*"; }
-fail() { say "FAIL: $*"; FAILED=1; }
+# Общие say/ok/fail/need — в e2e-common.sh; локальные врапперы сохраняют API.
+. "$(dirname "$0")/e2e-common.sh"
+say() { e2e_say "$@"; }
+ok() { e2e_ok "$@"; }
+fail() { e2e_fail "$@"; }
 
-need() {
-    command -v "$1" >/dev/null 2>&1 || {
-        say "FAIL: не найдена утилита '$1'"
-        exit 1
-    }
-}
+need() { e2e_need "$@"; }
 
 save_state() {
     Z2_INSTALLED=0
