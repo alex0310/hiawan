@@ -4,10 +4,10 @@
 //! Legacy `"ED"` (pure Ed25519) отвергается явно.
 
 use crate::error::VerifyError;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use std::string::{String, ToString};
-use std::vec::Vec;
 
 pub const ALG_ED: [u8; 2] = *b"Ed";
 pub const ALG_ED_LEGACY: [u8; 2] = *b"ED";
@@ -405,7 +405,7 @@ mod tests {
                 .iter()
                 .map(|b| if b.is_ascii() { *b } else { b'?' })
                 .collect();
-            let text = std::str::from_utf8(&ascii).unwrap_or("");
+            let text = core::str::from_utf8(&ascii).unwrap_or("");
             let _ = parse_signature_file(text);
             let _ = parse_trusted_comment(text);
         }

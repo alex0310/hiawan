@@ -31,8 +31,10 @@ jobs:
         run: |
           ./tools/check-file-size.sh
           ./tools/check-no-ignored-tests.sh
-      - name: no_std ctl core
-        run: ./tools/check-nostd-ctl.sh
+      - name: no_std ctl/steerd cores
+        run: |
+          ./tools/check-nostd-ctl.sh
+          ./tools/check-nostd-steerd.sh
       - name: Unit tests (no warnings)
         run: RUSTFLAGS="-D warnings" cargo test --workspace
       - name: Coverage gates (100% functions + 85% lines for hiawan-core)

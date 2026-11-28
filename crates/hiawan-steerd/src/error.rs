@@ -1,6 +1,7 @@
 //! Единый тип ошибок верификации артефактов (§20 ТЗ).
 //! Все варианты обязаны иметь понятный текст — отказы логируются в `steerd`.
 
+use alloc::string::String;
 use core::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,7 +82,7 @@ impl fmt::Display for VerifyError {
     }
 }
 
-impl std::error::Error for VerifyError {}
+impl core::error::Error for VerifyError {}
 
 #[cfg(test)]
 mod tests {

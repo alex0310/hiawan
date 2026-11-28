@@ -7,12 +7,13 @@
 
 use crate::minisig::global_signature_message;
 use crate::minisig::ArtifactType;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use core::fmt;
 use ed25519_dalek::{Signer, SigningKey};
-use std::fmt;
-use std::string::String;
-use std::vec::Vec;
 
 pub const SEED_HEX_LEN: usize = 64;
 pub const KEY_ID_HEX_LEN: usize = 16;
@@ -34,7 +35,7 @@ impl fmt::Display for SignError {
     }
 }
 
-impl std::error::Error for SignError {}
+impl core::error::Error for SignError {}
 
 fn decode_hex_exact(text: &str, bytes: usize) -> Result<Vec<u8>, SignError> {
     let text = text.trim();
@@ -89,7 +90,7 @@ pub fn public_key_file(seed: &[u8; 32], key_id: &[u8; 8]) -> String {
     raw.extend_from_slice(b"Ed");
     raw.extend_from_slice(key_id);
     raw.extend_from_slice(&SigningKey::from_bytes(seed).verifying_key().to_bytes());
-    std::format!(
+    format!(
         "untrusted comment: hiawan release public key\n{}\n",
         STANDARD.encode(raw)
     )
@@ -111,9 +112,9 @@ pub fn sign_bytes(
             return Err(SignError::BadVersion);
         }
     }
-    let mut comment = std::format!("timestamp:{timestamp} type:{}", artifact_type.as_str());
+    let mut comment = format!("timestamp:{timestamp} type:{}", artifact_type.as_str());
     if let Some(v) = min_ver {
-        comment.push_str(&std::format!(" min_ver:{v}"));
+        comment.push_str(&format!(" min_ver:{v}"));
     }
     comment.push_str(" hashed");
 
@@ -127,7 +128,7 @@ pub fn sign_bytes(
     let global = sk
         .sign(&global_signature_message(&sig, &comment))
         .to_bytes();
-    Ok(std::format!(
+    Ok(format!(
         "untrusted comment: hiawan release signer\n{}\ntrusted comment: {}\n{}\n",
         STANDARD.encode(raw),
         comment,

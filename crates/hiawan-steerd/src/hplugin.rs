@@ -2,8 +2,8 @@
 //! Одна ответственность: безопасный разбор контейнера и лимит распакованных
 //! байт. Подпись/SHA256 бандла проверяются отдельно в `catalog.rs`.
 
-use std::fmt;
-use std::vec::Vec;
+use alloc::vec::Vec;
+use core::fmt;
 
 pub const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 pub const DEFLATE_METHOD: u8 = 8;
@@ -40,7 +40,7 @@ impl fmt::Display for HpluginError {
     }
 }
 
-impl std::error::Error for HpluginError {}
+impl core::error::Error for HpluginError {}
 
 /// CRC32 (IEEE) для проверки gzip-трейлера; без таблиц и внешних зависимостей.
 pub fn crc32(bytes: &[u8]) -> u32 {

@@ -4,10 +4,10 @@
 //! `/run/hiawan/plugins/awg/config.json` (0600) без потерь — иначе importer
 //! сохранит `I1`/`HeaderProtectionKey` в спеке, но плагин их не увидит.
 
+use alloc::string::String;
+use alloc::vec::Vec;
 use hiawan_core::model::{Output, OutputKind, Spec};
 use serde::Serialize;
-use std::string::String;
-use std::vec::Vec;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AwgPluginConfig {

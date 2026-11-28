@@ -5,6 +5,8 @@
 //! rtnetlink и супервизор плагинов согласуются компенсационным откатом
 //! (`snapshot.restore` / `rollback`) — одной общей транзакции нет.
 
+use alloc::string::String;
+use alloc::vec::Vec;
 use hiawan_core::plan::{CompilePlan, PlanAction};
 use hiawan_core::rules;
 

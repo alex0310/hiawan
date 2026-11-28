@@ -10,10 +10,12 @@ autobins = false
 [[bin]]
 name = "hiawan-steerd"
 path = "src/bin/hiawan-steerd.rs"
+required-features = ["std-io"]
 
 [[bin]]
 name = "hiawan-sign"
 path = "src/bin/hiawan-sign.rs"
+required-features = ["std-io"]
 
 [dependencies]
 hiawan-core = { path = "../hiawan-core", version = "0.1.0" }
@@ -29,6 +31,9 @@ serde_json = "1"
 sha2 = "0.10"
 
 [features]
-default = []
+# p7: pure-часть библиотеки собирается как no_std + alloc; демон и I/O-модули
+# требуют std. По умолчанию фича включена — рабочие бинарники не меняются.
+default = ["std-io"]
+std-io = []
 # Hardened-релиз: внешние .pub-ключи полностью запрещены.
 strict-embedded-keys-only = []

@@ -2,9 +2,9 @@
 //!ключи/токены: только путь к приватному профилю из `/etc/hiawan/spec.json`.
 
 use crate::control::WarpStatusView;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 use hiawan_core::spec;
-use std::string::{String, ToString};
-use std::vec::Vec;
 
 pub const DEFAULT_WARP_PROFILE: &str = "/etc/hiawan/warp.json";
 
