@@ -8,6 +8,8 @@ struct MockStream {
     pos: usize,
     written: Vec<u8>,
     fail_write: bool,
+    chunk: usize,
+    read_err: Option<io::ErrorKind>,
 }
 
 impl MockStream {
@@ -17,6 +19,8 @@ impl MockStream {
             pos: 0,
             written: Vec::new(),
             fail_write: false,
+            chunk: 0,
+            read_err: None,
         }
     }
 
@@ -26,17 +30,39 @@ impl MockStream {
             pos: 0,
             written: Vec::new(),
             fail_write: true,
+            chunk: 0,
+            read_err: None,
         }
+    }
+
+    fn with_chunk(input: Vec<u8>, chunk: usize) -> Self {
+        let mut s = Self::with_input(input);
+        s.chunk = chunk;
+        s
+    }
+
+    fn with_read_err(kind: io::ErrorKind) -> Self {
+        let mut s = Self::with_input(Vec::new());
+        s.read_err = Some(kind);
+        s
     }
 }
 
 impl Read for MockStream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(kind) = self.read_err.take() {
+            return Err(io::Error::new(kind, "mock read failure"));
+        }
         let rest = &self.input[self.pos..];
         if rest.is_empty() {
             return Ok(0);
         }
-        let n = rest.len().min(buf.len());
+        let limit = if self.chunk == 0 {
+            buf.len()
+        } else {
+            self.chunk
+        };
+        let n = rest.len().min(buf.len()).min(limit);
         buf[..n].copy_from_slice(&rest[..n]);
         self.pos += n;
         Ok(n)
@@ -183,4 +209,139 @@ fn read_full_reports_short_input() {
     let mut stream = MockStream::with_input(vec![1, 2, 3, 4]);
     assert!(read_full(&mut stream, &mut buf).is_ok());
     assert_eq!(buf, [1, 2, 3, 4]);
+}
+
+fn dns_response_with_rcode(rcode: u8) -> Vec<u8> {
+    let mut response = build_query("example.com", 1).unwrap();
+    response[2] |= 0x80;
+    response[3] |= rcode;
+    response
+}
+
+fn framed(body: Vec<u8>) -> Vec<u8> {
+    let len = (body.len() as u16).to_be_bytes();
+    let mut framed = len.to_vec();
+    framed.extend_from_slice(&body);
+    framed
+}
+
+fn http(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
+    let mut out = format!("HTTP/1.1 {status}\r\n{headers}\r\n\r\n").into_bytes();
+    out.extend_from_slice(body);
+    out
+}
+
+fn connector_for(
+    data: Vec<u8>,
+    chunk: usize,
+) -> impl Fn(SocketAddr, &str, Duration) -> io::Result<Box<dyn IoStream>> {
+    move |_, _, _| Ok(Box::new(MockStream::with_chunk(data.clone(), chunk)))
+}
+
+fn failing_read(
+    kind: io::ErrorKind,
+) -> impl Fn(SocketAddr, &str, Duration) -> io::Result<Box<dyn IoStream>> {
+    move |_, _, _| Ok(Box::new(MockStream::with_read_err(kind)))
+}
+
+#[test]
+fn unsupported_protocol_and_nonzero_rcode_are_reported() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let timeout = Duration::from_millis(10);
+
+    let mut unsupported = spec("dot");
+    unsupported.protocol = "udp".into();
+    let err = probe_candidate_with(&unsupported, ip, timeout, connect_dot).unwrap_err();
+    assert_eq!(err.stage, "dns");
+    assert!(err.detail.contains("unsupported protocol"));
+
+    let err = probe_candidate_with(
+        &spec("dot"),
+        ip,
+        timeout,
+        connector_for(framed(dns_response_with_rcode(3)), 0),
+    )
+    .unwrap_err();
+    assert_eq!(err.stage, "dns");
+    assert!(err.detail.contains("RCODE=3"));
+}
+
+#[test]
+fn dot_covers_empty_response_partial_reads_and_eof() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let timeout = Duration::from_millis(10);
+
+    let err =
+        probe_candidate_with(&spec("dot"), ip, timeout, connector_for(vec![0, 0], 0)).unwrap_err();
+    assert!(err.detail.contains("empty dot response"));
+
+    let ok = probe_candidate_with(
+        &spec("dot"),
+        ip,
+        timeout,
+        connector_for(framed(dns_response()), 1),
+    )
+    .unwrap();
+    assert_eq!(ok.ip, ip);
+
+    let err = probe_candidate_with(
+        &spec("dot"),
+        ip,
+        timeout,
+        connector_for(vec![0, 5, 1, 2], 1),
+    )
+    .unwrap_err();
+    assert!(err.detail.contains("eof") || err.detail.contains("parse"));
+}
+
+#[test]
+fn doh_covers_status_length_and_read_error_paths() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let timeout = Duration::from_millis(10);
+
+    let big = vec![0u8; 70_000];
+    let err = probe_candidate_with(&spec("doh"), ip, timeout, connector_for(big, 0)).unwrap_err();
+    assert!(err.detail.contains("response too large"));
+
+    let forbidden = http("403 Forbidden", "Content-Length: 0", b"");
+    let err =
+        probe_candidate_with(&spec("doh"), ip, timeout, connector_for(forbidden, 0)).unwrap_err();
+    assert!(err.detail.contains("http status"), "detail={}", err.detail);
+
+    let short = http("200 OK", "Content-Length: 100", b"ABCD");
+    let err = probe_candidate_with(&spec("doh"), ip, timeout, connector_for(short, 0)).unwrap_err();
+    assert!(err.detail.contains("short body"));
+
+    let no_len = http(
+        "200 OK",
+        "Content-Type: application/dns-message",
+        &dns_response(),
+    );
+    let ok = probe_candidate_with(&spec("doh"), ip, timeout, connector_for(no_len, 3)).unwrap();
+    assert_eq!(ok.ip, ip);
+
+    let err = probe_candidate_with(
+        &spec("doh"),
+        ip,
+        timeout,
+        failing_read(io::ErrorKind::WouldBlock),
+    )
+    .unwrap_err();
+    assert!(err.detail.contains("no http header end"));
+
+    let err = probe_candidate_with(
+        &spec("doh"),
+        ip,
+        timeout,
+        failing_read(io::ErrorKind::ConnectionReset),
+    )
+    .unwrap_err();
+    assert!(err.detail.contains("mock read failure"));
+}
+
+#[test]
+fn read_full_propagates_read_errors() {
+    let mut stream = MockStream::with_read_err(io::ErrorKind::ConnectionReset);
+    let mut buf = [0u8; 2];
+    assert!(read_full(&mut stream, &mut buf).is_err());
 }

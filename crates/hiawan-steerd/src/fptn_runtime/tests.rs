@@ -347,3 +347,102 @@ fn runtime_error_state_cleans_phase() {
     assert!(rt.tun.is_none());
     let _ = std::fs::remove_file(&p);
 }
+
+#[test]
+fn handle_event_covers_diagnostic_events_and_state_transitions() {
+    let p = tmp_sock("events2");
+    let mut rt = FptnRuntime::new(p.clone());
+    rt.configure(Some(cfg()));
+    rt.pending_start_id = Some(7);
+    let mut net = test_pair();
+
+    // Несовпавший id не должен менять фазу.
+    rt.handle_event(
+        FptnEvent::StartOk {
+            id: 8,
+            result: start_result(),
+        },
+        &mut net,
+        1000,
+        &mut log,
+    );
+    assert_eq!(rt.pending_start_id, Some(7));
+
+    rt.handle_event(
+        FptnEvent::State(FptnStateNotif {
+            state: "connected".into(),
+            tun: Some("tun-new".into()),
+            ipv4: None,
+            ipv6: Some("fd00::1".into()),
+            reason: None,
+        }),
+        &mut net,
+        1000,
+        &mut log,
+    );
+    assert_eq!(rt.phase, FptnPhase::Running);
+    assert_eq!(rt.tun.as_deref(), Some("tun-new"));
+    assert!(rt.has_ipv6);
+
+    for state in ["reconnecting", "unknown"] {
+        rt.handle_event(
+            FptnEvent::State(FptnStateNotif {
+                state: state.into(),
+                tun: None,
+                ipv4: None,
+                ipv6: None,
+                reason: None,
+            }),
+            &mut net,
+            1000,
+            &mut log,
+        );
+    }
+    rt.handle_event(
+        FptnEvent::State(FptnStateNotif {
+            state: "error".into(),
+            tun: None,
+            ipv4: None,
+            ipv6: None,
+            reason: Some("probe failed".into()),
+        }),
+        &mut net,
+        2000,
+        &mut log,
+    );
+    assert_eq!(rt.phase, FptnPhase::Failed);
+    assert_eq!(rt.next_connect_ms, 3000);
+
+    rt.handle_event(
+        FptnEvent::CheckOk {
+            id: 1,
+            servers: 2,
+            endpoints: 3,
+            version: 1,
+        },
+        &mut net,
+        2000,
+        &mut log,
+    );
+    assert!(rt.last_check_ok);
+    rt.handle_event(
+        FptnEvent::ProbeOk { id: 2, rtt_ms: 42 },
+        &mut net,
+        2000,
+        &mut log,
+    );
+    assert_eq!(rt.last_probe_rtt_ms, 42);
+    rt.handle_event(
+        FptnEvent::DomainsOk {
+            id: 3,
+            domains: vec!["a".into(), "b".into()],
+        },
+        &mut net,
+        2000,
+        &mut log,
+    );
+    assert_eq!(rt.domains_count, 2);
+    let _ = std::fs::remove_file(&p);
+}
+
+mod extra;

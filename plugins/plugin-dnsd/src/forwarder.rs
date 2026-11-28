@@ -268,6 +268,34 @@ mod tests {
     }
 
     #[test]
+    fn forward_upstream_dispatches_dot_and_doh_variants() {
+        use crate::config::Upstream;
+
+        let addr: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        for upstream in [
+            Upstream::Dot {
+                addr,
+                sni: "localhost".into(),
+            },
+            Upstream::Doh {
+                addr,
+                host: "example.com".into(),
+                path: "/dns-query".into(),
+                sni: "localhost".into(),
+            },
+        ] {
+            let cfg = DnsdConfig {
+                listen: "127.0.0.1:0".parse().unwrap(),
+                upstreams: vec![upstream],
+                fakeip: None,
+            };
+            let fwd = Forwarder::new(cfg, "/tmp/no-such-dns.sock".into());
+            // Нет сервера: ветви选择 dispatch достигаются, ошибка ожидаема.
+            let _ = fwd.forward_upstream(&[0u8; 12]);
+        }
+    }
+
+    #[test]
     fn bind_any_for_family() {
         let v4: SocketAddr = "1.2.3.4:53".parse().unwrap();
         let v6: SocketAddr = "[::1]:53".parse().unwrap();

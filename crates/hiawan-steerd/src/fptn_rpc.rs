@@ -155,6 +155,12 @@ impl FptnRpcClient {
         self.connected = connected;
     }
 
+    /// Подмена состояния незавершённого connect для тестов finish_connect.
+    #[cfg(test)]
+    pub(crate) fn set_connecting_for_test(&mut self, connecting: bool) {
+        self.connecting = connecting;
+    }
+
     pub fn wants_write(&self) -> bool {
         !self.write_buf.is_empty()
     }

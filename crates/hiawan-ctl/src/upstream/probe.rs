@@ -20,8 +20,6 @@ static TLS_CFG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
 trait IoStream: Read + Write {}
 impl<T: Read + Write> IoStream for T {}
 
-type Connector = fn(SocketAddr, &str, Duration) -> io::Result<Box<dyn IoStream>>;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeOk {
     pub ip: IpAddr,
@@ -47,7 +45,7 @@ fn probe_candidate_with(
     spec: &UpstreamSpec,
     ip: IpAddr,
     timeout: Duration,
-    connect: Connector,
+    connect: impl Fn(SocketAddr, &str, Duration) -> io::Result<Box<dyn IoStream>>,
 ) -> Result<ProbeOk, ProbeErr> {
     let start = std::time::Instant::now();
     let addr = SocketAddr::new(ip, spec.port);

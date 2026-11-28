@@ -1,5 +1,5 @@
 use super::*;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
@@ -312,4 +312,133 @@ fn test_backend_notification_polls() {
     let mut b = TestBackend { started: false };
     assert!(b.poll_state().is_none());
     assert!(b.poll_stats().is_none());
+}
+
+#[test]
+fn handle_line_covers_parse_dispatch_and_parameter_errors() {
+    let path = tmp("line-errors");
+    let mut srv =
+        RpcServer::bind_with_backend(&path, Box::new(TestBackend { started: false })).unwrap();
+    let req = |id: u64, method: &str, params: &str| {
+        format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"{method}\",\"params\":{params}}}")
+    };
+    assert!(srv.handle_line("not json").unwrap().contains("-32700"));
+    assert!(srv.handle_line("{}").unwrap().contains("-32600"));
+    assert!(srv
+        .handle_line(&req(1, "fptn.start", "{}"))
+        .unwrap()
+        .contains("-32000"));
+    assert!(srv
+        .handle_line(&req(2, "fptn.check", "{}"))
+        .unwrap()
+        .contains("\"error\""));
+    assert!(srv
+        .handle_line(&req(3, "fptn.probe", "{}"))
+        .unwrap()
+        .contains("-32602"));
+    assert!(srv
+        .handle_line(&req(4, "fptn.domains", "{\"path\":\"/no/such/file\"}"))
+        .unwrap()
+        .contains("-32000"));
+    assert!(srv
+        .handle_line(&req(5, "fptn.unknown", "{}"))
+        .unwrap()
+        .contains("-32601"));
+    drop(srv);
+    let _ = std::fs::remove_file(&path);
+}
+
+struct NotifyingBackend;
+
+impl FptnBackend for NotifyingBackend {
+    fn start(&mut self, _: StartParams) -> Result<StartResult, String> {
+        Err("not implemented".into())
+    }
+    fn stop(&mut self) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn status(&mut self) -> StatusResult {
+        StatusResult {
+            state: "connected".into(),
+            tun: None,
+            ipv4: None,
+            ipv6: None,
+            peer: None,
+            rx_bytes: 0,
+            tx_bytes: 0,
+            uptime_sec: 0,
+        }
+    }
+    fn poll_state(&mut self) -> Option<StateNotif> {
+        Some(StateNotif {
+            state: "connected".into(),
+            tun: Some("tun-fptn0".into()),
+            ipv4: None,
+            ipv6: None,
+            reason: None,
+        })
+    }
+    fn poll_stats(&mut self) -> Option<StatsNotif> {
+        Some(StatsNotif {
+            rx_bytes: 11,
+            tx_bytes: 22,
+        })
+    }
+}
+
+#[test]
+fn emit_notifications_sends_state_and_stats_and_clears_failed_conn() {
+    let path = tmp("notifications");
+    let mut srv = RpcServer::bind_with_backend(&path, Box::new(NotifyingBackend)).unwrap();
+    srv.last_stats = Instant::now() - Duration::from_secs(6);
+
+    // Без соединения обе ветви просто проверяют наличие conn.
+    srv.emit_notifications(&mut None);
+    srv.last_stats = Instant::now() - Duration::from_secs(6);
+
+    let client = UnixStream::connect(&path).unwrap();
+    let mut conn = Some(srv.srv.accept().unwrap());
+    srv.emit_notifications(&mut conn);
+    assert!(conn.is_some());
+    let peer = client.try_clone().unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut reader = BufReader::new(peer);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert!(line.contains("connected"), "{line}");
+    line.clear();
+    reader.read_line(&mut line).unwrap();
+    assert!(line.contains("rx_bytes"), "{line}");
+
+    // Закрытый peer: send_line падает, соединение сбрасывается.
+    drop(reader);
+    let dying = UnixStream::connect(&path).unwrap();
+    let mut dead = Some(srv.srv.accept().unwrap());
+    drop(dying);
+    srv.emit_notifications(&mut dead);
+    assert!(dead.is_none());
+    drop(srv);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn run_closes_connection_on_eof_and_read_timeout() {
+    let path = tmp("eof");
+    let mut srv =
+        RpcServer::bind_with_backend(&path, Box::new(TestBackend { started: false })).unwrap();
+    let stop = srv.stop_handle();
+    let h = thread::spawn(move || srv.run().unwrap());
+    for _ in 0..50 {
+        if std::path::Path::new(&path).exists() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let c = UnixStream::connect(&path).unwrap();
+    thread::sleep(Duration::from_millis(350)); // read timeout -> WouldBlock/TimedOut
+    drop(c);
+    thread::sleep(Duration::from_millis(350)); // EOF -> conn=None
+    stop.store(true, Ordering::Relaxed);
+    h.join().unwrap();
+    let _ = std::fs::remove_file(&path);
 }
