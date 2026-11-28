@@ -260,6 +260,39 @@ mod tests {
     }
 
     #[test]
+    fn parse_uri_covers_all_schemes_and_host_port_branches() {
+        let dot = parse_uri("dot://dns.example#decoy.example", &opts()).unwrap();
+        assert_eq!(dot.protocol, "dot");
+        assert_eq!(dot.port, 853);
+        assert_eq!(dot.sni.as_deref(), Some("decoy.example"));
+
+        let doh = parse_uri("doh://dns.example/dns-query", &opts()).unwrap();
+        assert_eq!(doh.protocol, "doh");
+        assert_eq!(doh.port, 443);
+        assert_eq!(doh.path.as_deref(), Some("/dns-query"));
+
+        let udp = parse_uri("udp://dns.example:5353", &opts()).unwrap();
+        assert_eq!(udp.protocol, "udp");
+        assert_eq!(udp.port, 5353);
+
+        let bare = parse_uri("dns.example:5353", &opts()).unwrap();
+        assert_eq!(bare.address, "dns.example");
+        assert_eq!(bare.port, 5353);
+
+        let hostname = parse_uri("dns.example", &opts()).unwrap();
+        assert_eq!(hostname.sni.as_deref(), Some("dns.example"));
+        assert_eq!(hostname.origin_url.as_deref(), Some("dns.example"));
+
+        let v6 = parse_uri("[::1]", &opts()).unwrap();
+        assert_eq!(v6.address, "::1");
+        assert_eq!(v6.port, 53);
+
+        for bad in ["dot://", "https://", "tls://", "[::1", "[::1]x", "x:bad"] {
+            assert!(parse_uri(bad, &opts()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn to_json_has_origin_url() {
         let u = parse_uri("https://cf.dns-ai.ru/dns-query", &opts()).unwrap();
         let v = u.to_json();

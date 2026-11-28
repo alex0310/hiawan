@@ -291,6 +291,40 @@ mod tests {
     }
 
     #[test]
+    fn read_lines_and_send_line_cover_size_and_io_errors() {
+        let p = tmp("errors");
+        let srv = UdsNdjsonServer::bind(&p).unwrap();
+        let p2 = p.clone();
+        let h = thread::spawn(move || {
+            let mut c = UnixStream::connect(p2).unwrap();
+            c.write_all(b"hello\n").unwrap();
+            thread::sleep(Duration::from_millis(300));
+        });
+        let mut conn = srv.accept().unwrap();
+        conn.set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+
+        conn.buf.extend_from_slice(&vec![b'x'; MAX_FRAME + 1]);
+        conn.buf.push(b'\n');
+        let e = conn.drain_lines().unwrap_err();
+        assert!(e.to_string().contains("frame too large"));
+
+        conn.buf.clear();
+        conn.buf.extend_from_slice(b"  \n\n");
+        assert!(conn.drain_lines().unwrap().is_empty());
+
+        conn.buf.clear();
+        conn.buf.extend_from_slice(&vec![b'y'; MAX_FRAME * 4 + 1]);
+        let e = conn.read_lines().unwrap_err();
+        assert!(e.to_string().contains("frame too large"));
+
+        h.join().unwrap();
+        let e = conn.send_line("ping").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::BrokenPipe);
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
     fn send_line_too_large() {
         let p = tmp("big");
         let srv = UdsNdjsonServer::bind(&p).unwrap();
