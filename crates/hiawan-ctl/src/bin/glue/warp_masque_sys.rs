@@ -213,7 +213,7 @@ fn wan_gw() -> String {
         .unwrap_or_default()
 }
 
-/// PID работающего демона (общий для `status` и判断是否 нужен рестарт).
+/// PID работающего демона (общий для `status` и решения, нужен ли рестарт).
 fn daemon_pid() -> Option<u32> {
     Process::new("sh")
         .arg("-c")

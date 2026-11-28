@@ -34,3 +34,8 @@ keys/private/
 # libFuzzer: генерируемые корпус/артефакты (seeds/ лежат в репозитории)
 /fuzz/corpus/
 /fuzz/artifacts/
+
+# Генерируемые отчёты и артефакты (не являются исходниками)
+/lcov.info
+/STATUS.md
+/kmod/hiawan.ko

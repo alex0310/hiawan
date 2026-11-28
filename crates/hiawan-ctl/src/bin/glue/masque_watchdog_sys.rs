@@ -8,7 +8,7 @@ use super::warp_masque_sys::{
 use hiawan_ctl::warp::{masque_route, masque_watchdog};
 use std::process::Command as Process;
 
-/// TUN存在 = демон жив (у procd нет отдельного pid-файла).
+/// Наличие TUN = демон жив (у procd нет отдельного pid-файла).
 pub(super) fn tun_present(dev: &str) -> bool {
     Process::new("sh")
         .arg("-c")
