@@ -416,3 +416,47 @@ mod tests {
         signal::reset_shutdown_flag();
     }
 }
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+    use crate::config::DnsdConfig;
+
+    fn empty_forwarder() -> Forwarder {
+        Forwarder::new(
+            DnsdConfig {
+                listen: "127.0.0.1:0".parse().unwrap(),
+                upstreams: Vec::new(),
+                fakeip: None,
+            },
+            "/tmp/hiawan-dnsd-extra.sock".into(),
+        )
+    }
+
+    #[test]
+    fn empty_upstreams_return_no_response() {
+        let fwd = empty_forwarder();
+        assert!(fwd.forward_upstream(b"query").unwrap().is_none());
+        let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let client = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let client_addr = client.local_addr().unwrap();
+        assert!(fwd
+            .handle_query(
+                &sock,
+                b"query",
+                client_addr,
+                &mut UdsNdjsonClient::new(std::path::PathBuf::from("x"))
+            )
+            .is_ok());
+    }
+
+    #[test]
+    fn udp_upstream_timeout_returns_none() {
+        let listener = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let start = std::time::Instant::now();
+        assert!(forward_udp(addr, b"query").unwrap().is_none());
+        assert!(start.elapsed() < std::time::Duration::from_secs(3));
+    }
+}
