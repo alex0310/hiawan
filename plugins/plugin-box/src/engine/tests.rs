@@ -231,3 +231,74 @@ fn light_engine_proxies_socks5_tcp() {
     };
     assert!(engine.start(&bad).is_err());
 }
+
+fn tcp_pair() -> (TcpStream, TcpStream) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let client = TcpStream::connect(addr).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    let _ = client;
+    (client, server)
+}
+
+#[test]
+fn socks5_handshake_rejects_bad_inputs() {
+    use std::io::Write;
+
+    let cases: Vec<(Vec<u8>, u8)> = vec![
+        (vec![], 4),
+        (vec![1, 1], 5),
+        (vec![1, 0, 5, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0], 5),
+        (vec![1, 0, 5, 1, 0, 3, 1, 0xff, 0, 80], 5),
+        (vec![1, 0, 5, 1, 0, 9], 5),
+    ];
+    for (bytes, first) in cases {
+        let (mut client, mut server) = tcp_pair();
+        client.write_all(&bytes).unwrap();
+        assert!(socks5_handshake(&mut server, first).is_err());
+    }
+}
+
+#[test]
+fn socks5_handshake_accepts_ipv6_domain_and_ipv4() {
+    use std::io::Write;
+
+    // IPv4: [5,1,0,ATYP=1, ip, port]
+    let (mut client, mut server) = tcp_pair();
+    client
+        .write_all(&[1, 0, 5, 1, 0, 1, 127, 0, 0, 1, 0, 80])
+        .unwrap();
+    assert_eq!(
+        socks5_handshake(&mut server, 5).unwrap(),
+        ("127.0.0.1".to_string(), 80, true)
+    );
+
+    // IPv6: ATYP=4, 16 bytes, port
+    let (mut client, mut server) = tcp_pair();
+    let mut req = vec![1, 0, 5, 1, 0, 4];
+    req.extend_from_slice(&[0u8; 15]);
+    req.push(1);
+    req.extend_from_slice(&[0, 80]);
+    client.write_all(&req).unwrap();
+    let (host, port, socks) = socks5_handshake(&mut server, 5).unwrap();
+    assert_eq!(host, "::1");
+    assert_eq!(port, 80);
+    assert!(socks);
+}
+
+#[test]
+fn http_connect_handshake_rejects_bad_requests() {
+    use std::io::Write;
+
+    let cases: Vec<&[u8]> = vec![
+        b"GET / HTTP/1.1\r\n\r\n",
+        b"CONNECT example.com\r\n\r\n",
+        b"CONNECT example.com:bad HTTP/1.1\r\n\r\n",
+        b"CONNECT \xff\xfe:80 HTTP/1.1\r\n\r\n",
+    ];
+    for body in cases {
+        let (mut client, mut server) = tcp_pair();
+        client.write_all(body).unwrap();
+        assert!(http_connect_handshake(&mut server, body[0]).is_err());
+    }
+}
