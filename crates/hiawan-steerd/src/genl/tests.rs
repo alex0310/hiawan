@@ -168,3 +168,41 @@ fn real_netlink_socket_opens_without_root() {
     assert!(c.poll_once().unwrap().is_empty());
     unsafe { libc::close(epfd) };
 }
+
+#[test]
+fn genl_client_send_recv_paths_over_socketpair() {
+    let mut fds = [0i32; 2];
+    assert_eq!(
+        unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_DGRAM, 0, fds.as_mut_ptr()) },
+        0
+    );
+    let mut c = GenlClient {
+        fd: fds[0],
+        family_id: Some(31),
+        seq: 1,
+    };
+    assert!(c.register().is_ok());
+    let v = VerdictMsg::new(1, 2, 3, true, false);
+    assert!(c.set_verdict(&v).is_ok());
+    // send проходит, а recv на пустом сокете даёт EAGAIN → None, без паники.
+    assert!(c.resolve_family().is_none());
+    assert!(c.register_epoll(-1).is_err());
+
+    let mut frame = new_message(42, 0, 9);
+    frame.push(HIAWAN_CMD_PACKET_EVENT);
+    frame.push(HIAWAN_GENL_VERSION);
+    frame.extend_from_slice(&[0u8; 2]);
+    frame.extend_from_slice(&attr_bytes(HIAWAN_ATTR_CT_ID, &77u32.to_le_bytes()));
+    finish_message(&mut frame, 9);
+    assert_eq!(
+        unsafe { libc::send(fds[1], frame.as_ptr().cast(), frame.len(), 0) },
+        frame.len() as isize
+    );
+    let events = c.poll_once().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].ct_id, 77);
+    unsafe {
+        libc::close(fds[0]);
+        libc::close(fds[1]);
+    }
+}
