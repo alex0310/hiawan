@@ -77,34 +77,10 @@ fn add_pem_certs(store: &mut RootCertStore, pem: &[u8]) {
         };
         let b64: String = rest[..end].chars().filter(|c| !c.is_whitespace()).collect();
         rest = &rest[end + 25..];
-        if let Some(der) = decode_base64(&b64) {
+        if let Some(der) = hiawan_plugin_sdk::base64::decode_opt(&b64) {
             let _ = store.add(CertificateDer::from(der));
         }
     }
-}
-
-fn decode_base64(s: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(s.len() * 3 / 4);
-    let mut val: u32 = 0;
-    let mut bits: u32 = 0;
-    for b in s.bytes() {
-        let v = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' => break,
-            _ => return None,
-        } as u32;
-        val = (val << 6) | v;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push(((val >> bits) & 0xFF) as u8);
-        }
-    }
-    Some(out)
 }
 
 fn tls_config() -> io::Result<Arc<ClientConfig>> {
@@ -348,9 +324,10 @@ mod tests {
 
     #[test]
     fn decode_base64_basic() {
-        assert_eq!(decode_base64("AQID").unwrap(), vec![1, 2, 3]);
-        assert_eq!(decode_base64("TQ==").unwrap(), b"M".to_vec());
-        assert!(decode_base64("!bad!").is_none());
+        let decode = hiawan_plugin_sdk::base64::decode_opt;
+        assert_eq!(decode("AQID").unwrap(), vec![1, 2, 3]);
+        assert_eq!(decode("TQ==").unwrap(), b"M".to_vec());
+        assert!(decode("!bad!").is_none());
     }
     #[test]
     fn parse_doh_resp_ok() {

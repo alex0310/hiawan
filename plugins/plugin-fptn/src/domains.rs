@@ -1,48 +1,27 @@
 //! Список доменов split-tunnel читается **только из внешнего файла**
 //! (`split_tunnel_domains_file` в спеке / аргумент CLI). В бинарник список
 //! не встраивается: см. §4/§10.1 ТЗ и `docs/spec.md`.
+//! Парсер вынесен в `hiawan-plugin-sdk::domains` и используется также
+//! `plugin-box`, чтобы не расходились normalise/suffix-семантики.
 
-use std::fs;
+use hiawan_plugin_sdk::domains as sdk;
 use std::string::String;
 use std::vec::Vec;
 
 pub const DEFAULT_DOMAINS_FILE: &str = "/etc/hiawan/fptn-split-domains.txt";
 
-/// Нормализованная строка: комментарии/пустоты отбрасываются, регистр и
-/// префикс `*.` снимаются — как в эталонном `domains.rs`.
 pub fn parse_domains(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for line in text.lines() {
-        let raw = line.trim();
-        if raw.is_empty() || raw.starts_with('#') {
-            continue;
-        }
-        let mut domain = raw.trim_start_matches("*.").to_ascii_lowercase();
-        if domain.starts_with('.') {
-            domain.remove(0);
-        }
-        if !domain.is_empty() && !out.contains(&domain) {
-            out.push(domain);
-        }
-    }
-    out
+    sdk::parse(text)
 }
 
-/// Загрузить внешний файл списка. Отказ — явный, без fallback к встроенным
-/// доменам (иначе politics split-tunnel тихо отличается от спеки).
+/// Отказ — явный, без fallback к встроенным доменам (иначе politics
+/// split-tunnel тихо отличается от спеки).
 pub fn load_domains(path: &str) -> Result<Vec<String>, String> {
-    if path.trim().is_empty() {
-        return Err("путь к файлу доменов не задан".to_string());
-    }
-    let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    Ok(parse_domains(&text))
+    sdk::load(path)
 }
 
-/// Печать по домену на строку (эталонный `--print-split-tunnel-domains`).
 pub fn render_domains(domains: &[String]) -> String {
-    let mut out = domains.join("\n");
-    out.push('\n');
-    out
+    sdk::render(domains)
 }
 
 #[cfg(test)]
@@ -56,9 +35,9 @@ mod tests {
             .unwrap()
             .as_nanos();
         let dir = std::env::temp_dir().join(format!("hiawan-domains-{name}-{nanos}"));
-        fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("domains.txt");
-        fs::write(&path, body).unwrap();
+        std::fs::write(&path, body).unwrap();
         (path.to_string_lossy().into_owned(), dir)
     }
 
@@ -84,7 +63,7 @@ mod tests {
         );
         assert!(load_domains("").is_err());
         assert!(load_domains("/no/such/domains.txt").is_err());
-        let _ = fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

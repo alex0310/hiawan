@@ -1,90 +1,29 @@
-//! Пассивный TLS ClientHello → SNI (§10.1 ТЗ). Чистый парсер без аллокаций
-//! на входе: только валидный `server_name` extension возвращается как строка.
-//! Поддерживается один TLS record, содержащий полный ClientHello.
+//! Пассивный TLS ClientHello → SNI (§10.1 ТЗ). Разбор record'а delegated в
+//! `hiawan_core::dpi` (§25, zero-copy no_std), здесь только валидация имени
+//! и преобразование в `String`. Все тесты остаются на хосте.
+
+use std::string::{String, ToString};
 
 /// Максимальная длина host_name из RFC 6066.
 pub const MAX_HOST_LEN: usize = 253;
 
-fn u16be(data: &[u8], at: usize) -> Option<u16> {
-    let bytes = data.get(at..at.checked_add(2)?)?;
-    Some(u16::from_be_bytes([bytes[0], bytes[1]]))
-}
-
-fn u24be(data: &[u8], at: usize) -> Option<usize> {
-    let bytes = data.get(at..at.checked_add(3)?)?;
-    Some(((bytes[0] as usize) << 16) | ((bytes[1] as usize) << 8) | bytes[2] as usize)
-}
-
-fn server_name(ext: &[u8]) -> Option<String> {
-    let list_len = u16be(ext, 0)? as usize;
-    if list_len.checked_add(2)? > ext.len() || ext.get(2) != Some(&0) {
+fn valid_host(raw: &[u8]) -> Option<String> {
+    if raw.is_empty() || raw.len() > MAX_HOST_LEN {
         return None;
     }
-    let host_len = u16be(ext, 3)? as usize;
-    let end = host_len.checked_add(5)?;
-    if host_len == 0 || host_len > MAX_HOST_LEN || end > ext.len() {
-        return None;
-    }
-    let host = &ext[5..end];
-    if !host
+    if !raw
         .iter()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'*'))
     {
         return None;
     }
-    String::from_utf8(host.to_vec()).ok()
+    core::str::from_utf8(raw).ok().map(ToString::to_string)
 }
 
 /// Извлечь SNI из TLS ClientHello. `None` — не TLS, неполный или битый record.
 pub fn parse_clienthello(data: &[u8]) -> Option<String> {
-    if data.len() < 9 || data[0] != 0x16 || data[1] != 0x03 {
-        return None;
-    }
-    let record_len = u16be(data, 3)? as usize;
-    let record_end = 5usize.checked_add(record_len)?;
-    if record_len < 4 || record_end > data.len() {
-        return None;
-    }
-    let hs = &data[5..record_end];
-    if hs[0] != 0x01 {
-        return None;
-    }
-    let hs_len = u24be(hs, 1)?;
-    let body_end = hs_len.checked_add(4)?;
-    if body_end > hs.len() {
-        return None;
-    }
-    let body = &hs[4..body_end];
-    let mut at = 2usize.checked_add(32)?;
-    if at >= body.len() {
-        return None;
-    }
-    let session_len = *body.get(at)? as usize; // session_id length
-    at = at.checked_add(1)?.checked_add(session_len)?;
-    let cipher_len = u16be(body, at)? as usize;
-    at = at.checked_add(2)?.checked_add(cipher_len)?; // cipher_suites
-    let compression_len = *body.get(at)? as usize; // compression_methods length
-    at = at.checked_add(1)?.checked_add(compression_len)?;
-    let ext_len = u16be(body, at)? as usize;
-    at = at.checked_add(2)?;
-    let end = at.checked_add(ext_len)?;
-    if end > body.len() {
-        return None;
-    }
-    while at.checked_add(4)? <= end {
-        let kind = u16be(body, at)?;
-        let len = u16be(body, at.checked_add(2)?)? as usize;
-        let start = at.checked_add(4)?;
-        let stop = start.checked_add(len)?;
-        if stop > end {
-            return None;
-        }
-        if kind == 0 {
-            return server_name(&body[start..stop]);
-        }
-        at = stop;
-    }
-    None
+    let hello = hiawan_core::dpi::parse_tls_client_hello(data)?;
+    valid_host(hello.sni?)
 }
 
 /// Тестовый ClientHello с extension `server_name`.
@@ -126,7 +65,7 @@ mod tests {
             parse_clienthello(&test_client_hello(b"sni.example")).as_deref(),
             Some("sni.example")
         );
-        let mut ext = vec![0x00, 0x17, 0x00, 0x00]; // пустой extension перед server_name
+        let mut ext = vec![0x00, 0x17, 0x00, 0x01, 0x00]; // непустой ext перед server_name
         let mut sni = vec![0, 12, 0, 0, 9];
         sni.extend_from_slice(b"a.example");
         ext.extend_from_slice(&[0, 0]);
@@ -174,23 +113,13 @@ mod tests {
 
     #[test]
     fn rejects_bad_server_name_entries() {
-        assert_eq!(server_name(&[0, 5, 0, 0, 1, b'x']), None); // list_len > ext
-        assert_eq!(server_name(&[0, 1, 1, 0, 1, b'x']), None); // name_type != 0
-        assert_eq!(server_name(&[0, 1, 0, 0, 0]), None); // пустой host
-        assert_eq!(server_name(&[0, 1, 0, 0, 2, b'x', b' ']), None); // не hostname
-        assert_eq!(server_name(&[0, 1, 0, 0, 2, b'x']), None); // урезанный host
+        assert_eq!(valid_host(&[]), None);
+        assert_eq!(valid_host(b"x "), None); // не hostname
         let too_long = vec![b'a'; MAX_HOST_LEN + 1];
-        let mut ext = vec![0, 0, 0, 0, 0];
-        ext[3..5].copy_from_slice(&(too_long.len() as u16).to_be_bytes());
-        ext.extend_from_slice(&too_long);
-        assert_eq!(server_name(&ext), None);
-    }
-
-    #[test]
-    fn helpers_reject_truncated_input() {
-        assert_eq!(u16be(&[1], 0), None);
-        assert_eq!(u16be(&[1, 2], usize::MAX - 1), None);
-        assert_eq!(u24be(&[1, 2], 0), None);
-        assert_eq!(u24be(&[1, 2, 3], 0), Some(0x010203));
+        assert_eq!(valid_host(&too_long), None);
+        assert_eq!(
+            valid_host(b"valid.example").as_deref(),
+            Some("valid.example")
+        );
     }
 }

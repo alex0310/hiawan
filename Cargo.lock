@@ -358,6 +358,7 @@ dependencies = [
 name = "hiawan-plugin-box"
 version = "0.1.0"
 dependencies = [
+ "hiawan-core",
  "hiawan-plugin-sdk",
  "libc",
  "serde_json",
