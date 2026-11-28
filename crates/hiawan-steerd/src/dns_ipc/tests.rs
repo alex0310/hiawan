@@ -222,3 +222,54 @@ fn constants_are_stable() {
     assert_eq!(MAX_FRAME_BYTES, 65536);
     assert_eq!(MAX_PENDING_CONNS, 32);
 }
+
+#[test]
+fn encode_frame_covers_ipv6_format() {
+    let rec = DnsRecord {
+        domain: "v6.example".to_string(),
+        ips: vec![IpAddr::V6([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])],
+        ttl: 60,
+        rcode: 0,
+    };
+    let encoded = encode_frame(&rec);
+    assert!(encoded.contains("0000:0000"), "{encoded}");
+    assert!(decode_frame(&encoded).is_ok());
+}
+
+#[test]
+fn drain_lines_skips_blank_lines_and_uses_eof_tail() {
+    let mut out = Vec::new();
+    let mut buf = b"\n  \n".to_vec();
+    DnsListener::drain_lines(&mut buf, false, &mut out);
+    assert!(out.is_empty());
+
+    let mut buf = LINE.as_bytes().to_vec();
+    DnsListener::drain_lines(&mut buf, true, &mut out);
+    assert_eq!(out.len(), 1);
+
+    let mut buf = b"   ".to_vec();
+    DnsListener::drain_lines(&mut buf, true, &mut out);
+    assert_eq!(out.len(), 1);
+
+    let mut buf = LINE.as_bytes().to_vec();
+    DnsListener::drain_lines(&mut buf, false, &mut out);
+    assert_eq!(out.len(), 1);
+}
+
+#[test]
+fn register_epoll_retries_pending_connections_and_reports_bad_epfd() {
+    let path = temp_socket("epoll");
+    let mut listener = DnsListener::bind_with_policy(&path, current_policy()).unwrap();
+    let client = UnixStream::connect(&path).unwrap();
+    listener.accept_pending();
+    assert_eq!(listener.pending.len(), 1);
+
+    let epfd = unsafe { libc::epoll_create1(0) };
+    assert!(epfd >= 0);
+    assert!(listener.register_epoll(epfd).is_ok());
+    // Повторная регистрация того же fd: epoll_ctl(ADD) возвращает EEXIST.
+    assert!(listener.register_epoll(epfd).is_err());
+    unsafe { libc::close(epfd) };
+    drop(client);
+    let _ = std::fs::remove_file(&path);
+}

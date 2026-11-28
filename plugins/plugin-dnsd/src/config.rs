@@ -369,4 +369,49 @@ mod tests {
             _ => panic!("doh"),
         }
     }
+
+    #[test]
+    fn error_display_and_upstream_addr_are_complete() {
+        assert_eq!(ConfigError::Io("x".into()).to_string(), "config io: x");
+        assert_eq!(ConfigError::Json("x".into()).to_string(), "config json: x");
+        assert_eq!(ConfigError::Missing("x").to_string(), "config missing: x");
+        assert_eq!(
+            ConfigError::BadValue("x").to_string(),
+            "config bad value: x"
+        );
+
+        let dot = Upstream::Dot {
+            addr: "1.1.1.1:853".parse().unwrap(),
+            sni: "x".into(),
+        };
+        assert_eq!(dot.addr().port(), 853);
+        let doh = Upstream::Doh {
+            addr: "1.1.1.1:443".parse().unwrap(),
+            host: "x".into(),
+            path: "/p".into(),
+            sni: "x".into(),
+        };
+        assert_eq!(doh.addr().port(), 443);
+    }
+
+    #[test]
+    fn config_parsers_cover_remaining_error_paths() {
+        assert!(parse_config(r#"{"listen":"bad"}"#).is_err());
+        assert!(parse_config(r#"{"servers":{}}"#).is_err());
+        assert!(parse_config(r#"{"servers":[1]}"#).is_err());
+        assert!(parse_config(r#"{"servers":["bad-address"]}"#).is_err());
+        assert!(parse_config(r#"{"servers":[]}"#).is_err());
+        assert!(parse_config("not json").is_err());
+
+        assert!(parse_upstream("tls://bad-address").is_none());
+        assert!(parse_upstream("https://bad-address").is_none());
+        assert!(parse_upstream("udp://bad-address").is_none());
+        assert!(parse_upstream("").is_none());
+        assert!(parse_socket_addr("1.2.3.4:bad", 53).is_none());
+        assert!(parse_socket_addr("bad:53", 53).is_none());
+        assert!(parse_socket_addr("[::1]:53", 53).is_some());
+
+        let bad_obj = json::parse(r#"{"protocol":"unknown","address":"1.2.3.4"}"#).unwrap();
+        assert!(super::parse_upstream_obj(&bad_obj).is_none());
+    }
 }

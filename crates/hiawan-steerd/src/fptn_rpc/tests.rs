@@ -372,3 +372,34 @@ fn finish_connect_reports_refused_from_async_socket() {
         Err(e) => panic!("refused connect must not be an IO error: {e}"),
     }
 }
+
+#[test]
+fn parse_event_covers_all_error_branches() {
+    let events = [
+        parse_event(r#"{"jsonrpc":"2.0","id":1,"method":"fptn.state","params":{}}"#),
+        parse_event(r#"{"jsonrpc":"2.0","id":2,"method":"fptn.unknown","params":{}}"#),
+        parse_event(r#"{"jsonrpc":"2.0","id":3}"#),
+        parse_event(r#"{"jsonrpc":"2.0","result":{"rtt_ms":1}}"#),
+        parse_event(r#"{"jsonrpc":"2.0","id":4,"result":{"rx_bytes":1,"state":5}}"#),
+        parse_event(r#"{"jsonrpc":"2.0","id":5,"result":{"tun":5}}"#),
+        parse_event(r#"{"jsonrpc":"2.0","id":6,"result":{"unknown":true}}"#),
+    ];
+    assert!(events.iter().all(|e| matches!(e, FptnEvent::Error { .. })));
+    for needle in [
+        "no result",
+        "result without id",
+        "unknown result",
+        "missing state",
+    ] {
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                FptnEvent::Error {
+                    error: FptnRpcError::BadResponse(m),
+                    ..
+                } if m.contains(needle)
+            )),
+            "missing {needle}"
+        );
+    }
+}
