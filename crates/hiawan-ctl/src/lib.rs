@@ -10,6 +10,7 @@ extern crate alloc;
 pub mod awg_import;
 pub mod cli;
 pub mod emit;
+pub mod entry;
 pub mod masque_spec;
 pub mod pkgmgr;
 pub mod release;

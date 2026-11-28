@@ -22,6 +22,7 @@ std-io = []
 
 [dependencies]
 hiawan-core = { path = "../hiawan-core", version = "0.1.0" }
+hiawan-entry = { path = "../hiawan-entry", version = "0.1.0" }
 hiawan-masque = { path = "../hiawan-masque", version = "0.1.0" }
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }

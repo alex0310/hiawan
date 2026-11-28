@@ -319,6 +319,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "hiawan-core",
+ "hiawan-entry",
  "hiawan-masque",
  "libc",
  "ring",
