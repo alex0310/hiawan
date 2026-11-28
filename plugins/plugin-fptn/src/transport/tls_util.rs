@@ -417,6 +417,31 @@ mod tests {
     }
 
     #[test]
+    fn connect_tcp_marked_covers_ipv4_ipv6_and_errors() {
+        use std::net::SocketAddr;
+
+        let ipv4 = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = ipv4.local_addr().unwrap();
+        assert!(connect_tcp_marked(&addr, Duration::from_secs(1), 0).is_ok());
+        // Маркировка требует CAP_NET_ADMIN: в тесте ветка успеха или EPERM
+        // одинаково полезна для покрытия.
+        let _ = connect_tcp_marked(&addr, Duration::from_secs(1), 0x0001_0000);
+
+        if let Ok(ipv6) = std::net::TcpListener::bind("[::1]:0") {
+            let v6addr = ipv6.local_addr().unwrap();
+            assert!(connect_tcp_marked(&v6addr, Duration::from_secs(1), 0).is_ok());
+        }
+
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let refused = closed.local_addr().unwrap();
+        drop(closed);
+        assert!(connect_tcp_marked(&refused, Duration::from_millis(200), 0).is_err());
+
+        let unroutable: SocketAddr = "10.255.255.1:443".parse().unwrap();
+        let _ = connect_tcp_marked(&unroutable, Duration::from_millis(20), 0);
+    }
+
+    #[test]
     fn connect_helpers_report_failures() {
         assert!(TlsStream::connect("127.0.0.1", 1, "localhost", false, Duration::from_millis(20))
             .is_err());
