@@ -272,7 +272,7 @@ pub fn render_status_response(v: &StatusView<'_>) -> String {
 }
 
 /// Метрики состояния управляемых процессов. В метрики не попадают ключи,
-/// токены и пути профилей — только 이름 плагина из `plugins.allow`.
+/// токены и пути профилей — только имя плагина из `plugins.allow`.
 pub fn render_runtime_metrics(
     plugins: &[PluginStatusView],
     fptn: &FptnStatusView,

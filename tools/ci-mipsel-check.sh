@@ -2,7 +2,7 @@
 # §18: CI-проверка mipsel-24kc через реальный SDK OpenWrt 24.10 и qemu-user.
 #
 # Скачивает SDK, затем запускает tools/emu-mipsel-check.sh (nightly
-# -Z build-std + тесты hiawan-core + 5 userspace-бинарников под qemu-mipsel).
+# -Z build-std + тесты hiawan-core + 6 userspace-бинарников под qemu-mipsel).
 # Локально можно подставить уже распакованный SDK через HIAWAN_CI_SDK.
 #
 #   HIAWAN_CI_SDK=/path/to/openwrt-sdk-24.10.5-ramips-mt76x8-... \
