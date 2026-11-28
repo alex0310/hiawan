@@ -302,6 +302,112 @@ mod tests {
     }
 
     #[test]
+    fn sync_epoll_covers_modification_and_add_failure() {
+        use std::os::fd::IntoRawFd;
+        use std::os::unix::net::UnixStream;
+
+        let epfd = unsafe { libc::epoll_create1(0) };
+        assert!(epfd >= 0);
+        let mut rt = BoxRuntime::new();
+        rt.set_epfd(epfd);
+        let (a, b) = UnixStream::pair().unwrap();
+        rt.client.set_fd_for_test(a.into_raw_fd(), true);
+        rt.sync_epoll(&mut ignore_log);
+        assert_eq!(rt.registered_fd(), rt.fd());
+        rt.sync_epoll(&mut ignore_log); // EPOLL_CTL_MOD
+
+        rt.close_client();
+        rt.set_epfd(-1); // невалидный epfd: EPOLL_CTL_ADD падает
+        let (a2, b2) = UnixStream::pair().unwrap();
+        rt.client.set_fd_for_test(a2.into_raw_fd(), true);
+        let mut logs = Vec::new();
+        let mut capture = |m: &str| logs.push(m.to_string());
+        rt.sync_epoll(&mut capture);
+        drop(capture);
+        assert!(logs.iter().any(|m| m.contains("epoll add")));
+        drop(b);
+        drop(b2);
+        unsafe { libc::close(epfd) };
+    }
+
+    fn box_cfg(profile: &str) -> BoxPluginConfig {
+        BoxPluginConfig {
+            output_name: "box".into(),
+            profile_json: profile.into(),
+            route_id: 1,
+        }
+    }
+
+    #[test]
+    fn start_covers_connect_failure_and_profile_variants() {
+        use std::os::fd::IntoRawFd;
+        use std::os::unix::net::UnixStream;
+
+        let mut rt = BoxRuntime::new();
+        rt.configure(Some(box_cfg("{}")));
+        rt.on_plugin_started(); // нет сокета: try_connect возвращает false
+        assert_eq!(rt.phase, FptnPhase::Idle);
+
+        for profile in ["{}", "not json"] {
+            let mut rt = BoxRuntime::new();
+            rt.configure(Some(box_cfg(profile)));
+            let (a, _b) = UnixStream::pair().unwrap();
+            rt.client.set_fd_for_test(a.into_raw_fd(), true);
+            rt.on_plugin_started();
+            assert_eq!(rt.phase, FptnPhase::Starting);
+        }
+
+        // tick с отсутствующим fd пытается переподключиться.
+        let mut rt = BoxRuntime::new();
+        rt.configure(Some(box_cfg("{}")));
+        rt.phase = FptnPhase::Starting;
+        rt.tick();
+    }
+
+    #[test]
+    fn handle_fd_event_covers_start_stop_and_error_branches() {
+        use std::io::Write;
+        use std::os::fd::IntoRawFd;
+        use std::os::unix::net::UnixStream;
+
+        let mut rt = BoxRuntime::new();
+        rt.configure(Some(box_cfg("{}")));
+        let (a, mut peer) = UnixStream::pair().unwrap();
+        rt.client.set_fd_for_test(a.into_raw_fd(), true);
+        rt.pending_start = Some(1);
+        let mut net = crate::rtnetlink::test_pair();
+        let mut noop = |_m: &str| {};
+
+        peer.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tun\":\"lo\",\"ipv4\":\"10.8.0.2/24\"}}\n").unwrap();
+        rt.handle_fd_event(&mut net, &mut noop);
+        assert_eq!(rt.pending_start, Some(1));
+
+        peer.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tun\":\"\",\"ipv4\":null}}\n")
+            .unwrap();
+        rt.handle_fd_event(&mut net, &mut noop);
+        assert_eq!(rt.phase, FptnPhase::Failed);
+
+        rt.pending_start = Some(3);
+        peer.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"tun\":\"tun-no-such-iface\",\"ipv4\":\"10.8.0.2/24\"}}\n").unwrap();
+        rt.handle_fd_event(&mut net, &mut noop);
+        assert_eq!(rt.phase, FptnPhase::Failed);
+
+        rt.pending_stop = Some(4);
+        peer.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"stopped\":true}}\n")
+            .unwrap();
+        rt.handle_fd_event(&mut net, &mut noop);
+        assert_eq!(rt.pending_stop, None);
+        assert_eq!(rt.phase, FptnPhase::Idle);
+
+        peer.write_all(
+            b"{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":-32000,\"message\":\"bad\"}}\n",
+        )
+        .unwrap();
+        rt.handle_fd_event(&mut net, &mut noop);
+        assert_eq!(rt.phase, FptnPhase::Failed);
+    }
+
+    #[test]
     fn default_matches_new() {
         let rt = BoxRuntime::default();
         assert_eq!(rt.phase, FptnPhase::Idle);

@@ -405,6 +405,35 @@ mod tests {
     }
 
     #[test]
+    fn json_getters_reject_wrong_types() {
+        let null = Json::Null;
+        assert!(null.get("a").is_none());
+        assert!(null.as_str().is_none());
+        assert!(null.as_i64().is_none());
+        assert!(null.as_bool().is_none());
+        assert!(null.as_array().is_none());
+        assert_eq!(Json::Float(1.9).as_i64(), Some(1));
+        assert!(Json::Str("x".into()).as_i64().is_none());
+        assert!(Json::Int(1).as_bool().is_none());
+        assert!(Json::Bool(true).as_array().is_none());
+    }
+
+    #[test]
+    fn parser_rejects_trailing_data_and_bad_literals() {
+        assert!(json_parse("true false").is_err());
+        assert!(json_parse("?").is_err());
+        assert!(json_parse("nul").is_err());
+        assert!(json_parse("tru").is_err());
+        assert!(json_parse("fals").is_err());
+        assert!(json_parse(r#"{"a" 1}"#).is_err());
+        assert!(json_parse("[1 2]").is_err());
+        assert!(json_parse(r#"{"a":1,}"#).is_err());
+        assert!(json_parse("[1,]").is_err());
+        assert!(json_parse(r#""\x""#).is_err());
+        assert!(json_parse("\"tail").is_err());
+    }
+
+    #[test]
     fn number_error_paths() {
         assert_eq!(json_parse("-12.5e+2").unwrap(), Json::Float(-1250.0));
         assert!(json_parse("1e+").is_err());

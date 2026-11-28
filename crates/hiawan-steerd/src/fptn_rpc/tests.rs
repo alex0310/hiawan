@@ -292,4 +292,83 @@ fn send_when_not_connected_fails() {
     ));
     assert!(matches!(c.send_stop(), Err(FptnRpcError::NotConnected)));
     assert!(matches!(c.send_status(), Err(FptnRpcError::NotConnected)));
+    assert!(matches!(
+        c.send_check("token"),
+        Err(FptnRpcError::NotConnected)
+    ));
+    assert!(matches!(
+        c.send_probe("localhost", 443, 100),
+        Err(FptnRpcError::NotConnected)
+    ));
+    assert!(matches!(
+        c.send_domains("/tmp/domains.txt"),
+        Err(FptnRpcError::NotConnected)
+    ));
+}
+
+#[test]
+fn drain_events_skips_whitespace_and_reports_bad_frames() {
+    let mut c = FptnRpcClient::new("/tmp/nope-fptn.sock");
+    c.read_buf.extend_from_slice(b"  \t \n");
+    c.read_buf
+        .extend_from_slice(&vec![b'x'; MAX_FRAME_BYTES + 1]);
+    c.read_buf.push(b'\n');
+    c.read_buf.extend_from_slice(&[0xff, 0xfe, b'\n']);
+    let events = c.drain_events().unwrap();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        FptnEvent::Error {
+            error: FptnRpcError::FrameTooLarge,
+            ..
+        }
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        FptnEvent::Error {
+            error: FptnRpcError::BadJson,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn finish_connect_reports_refused_from_async_socket() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let fd = unsafe {
+        libc::socket(
+            libc::AF_INET,
+            libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+            0,
+        )
+    };
+    assert!(fd >= 0);
+    let sa = libc::sockaddr_in {
+        sin_family: libc::AF_INET as _,
+        sin_port: port.to_be(),
+        sin_addr: libc::in_addr {
+            s_addr: u32::from(std::net::Ipv4Addr::LOCALHOST).to_be(),
+        },
+        sin_zero: [0; 8],
+    };
+    let rc = unsafe {
+        libc::connect(
+            fd,
+            &sa as *const libc::sockaddr_in as *const libc::sockaddr,
+            std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+        )
+    };
+    let _ = rc; // EINPROGRESS ожидаемо для неблокирующего сокета
+
+    // Даем ядру время перевести сокет в ECONNREFUSED.
+    thread::sleep(Duration::from_millis(20));
+    let mut c = FptnRpcClient::new("/tmp/nope-fptn.sock");
+    c.fd = Some(fd);
+    c.connecting = true;
+    match c.finish_connect() {
+        Ok(false) => {}
+        Ok(true) => panic!("refused connect must not succeed"),
+        Err(e) => panic!("refused connect must not be an IO error: {e}"),
+    }
 }
