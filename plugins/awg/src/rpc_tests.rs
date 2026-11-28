@@ -186,8 +186,12 @@ fn serve_answers_rpc_and_clears_ready() {
     let sock = dir.join("awg.sock");
     let client_sock = sock.clone();
     let client = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(40));
+        // Не фиксированный sleep: под нагрузкой сервер может успеть позже.
         let ready = hiawan_plugin_sdk::ready::marker_path(&client_sock.to_string_lossy());
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !ready.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(ready.exists(), "ready marker missing");
         let mut stream = UnixStream::connect(&client_sock).unwrap();
         stream.write_all(up_request().as_bytes()).unwrap();

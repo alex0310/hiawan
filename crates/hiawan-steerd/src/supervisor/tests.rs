@@ -338,6 +338,46 @@ fn try_start_requires_manifest_when_enabled() {
 }
 
 #[test]
+fn try_start_requires_signed_index_when_enabled() {
+    let mut s = PluginSupervisor::new();
+    s.plugins
+        .insert("idx".into(), RuntimePlugin::new("idx".into(), 1));
+    let mut c = cfg("/nope", true);
+    c.require_index_signatures = true;
+    let _ = take_log();
+    s.try_start("idx", &c, None, 1000, &mut log);
+    assert!(matches!(
+        s.plugins["idx"].entry.state,
+        PluginState::Backoff { failures: 1 }
+    ));
+    let logs = take_log();
+    assert!(
+        logs.iter()
+            .any(|l| l.contains("нет подписанного index.json")),
+        "{logs:?}"
+    );
+    assert!(s.signature_failures >= 1);
+}
+
+#[test]
+fn try_start_runtime_dir_error_goes_backoff() {
+    let mut s = PluginSupervisor::new();
+    // NUL в имени делает путь runtime заведомо невалидным без записи в /run.
+    let name = "p4\0runtime-error";
+    s.plugins
+        .insert(name.into(), RuntimePlugin::new(name.into(), 1));
+    let c = cfg("/nope", true);
+    let _ = take_log();
+    s.try_start(name, &c, None, 1000, &mut log);
+    assert!(matches!(
+        s.plugins[name].entry.state,
+        PluginState::Backoff { failures: 1 }
+    ));
+    let logs = take_log();
+    assert!(logs.iter().any(|l| l.contains("runtime dir")), "{logs:?}");
+}
+
+#[test]
 fn try_start_unknown_plugin_is_noop() {
     let mut s = PluginSupervisor::new();
     let c = cfg("/nope", true);

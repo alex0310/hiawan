@@ -464,3 +464,6 @@ pub fn rss_over_limit(pid: i32, limit_kb: u64) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "plugins/tests_box.rs"]
+mod tests_box;
