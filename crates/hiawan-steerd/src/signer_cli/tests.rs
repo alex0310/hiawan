@@ -1,6 +1,7 @@
 //! Тесты офлайн-подписчика: ключ создаётся в temp, в git не попадает ничего.
 
 use super::*;
+use crate::catalog::{expected_exec_path, expected_manifest_path, PLUGIN_NAMES};
 use crate::keys::parse_pubkey_file;
 use crate::minisig::parse_signature_file;
 use crate::signer::public_key_file;
@@ -41,6 +42,14 @@ fn pub_file(dir: &Path) -> PathBuf {
     )
     .unwrap();
     path
+}
+
+fn gzip(payload: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
+    out.extend_from_slice(&miniz_oxide::deflate::compress_to_vec(payload, 6));
+    out.extend_from_slice(&crate::hplugin::crc32(payload).to_le_bytes());
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out
 }
 
 fn plugin_dir(dir: &Path) -> PathBuf {
@@ -114,6 +123,7 @@ fn parse_args_covers_commands_and_defaults() {
     assert!(opts.timestamp.is_none());
     assert!(opts.min_ver.is_none());
     assert!(!opts.sign_files);
+    assert!(opts.bundle_dir.is_none());
 
     let Command::Verify(opts) = parse_args(&argv(&[
         "verify",
@@ -353,6 +363,54 @@ fn index_is_signed_and_verification_accepts_only_untouched_files() {
     assert!(run(&verify_args()).is_err());
     fs::write(plugins.join("plugin-dnsd"), "exe-dnsd").unwrap();
     fs::write(dir.join("index.json"), format!("{index_text} ")).unwrap();
+    assert!(run(&verify_args()).is_err());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn index_emits_and_verifies_signed_hplugin_bundle() {
+    let dir = tmpdir("bundle");
+    let seed = seed_file(&dir);
+    let pubkey = pub_file(&dir);
+    let plugins = plugin_dir(&dir);
+    let bundles = dir.join("bundles");
+    fs::create_dir_all(&bundles).unwrap();
+    fs::write(bundles.join("plugin-dnsd.hplugin"), gzip(b"packed plugin")).unwrap();
+
+    let mut args = index_args(&dir, &seed, &plugins, true);
+    args.push("--bundle-dir".to_string());
+    args.push(bundles.to_string_lossy().into_owned());
+    let summary = run(&args).unwrap();
+    assert!(summary.contains("bundles=1"), "{summary}");
+    assert!(summary.contains("signed_files=9"), "{summary}");
+    assert!(plugins.join("plugin-dnsd.hplugin").is_file());
+    assert!(plugins.join("plugin-dnsd.hplugin.minisig").is_file());
+
+    let text = fs::read_to_string(dir.join("index.json")).unwrap();
+    let index = crate::catalog::parse_index(&text).unwrap();
+    let bundle = index.plugins["dnsd"].bundle.as_ref().unwrap();
+    assert_eq!(bundle.path, "plugin-dnsd.hplugin");
+    assert_eq!(bundle.sig.as_deref(), Some("plugin-dnsd.hplugin.minisig"));
+    assert_eq!(
+        bundle.sha256,
+        crate::catalog::sha256_hex(&gzip(b"packed plugin"))
+    );
+
+    let verify_args = || {
+        argv(&[
+            "verify",
+            "--index",
+            dir.join("index.json").to_str().unwrap(),
+            "--plugin-dir",
+            plugins.to_str().unwrap(),
+            "--arch",
+            ARCH,
+            "--pubkey",
+            pubkey.to_str().unwrap(),
+        ])
+    };
+    assert!(run(&verify_args()).unwrap().contains("OK"));
+    fs::write(plugins.join("plugin-dnsd.hplugin"), gzip(b"tampered")).unwrap();
     assert!(run(&verify_args()).is_err());
     let _ = fs::remove_dir_all(dir);
 }

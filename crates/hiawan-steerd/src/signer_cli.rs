@@ -3,15 +3,10 @@
 //! Приватный seed никогда не печатается и сохраняется только в файле `0600`
 //! вне репозитория (путь передаётся оператором).
 
-use crate::catalog::{
-    self, expected_exec_path, expected_manifest_path, render_index, sha256_hex, validate_index,
-    Artifact, IndexError, IndexFile, PluginRecord, PLUGIN_NAMES,
-};
+use crate::catalog::{self, IndexError};
 use crate::error::VerifyError;
 use crate::keys::{self, ExtraKeyPolicy};
-use crate::minisig::ArtifactType;
 use crate::signer::{self, SignError};
-use hiawan_plugin_sdk::manifest::SUPPORTED_ARCH;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
@@ -71,7 +66,7 @@ pub fn usage() -> &'static str {
     "Формат:\n\
      hiawan-sign keygen --out-dir DIR\n\
      hiawan-sign pubkey --seed FILE --out FILE\n\
-     hiawan-sign index --seed FILE --plugin-dir DIR --arch ARCH --index PATH [--sig PATH] [--timestamp N] [--min-ver X.Y.Z] [--sign-files]\n\
+     hiawan-sign index --seed FILE --plugin-dir DIR --arch ARCH --index PATH [--sig PATH] [--timestamp N] [--min-ver X.Y.Z] [--sign-files] [--bundle-dir DIR]\n\
      hiawan-sign verify --index PATH --sig PATH --plugin-dir DIR --arch ARCH [--pubkey FILE]\n\
      hiawan-sign release --seed FILE --sums PATH --file PATH [--file PATH ...] [--timestamp N] [--pubkey FILE]\n\
      hiawan-sign verify-release --sums PATH [--sig PATH] --pubkey FILE\n\
@@ -115,6 +110,8 @@ pub struct IndexOptions {
     pub timestamp: Option<u64>,
     pub min_ver: Option<String>,
     pub sign_files: bool,
+    /// Каталог с `plugin-<name>.hplugin`; без него бандлы в индекс не попадают.
+    pub bundle_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,6 +185,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, CliError> {
             let mut timestamp = None;
             let mut min_ver = None;
             let mut sign_files = false;
+            let mut bundle_dir = None;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
@@ -206,6 +204,9 @@ pub fn parse_args(args: &[String]) -> Result<Command, CliError> {
                     }
                     "--min-ver" => min_ver = Some(take_value(args, &mut i, "--min-ver")?),
                     "--sign-files" => sign_files = true,
+                    "--bundle-dir" => {
+                        bundle_dir = Some(PathBuf::from(take_value(args, &mut i, "--bundle-dir")?))
+                    }
                     other => {
                         return Err(CliError::Usage(format!("index: неизвестный флаг {other}")))
                     }
@@ -222,6 +223,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, CliError> {
                 timestamp,
                 min_ver,
                 sign_files,
+                bundle_dir,
                 index,
             }))
         }
@@ -290,6 +292,11 @@ pub fn random_seed() -> Result<[u8; 32], CliError> {
 }
 
 pub(super) fn write_public(path: &Path, text: &str, mode: u32) -> Result<(), CliError> {
+    write_binary(path, text.as_bytes(), mode)
+}
+
+/// Бинарный артефакт (например, `.hplugin`) с тем же контролем ошибок.
+fn write_binary(path: &Path, bytes: &[u8], mode: u32) -> Result<(), CliError> {
     let mut file = match OpenOptions::new()
         .write(true)
         .create(true)
@@ -301,7 +308,7 @@ pub(super) fn write_public(path: &Path, text: &str, mode: u32) -> Result<(), Cli
         Err(e) => return Err(CliError::Io(format!("{}: {e}", path.display()))),
     };
     use std::io::Write;
-    if let Err(e) = file.write_all(text.as_bytes()) {
+    if let Err(e) = file.write_all(bytes) {
         return Err(CliError::Io(format!("{}: {e}", path.display())));
     }
     Ok(())
@@ -377,94 +384,6 @@ pub(super) fn read_artifact(path: &Path) -> Result<Vec<u8>, CliError> {
     fs::read(path).map_err(|e| CliError::Io(format!("{}: {e}", path.display())))
 }
 
-fn build_index(opts: &IndexOptions) -> Result<String, CliError> {
-    if !SUPPORTED_ARCH.contains(&opts.arch.as_str()) {
-        return Err(CliError::BadArch(opts.arch.clone()));
-    }
-    let seed = load_seed(&opts.seed)?;
-    let key_id = signer::key_id_from_seed(&seed);
-    let ts = opts.timestamp.unwrap_or_else(default_timestamp);
-    let mut index = IndexFile {
-        schema: catalog::INDEX_SCHEMA,
-        plugins: std::collections::BTreeMap::new(),
-    };
-    let mut signed_files: usize = 0;
-    for name in PLUGIN_NAMES {
-        let exec_name = expected_exec_path(name);
-        let manifest_name = expected_manifest_path(name);
-        let exec_path = opts.plugin_dir.join(&exec_name);
-        let manifest_path = opts.plugin_dir.join(&manifest_name);
-        let exec_bytes = read_artifact(&exec_path)?;
-        let manifest_bytes = read_artifact(&manifest_path)?;
-        let mut exec = Artifact {
-            path: exec_name.clone(),
-            sha256: sha256_hex(&exec_bytes),
-            sig: None,
-        };
-        let mut manifest = Artifact {
-            path: manifest_name.clone(),
-            sha256: sha256_hex(&manifest_bytes),
-            sig: None,
-        };
-        if opts.sign_files {
-            for (name, bytes, artifact, kind) in [
-                (
-                    exec_name.as_str(),
-                    exec_bytes.as_slice(),
-                    &mut exec,
-                    ArtifactType::Plugin,
-                ),
-                (
-                    manifest_name.as_str(),
-                    manifest_bytes.as_slice(),
-                    &mut manifest,
-                    ArtifactType::Manifest,
-                ),
-            ] {
-                let sig_name = std::format!("{name}.minisig");
-                let text =
-                    signer::sign_bytes(&seed, &key_id, bytes, kind, ts, opts.min_ver.as_deref())?;
-                write_public(&opts.plugin_dir.join(&sig_name), &text, 0o644)?;
-                artifact.sig = Some(sig_name);
-                signed_files = signed_files.saturating_add(1);
-            }
-        }
-        index.plugins.insert(
-            name.to_string(),
-            PluginRecord {
-                version: opts
-                    .min_ver
-                    .clone()
-                    .unwrap_or_else(|| DEFAULT_VERSION.to_string()),
-                arch: vec![opts.arch.clone()],
-                exec,
-                manifest,
-                bundle: None,
-            },
-        );
-    }
-    validate_index(&index)?;
-    let text = render_index(&index)?;
-    let bytes = text.as_bytes();
-    write_public(&opts.index, &text, 0o644)?;
-    let sig_text = signer::sign_bytes(
-        &seed,
-        &key_id,
-        bytes,
-        ArtifactType::Index,
-        ts,
-        opts.min_ver.as_deref(),
-    )?;
-    write_public(&opts.sig, &sig_text, 0o644)?;
-    Ok(std::format!(
-        "index={} sig={} plugins={} signed_files={}",
-        opts.index.display(),
-        opts.sig.display(),
-        index.plugins.len(),
-        signed_files
-    ))
-}
-
 fn verify(opts: &VerifyOptions) -> Result<String, CliError> {
     let pool = pool_with_optional_key(opts.pubkey.as_deref())?;
     let index = catalog::load_signed_index_in(&opts.index, &opts.sig, 0, &pool)?;
@@ -482,13 +401,15 @@ pub fn run(args: &[String]) -> Result<String, CliError> {
     match parse_args(args)? {
         Command::Keygen { out_dir } => keygen(&out_dir),
         Command::Pubkey { seed, out } => pubkey_command(&seed, &out),
-        Command::Index(opts) => build_index(&opts),
+        Command::Index(opts) => index_cmd::build(&opts),
         Command::Verify(opts) => verify(&opts),
         Command::Release(opts) => release::build_release(&opts),
         Command::VerifyRelease(opts) => release::verify_release(&opts),
     }
 }
 
+mod bundle;
+mod index_cmd;
 mod release;
 
 #[cfg(test)]

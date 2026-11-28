@@ -4,8 +4,9 @@
 
 use super::{
     default_timestamp, keys, load_seed, pubkey_command, read_artifact, take_value, write_public,
-    ArtifactType, CliError, Command, ExtraKeyPolicy, ReleaseOptions, VerifyReleaseOptions,
+    CliError, Command, ExtraKeyPolicy, ReleaseOptions, VerifyReleaseOptions,
 };
+use crate::minisig::ArtifactType;
 use crate::{catalog, signer};
 use std::fs::File;
 use std::os::fd::AsRawFd;

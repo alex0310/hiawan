@@ -17,6 +17,8 @@ TARGET=${TARGET:-aarch64-unknown-linux-musl}
 ARCH=${ARCH:-aarch64_cortex-a53}
 MIN_VER=${MIN_VER:-0.1.0}
 SIGN_FILES=${SIGN_FILES:-1}
+# Необязательный каталог с подписанными .hplugin-бандлами.
+BUNDLE_DIR=${BUNDLE_DIR:-}
 OUT=${OUT:-/tmp/opencode/hiawan-release-index}
 PLUGIN_KEY=${HIAWAN_PLUGIN_SIGN_KEY:-${SIGN_SEED:-}}
 RELEASE_KEY=${HIAWAN_RELEASE_SIGN_KEY:-}
@@ -58,6 +60,9 @@ set -- index \
 if [ "$SIGN_FILES" = "1" ]; then
     set -- "$@" --sign-files
 fi
+if [ -n "$BUNDLE_DIR" ]; then
+    set -- "$@" --bundle-dir "$BUNDLE_DIR"
+fi
 "$SIGN" "$@"
 "$SIGN" pubkey --seed "$PLUGIN_KEY" --out "$OUT/keys/plugins.pub"
 for kind in index protocols; do
@@ -70,6 +75,10 @@ if [ "$SIGN_FILES" = "1" ]; then
     for plugin in dnsd fptn box awg; do
         cp "$OUT/plugin-stage/plugin-$plugin.minisig" "$BIN/"
         cp "$OUT/plugin-stage/plugin-$plugin.json.minisig" "$BIN/"
+        if [ -f "$OUT/plugin-stage/plugin-$plugin.hplugin" ]; then
+            cp "$OUT/plugin-stage/plugin-$plugin.hplugin" "$BIN/"
+            cp "$OUT/plugin-stage/plugin-$plugin.hplugin.minisig" "$BIN/"
+        fi
     done
 fi
 
