@@ -1,5 +1,8 @@
 use super::*;
 use hiawan_core::rules::{IpRuleSpec, RouteFamily, RouteSpec};
+use std::io::{Read, Write};
+use std::os::fd::IntoRawFd;
+use std::os::unix::net::UnixStream;
 
 fn hdr(buf: &[u8]) -> NlMsgHdr {
     unsafe { std::ptr::read_unaligned(buf.as_ptr() as *const NlMsgHdr) }
@@ -170,4 +173,71 @@ fn rterror_display() {
     }
     .to_string()
     .is_empty());
+}
+
+fn rt_with_response(response: Vec<u8>) -> Rtnetlink {
+    let (local, mut peer) = UnixStream::pair().unwrap();
+    let fd = local.into_raw_fd();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        let _ = peer.read(&mut buf);
+        let _ = peer.write_all(&response);
+    });
+    Rtnetlink { fd, seq: 1 }
+}
+
+fn ack_bytes(error: i32, typ: u16) -> Vec<u8> {
+    let len = std::mem::size_of::<NlMsgHdr>() + std::mem::size_of::<NlMsgErr>();
+    let mut buf = vec![0u8; len];
+    let hdr = nlmsg_header(len, typ, 0, 1);
+    unsafe { std::ptr::write_unaligned(buf.as_mut_ptr() as *mut NlMsgHdr, hdr) };
+    let err = NlMsgErr {
+        error,
+        msg: NlMsgHdr::default(),
+    };
+    unsafe {
+        std::ptr::write_unaligned(
+            buf.as_mut_ptr().add(std::mem::size_of::<NlMsgHdr>()) as *mut NlMsgErr,
+            err,
+        )
+    };
+    buf
+}
+
+#[test]
+fn recv_ack_classifies_short_wrong_type_and_error_acks() {
+    let mut rt = rt_with_response(vec![0u8; 1]);
+    assert!(matches!(
+        rt.send_and_ack(b"x", false),
+        Err(RtError::Ack { msg, .. }) if msg.contains("short ack")
+    ));
+
+    let mut rt = rt_with_response(ack_bytes(0, RTM_NEWRULE));
+    assert!(matches!(
+        rt.send_and_ack(b"x", false),
+        Err(RtError::Ack { msg, .. }) if msg.contains("not NLMSG_ERROR")
+    ));
+
+    let mut rt = rt_with_response(ack_bytes(-libc::EEXIST, NLMSG_ERROR));
+    assert!(rt.send_and_ack(b"x", true).is_ok());
+
+    let mut rt = rt_with_response(ack_bytes(-libc::EEXIST, NLMSG_ERROR));
+    assert!(matches!(
+        rt.send_and_ack(b"x", false),
+        Err(RtError::Ack { code, .. }) if code == libc::EEXIST
+    ));
+}
+
+#[test]
+fn send_to_invalid_fd_reports_io_error() {
+    let mut rt = Rtnetlink { fd: -1, seq: 1 };
+    assert!(matches!(rt.send_and_ack(b"x", false), Err(RtError::Io(_))));
+}
+
+#[test]
+fn push_attr_pads_payload_to_four_bytes() {
+    let mut buf = Vec::new();
+    push_attr(&mut buf, 1, &[1, 2, 3]);
+    assert_eq!(buf.len(), 8);
+    assert_eq!(buf[7], 0);
 }
