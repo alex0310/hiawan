@@ -197,6 +197,19 @@ mod tests {
     }
 
     #[test]
+    fn light_engine_boundary_is_explicit() {
+        // §10 ACCEPTED DEVIATION: лёгкий движок — только SOCKS5/HTTP CONNECT;
+        // тяжёлые outbound обязаны идти через external xray/sing-box.
+        for kind in ["socks5", "http"] {
+            assert!(parse_config(&cfg("light", kind)).is_ok());
+        }
+        for kind in ["vless", "trojan", "shadowsocks"] {
+            assert!(parse_config(&cfg("light", kind)).is_err());
+            assert!(parse_config(&cfg("external", kind)).is_ok());
+        }
+    }
+
+    #[test]
     fn parses_domains_file_for_split() {
         let text = cfg("light", "socks5").replace(
             "\"credential\"",
