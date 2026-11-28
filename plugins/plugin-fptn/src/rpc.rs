@@ -457,29 +457,11 @@ fn encode_stats_notif(n: &StatsNotif) -> String {
 }
 
 fn ok_resp(id: Option<u64>, result_json: &str) -> String {
-    match id {
-        Some(id) => format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}",
-            id, result_json
-        ),
-        None => format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":{}}}",
-            result_json
-        ),
-    }
+    hiawan_plugin_sdk::json::rpc_ok(id, result_json)
 }
 
 fn err_resp(id: Option<u64>, code: i64, message: &str) -> String {
-    let id_s = match id {
-        Some(id) => id.to_string(),
-        None => "null".to_string(),
-    };
-    format!(
-        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":{},\"message\":{}}}}}",
-        id_s,
-        code,
-        json_str(message)
-    )
+    hiawan_plugin_sdk::json::rpc_err(id, code, message)
 }
 
 #[cfg(test)]

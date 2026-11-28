@@ -85,6 +85,21 @@ pub fn encode_dns_record(domain: &str, ips: &[String], ttl: u32, rcode: u8) -> S
     out
 }
 
+/// JSON-RPC 2.0 успешный ответ с уже готовым JSON-значением `result`.
+pub fn rpc_ok(id: Option<u64>, result_json: &str) -> String {
+    let id = id.map(|n| n.to_string()).unwrap_or_else(|| "null".into());
+    format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result_json}}}")
+}
+
+/// JSON-RPC 2.0 ошибка; `message` экранируется тем же хелпером, что и dns.sock.
+pub fn rpc_err(id: Option<u64>, code: i64, message: &str) -> String {
+    let id = id.map(|n| n.to_string()).unwrap_or_else(|| "null".into());
+    format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":{code},\"message\":{}}}}}",
+        escape_json_string(message)
+    )
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JsonErr {
     Unexpected(char),
@@ -335,6 +350,18 @@ mod tests {
         assert!(parse("{").is_err());
         assert!(parse("\"\\q\"").is_err());
         assert!(parse("1 2").is_err());
+    }
+
+    #[test]
+    fn rpc_helpers_render_contract() {
+        assert_eq!(
+            rpc_ok(Some(7), "{\"state\":\"up\"}"),
+            "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"state\":\"up\"}}"
+        );
+        assert_eq!(
+            rpc_err(None, -32600, "bad\nline"),
+            "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"bad\\nline\"}}"
+        );
     }
 
     #[test]

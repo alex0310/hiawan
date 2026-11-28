@@ -162,24 +162,15 @@ impl<R: CmdRunner> AwgServer<R> {
 }
 
 pub fn ok_resp(id: Option<u64>, result: &str) -> String {
-    format!(
-        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{result}}}",
-        id.map(|n| n.to_string())
-            .unwrap_or_else(|| "null".to_string())
-    )
+    hiawan_plugin_sdk::json::rpc_ok(id, result)
 }
 
 pub fn err_resp(id: Option<u64>, code: i32, message: &str) -> String {
-    format!(
-        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":{code},\"message\":{}}}}}",
-        id.map(|n| n.to_string())
-            .unwrap_or_else(|| "null".to_string()),
-        json_str(message)
-    )
+    hiawan_plugin_sdk::json::rpc_err(id, code.into(), message)
 }
 
 fn json_str(s: &str) -> String {
-    format!("\"{}\"", escape(s))
+    hiawan_plugin_sdk::json::escape_json_string(s)
 }
 
 pub fn escape(s: &str) -> String {
