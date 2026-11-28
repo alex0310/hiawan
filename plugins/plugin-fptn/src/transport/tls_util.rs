@@ -417,6 +417,32 @@ mod tests {
     }
 
     #[test]
+    fn connect_addrs_with_retries_reality_and_succeeds() {
+        use std::cell::Cell;
+
+        let addrs = ["127.0.0.1:443".parse::<SocketAddr>().unwrap()];
+        let calls = Cell::new(0);
+        let stream = connect_addrs_with(
+            &addrs,
+            "localhost",
+            true,
+            Duration::from_millis(1),
+            0,
+            |_, _, _, _, _| {
+                calls.set(calls.get() + 1);
+                if calls.get() < 3 {
+                    return Err(io::Error::other("no decoy ServerHello"));
+                }
+                let (client, _server) = tcp_pair();
+                TlsStream::from_test_socket(client, "localhost")
+            },
+        )
+        .unwrap();
+        assert_eq!(calls.get(), 3);
+        assert!(stream.raw_fd() >= 0);
+    }
+
+    #[test]
     fn connect_tcp_marked_covers_ipv4_ipv6_and_errors() {
         use std::net::SocketAddr;
 

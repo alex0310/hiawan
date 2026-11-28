@@ -1,5 +1,5 @@
 use std::io::{self, BufRead, Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::os::fd::AsRawFd;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -209,17 +209,37 @@ fn connect_tcp_marked(
 
 /// Try every resolved address (and, in reality mode, every attempt) in order.
 fn connect_addrs(
-    addrs: &[std::net::SocketAddr],
+    addrs: &[SocketAddr],
     name: &str,
     reality: bool,
     timeout: Duration,
     fwmark: u32,
 ) -> io::Result<TlsStream> {
+    connect_addrs_with(
+        addrs,
+        name,
+        reality,
+        timeout,
+        fwmark,
+        TlsStream::connect_once,
+    )
+}
+
+/// Перебор адресов с инъецированным connect: тесты проверяют успех и повторы
+/// Reality, не поднимая настоящий TLS-сервер.
+fn connect_addrs_with(
+    addrs: &[SocketAddr],
+    name: &str,
+    reality: bool,
+    timeout: Duration,
+    fwmark: u32,
+    connect: impl Fn(&SocketAddr, &str, bool, Duration, u32) -> io::Result<TlsStream>,
+) -> io::Result<TlsStream> {
     let attempts = if reality { REALITY_ATTEMPTS } else { 1 };
     let mut last_err = None;
     for addr in addrs {
         for _ in 0..attempts {
-            match TlsStream::connect_once(addr, name, reality, timeout, fwmark) {
+            match connect(addr, name, reality, timeout, fwmark) {
                 Ok(stream) => return Ok(stream),
                 Err(e) => last_err = Some(e),
             }

@@ -192,6 +192,12 @@ mod tests {
     fn json_handles_escapes() {
         let body = r#"{"token": "a\"b\nc"}"#;
         assert_eq!(json_value(body, "token").as_deref(), Some("a\"b\nc"));
+        let all = r#"{"token":"a\rb\tc\"d\\e\/f\qg"}"#;
+        assert_eq!(
+            json_value(all, "token").as_deref(),
+            Some("a\rb\tc\"d\\e/fqg")
+        );
+        assert_eq!(json_value(r#"{"token":"abc"#, "token"), None);
     }
 
     #[test]
