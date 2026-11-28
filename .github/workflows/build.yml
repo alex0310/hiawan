@@ -90,7 +90,54 @@ jobs:
           path: emu/artifacts/uart-mipsel.log
           if-no-files-found: error
 
+  userspace:
+    runs-on: ubuntu-latest
+    # P5: userspace строится один раз на уникальный rust_target и переиспользуется
+    # всеми архитектурами матрицы (11 arch → 5 сборок) и .ipk-пакетом.
+    strategy:
+      fail-fast: false
+      matrix:
+        rust_target:
+          - aarch64-unknown-linux-musl
+          - armv7-unknown-linux-musleabihf
+          - i686-unknown-linux-musl
+          - riscv64gc-unknown-linux-musl
+          - x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.14.1
+      - name: Install cargo-zigbuild
+        run: cargo install cargo-zigbuild --locked
+      - name: Build userspace for ${{ matrix.rust_target }}
+        run: |
+          . tools/repro-env.sh
+          rustup target add ${{ matrix.rust_target }}
+          PATH="$(dirname "$(command -v zig)"):$PATH" \
+            RUSTFLAGS="-D warnings" cargo zigbuild --release \
+              --target ${{ matrix.rust_target }} \
+              -p hiawan-steerd -p hiawan-ctl -p hiawan-masque -p hiawan-box-connector \
+              -p hiawan-plugin-dnsd -p hiawan-plugin-fptn -p hiawan-plugin-box \
+              -p hiawan-plugin-awg --bins
+      - uses: actions/upload-artifact@v4
+        with:
+          name: userspace-${{ matrix.rust_target }}
+          path: |
+            target/${{ matrix.rust_target }}/release/hiawan-steerd
+            target/${{ matrix.rust_target }}/release/hiawan-ctl
+            target/${{ matrix.rust_target }}/release/hiawan-masque
+            target/${{ matrix.rust_target }}/release/hiawan-box-connector
+            target/${{ matrix.rust_target }}/release/plugin-dnsd
+            target/${{ matrix.rust_target }}/release/plugin-fptn
+            target/${{ matrix.rust_target }}/release/fptn-tcp-probe
+            target/${{ matrix.rust_target }}/release/plugin-box
+            target/${{ matrix.rust_target }}/release/plugin-awg
+          if-no-files-found: error
+
   packages:
+    needs: userspace
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -169,12 +216,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: goto-bus-stop/setup-zig@v2
+      - name: Download prebuilt userspace
+        if: matrix.rust_target != ''
+        uses: actions/download-artifact@v4
         with:
-          version: 0.14.1
-      - name: Install cargo-zigbuild
-        run: cargo install cargo-zigbuild --locked
-      - name: Build userspace (.apk) and kmod against OpenWrt 25.12.6 SDK
+          name: userspace-${{ matrix.rust_target }}
+          path: target/${{ matrix.rust_target }}/release
+      - name: Restore executable bits
+        if: matrix.rust_target != ''
+        run: chmod +x target/${{ matrix.rust_target }}/release/*
+      - name: Cache OpenWrt SDK archive
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sdk-cache/${{ matrix.sdk_file }}
+          key: sdk-25.12.6-${{ matrix.sdk_file }}
+      - name: Build .apk and kmod against OpenWrt 25.12.6 SDK
         env:
           SDK_TARGET: ${{ matrix.target }}
           SDK_FILE: ${{ matrix.sdk_file }}
@@ -185,10 +241,11 @@ jobs:
         run: |
           HIAWAN_CI_ARCH="$CI_ARCH" \
           HIAWAN_CI_SDK_URL="https://downloads.openwrt.org/releases/25.12.6/targets/$SDK_TARGET/$SDK_FILE" \
+          HIAWAN_CI_SDK_CACHE="$RUNNER_TEMP/sdk-cache/$SDK_FILE" \
           HIAWAN_CI_RUST_TARGET="$CI_RUST_TARGET" \
+          HIAWAN_CI_PREBUILT="$([ -n "$CI_RUST_TARGET" ] && echo 1 || echo 0)" \
           HIAWAN_CI_CROSS="$CI_CROSS" \
           HIAWAN_CI_LINUX_ARCH="$CI_LINUX_ARCH" \
-          HIAWAN_CI_ZIG="$(command -v zig)" \
           HIAWAN_CI_OUT="ci-artifacts/$CI_ARCH" \
           HIAWAN_CI_JOBS=2 \
             sh tools/ci-sdk-build.sh
@@ -199,22 +256,25 @@ jobs:
           if-no-files-found: error
 
   packages-ipk:
+    needs: userspace
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: goto-bus-stop/setup-zig@v2
+      - name: Download prebuilt aarch64 userspace
+        uses: actions/download-artifact@v4
         with:
-          version: 0.14.1
-      - name: Install cargo-zigbuild
-        run: cargo install cargo-zigbuild --locked
+          name: userspace-aarch64-unknown-linux-musl
+          path: target/aarch64-unknown-linux-musl/release
+      - name: Restore executable bits
+        run: chmod +x target/aarch64-unknown-linux-musl/release/*
       - name: Build userspace .ipk for OpenWrt 24.10/opkg
         env:
           HIAWAN_CI_ARCH: aarch64_cortex-a53
           HIAWAN_CI_RUST_TARGET: aarch64-unknown-linux-musl
+          HIAWAN_CI_PREBUILT: 1
           HIAWAN_CI_OUT: ci-artifacts/ipk-24.10
-        run: |
-          HIAWAN_CI_ZIG="$(command -v zig)" sh tools/ci-ipk-build.sh
+        run: sh tools/ci-ipk-build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: hiawan-ipk-24.10
@@ -230,6 +290,8 @@ jobs:
         run: |
           cargo install cargo-fuzz --locked
           cd fuzz
+          # fuzz_netlink_ipc оставлен намеренно: §25 ТЗ требует 4 таргета,
+          # а core::ipc сохранён в pub mod как ACCEPTED DEVIATION.
           for t in fuzz_tls_sni fuzz_quic_initial fuzz_minisign fuzz_netlink_ipc; do
             cargo fuzz run "$t" -- -max_total_time=30 -rss_limit_mb=256
           done

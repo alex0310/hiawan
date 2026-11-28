@@ -50,7 +50,7 @@ HIAWAN_SRC="$REPO" TARGET="$RUST_TARGET" ARCH="$ARCH" OUT="$OUT" \
     sh "$REPO/tools/build-ipks.sh"
 
 COUNT=$(find "$OUT" -maxdepth 1 -type f -name '*.ipk' | wc -l)
-[ "$COUNT" -eq 6 ] || fail "ожидалось 6 .ipk, получено $COUNT"
+[ "$COUNT" -eq 7 ] || fail "ожидалось 7 .ipk, получено $COUNT"
 (cd "$OUT" && sha256sum -c SHA256SUMS >/dev/null) || fail "SHA256SUMS не сходится"
 printf '{"arch":"%s","rust_target":"%s","prebuilt":%s,"packages":%s,"out":"%s"}\n' \
     "$ARCH" "$RUST_TARGET" "$PREBUILT" "$COUNT" "$OUT"

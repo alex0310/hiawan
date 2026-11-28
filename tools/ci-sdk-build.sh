@@ -40,25 +40,45 @@ mkdir -p "$OUT"
 # stale-файлы в отчёт и контрольные суммы.
 rm -f "$OUT"/hiawan* "$OUT"/SHA256SUMS
 
+PREBUILT=${HIAWAN_CI_PREBUILT:-0}
 if [ -n "$RUST_TARGET" ]; then
-    command -v rustup >/dev/null 2>&1 || fail "rustup не найден"
-    command -v cargo-zigbuild >/dev/null 2>&1 || fail "cargo-zigbuild не найден"
-    [ -n "$ZIG" ] || ZIG=$(command -v zig 2>/dev/null || true)
-    [ -n "$ZIG" ] && [ -x "$ZIG" ] || fail "zig не найден"
-    PATH="$(dirname "$ZIG"):$PATH"
-    export PATH
-    rustup target add "$RUST_TARGET"
-    RUSTFLAGS="-D warnings" cargo zigbuild --release --target "$RUST_TARGET" \
-        -p hiawan-steerd -p hiawan-ctl -p hiawan-masque -p hiawan-box-connector \
-        -p hiawan-plugin-dnsd -p hiawan-plugin-fptn -p hiawan-plugin-box -p hiawan-plugin-awg --bins
+    # userspace собирается один раз на rust_target в отдельном CI-джобе и
+    # переиспользуется всеми архитектурами с этим же target (P5).
+    if [ "$PREBUILT" = 1 ]; then
+        for bin in hiawan-steerd hiawan-ctl hiawan-masque hiawan-box-connector \
+                   plugin-dnsd plugin-fptn fptn-tcp-probe plugin-box plugin-awg; do
+            [ -x "$REPO/target/$RUST_TARGET/release/$bin" ] ||
+                fail "нет готового бинарника $bin (HIAWAN_CI_PREBUILT=1)"
+        done
+    else
+        command -v rustup >/dev/null 2>&1 || fail "rustup не найден"
+        command -v cargo-zigbuild >/dev/null 2>&1 || fail "cargo-zigbuild не найден"
+        [ -n "$ZIG" ] || ZIG=$(command -v zig 2>/dev/null || true)
+        [ -n "$ZIG" ] && [ -x "$ZIG" ] || fail "zig не найден"
+        PATH="$(dirname "$ZIG"):$PATH"
+        export PATH
+        rustup target add "$RUST_TARGET"
+        RUSTFLAGS="-D warnings" cargo zigbuild --release --target "$RUST_TARGET" \
+            -p hiawan-steerd -p hiawan-ctl -p hiawan-masque -p hiawan-box-connector \
+            -p hiawan-plugin-dnsd -p hiawan-plugin-fptn -p hiawan-plugin-box -p hiawan-plugin-awg --bins
+    fi
     export HIAWAN_SRC="$REPO"
 fi
 
+SDK_CACHE=${HIAWAN_CI_SDK_CACHE:-}
 if [ -n "${HIAWAN_CI_SDK:-}" ]; then
     SDK="$HIAWAN_CI_SDK"
 else
-    curl -fsSL --retry 2 --max-time 900 -o "$WORK/sdk.tar.zst" "$SDK_URL" ||
-        fail "SDK не скачан: $SDK_URL"
+    if [ -n "$SDK_CACHE" ] && [ -s "$SDK_CACHE" ]; then
+        cp "$SDK_CACHE" "$WORK/sdk.tar.zst"
+    else
+        curl -fsSL --retry 2 --max-time 900 -o "$WORK/sdk.tar.zst" "$SDK_URL" ||
+            fail "SDK не скачан: $SDK_URL"
+        if [ -n "$SDK_CACHE" ]; then
+            mkdir -p "$(dirname "$SDK_CACHE")"
+            cp "$WORK/sdk.tar.zst" "$SDK_CACHE" || true
+        fi
+    fi
     tar --zstd -xf "$WORK/sdk.tar.zst" -C "$WORK"
     SDK=$(find "$WORK" -maxdepth 1 -type d -name 'openwrt-sdk-*' | head -n 1)
 fi
