@@ -27,8 +27,16 @@ pub fn run() -> i32 {
 fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
     signal::install_default_handlers();
     let env = PluginEnv::from_env()?;
-    let dir = PathBuf::from(".");
-    let mut server = AwgServer::new(SystemRunner, dir);
+    run_with(&env, &PathBuf::from("."), &signal::shutdown_requested)
+}
+
+/// Вся работа конфигуратора с инъецированным окружением и флагом остановки.
+pub fn run_with(
+    env: &PluginEnv,
+    dir: &std::path::Path,
+    shutdown: &dyn Fn() -> bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut server = AwgServer::new(SystemRunner, dir.to_path_buf());
     if let Some(request) = read_bootstrap_request(&PluginEnv::config_path()) {
         if let Some(reply) = server.handle_line(&request) {
             if reply.contains("\"error\"") {
@@ -37,7 +45,7 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    Ok(server.serve(std::path::Path::new(&env.plugin_sock))?)
+    Ok(server.serve_with(std::path::Path::new(&env.plugin_sock), shutdown)?)
 }
 
 /// Одноразовый запрос из `config.json`: `up` по полному конфигу или `down`

@@ -79,3 +79,18 @@ fn run_returns_error_without_environment() {
     }
     assert_eq!(run(), 1);
 }
+
+#[test]
+fn run_with_serves_and_stops_on_injected_shutdown() {
+    let dir = tmp("run");
+    let sock = dir.join("awg.sock");
+    let env = PluginEnv {
+        ctl_sock: dir.join("ctl.sock").to_string_lossy().into_owned(),
+        dns_sock: dir.join("dns.sock").to_string_lossy().into_owned(),
+        plugin_sock: sock.to_string_lossy().into_owned(),
+        plugin_name: "awg".to_string(),
+    };
+    run_with(&env, &dir, &|| true).unwrap();
+    assert!(!sock.exists()); // serve_with снимает ready-маркер и закрывает сокет
+    let _ = std::fs::remove_dir_all(dir);
+}

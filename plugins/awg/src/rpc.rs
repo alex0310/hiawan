@@ -135,10 +135,15 @@ impl<R: CmdRunner> AwgServer<R> {
 
     /// Слушать-liberal один сокет до истечения ≤2 с или SIGTERM.
     pub fn serve(&mut self, sock: &Path) -> io::Result<()> {
+        self.serve_with(sock, &signal::shutdown_requested)
+    }
+
+    /// Цикл с инъецированным флагом остановки (для тестов без signal/socket).
+    pub fn serve_with(&mut self, sock: &Path, shutdown: &dyn Fn() -> bool) -> io::Result<()> {
         let server = UdsNdjsonServer::bind(sock)?;
         hiawan_plugin_sdk::ready::mark_ready(&sock.to_string_lossy())?;
         server.set_nonblocking(true)?;
-        while !self.expired() && !signal::shutdown_requested() {
+        while !self.expired() && !shutdown() {
             match server.try_accept() {
                 Ok(Some(mut conn)) => {
                     if let Ok(lines) = conn.read_lines() {
