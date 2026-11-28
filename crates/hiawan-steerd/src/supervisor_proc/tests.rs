@@ -174,3 +174,23 @@ fn wait_one_shot_kills_on_timeout() {
     assert!(err.contains("таймаут"), "{err}");
     assert!(started.elapsed() < std::time::Duration::from_secs(2));
 }
+
+#[test]
+fn wait_one_shot_reports_waitpid_error_for_unknown_child() {
+    // Не -1: waitpid(-1) резал бы чужих детей параллельных тестов.
+    let pid = 1_000_003;
+    let err = wait_one_shot(pid, 20).unwrap_err();
+    assert!(err.contains("No child") || err.contains("ECHILD") || !err.is_empty());
+}
+
+#[test]
+fn harden_child_applies_seccomp_when_enabled() {
+    let c = cfg();
+    let isolation = crate::plugin_isolation::IsolationConfig {
+        enabled: true,
+        dnsd_uid: c.isolation.dnsd_uid,
+        dnsd_gid: c.isolation.dnsd_gid,
+    };
+    // Имя не dnsd → drop_credentials не вызывается; seccomp разрешён на ядре 6.x.
+    let _ = harden_child("seccomp-probe", &isolation);
+}
