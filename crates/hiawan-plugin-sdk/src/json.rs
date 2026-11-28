@@ -336,4 +336,30 @@ mod tests {
         assert!(parse("\"\\q\"").is_err());
         assert!(parse("1 2").is_err());
     }
+
+    #[test]
+    fn escape_covers_all_control_paths() {
+        assert_eq!(
+            escape_json_string("\r\t\u{1}\u{1f}"),
+            "\"\\r\\t\\u0001\\u001f\""
+        );
+    }
+
+    #[test]
+    fn parse_covers_all_string_escapes() {
+        let text = r#""\"\\\/\b\f\n\r\t\u0041\uD800""#;
+        let value = parse(text).unwrap();
+        assert_eq!(value.as_str(), Some("\"\\/\u{8}\u{c}\n\r\tA\u{FFFD}"));
+        assert_eq!(parse("\"é\"").unwrap().as_str(), Some("é"));
+    }
+
+    #[test]
+    fn parse_rejects_bad_unicode_escapes() {
+        assert!(parse(r#""\uZZZZ""#).is_err());
+        assert!(parse(r#""\u12""#).is_err());
+        assert!(parse("x").is_err());
+        assert!(parse("tru").is_err());
+        assert!(parse("fals").is_err());
+        assert!(parse("nul").is_err());
+    }
 }
