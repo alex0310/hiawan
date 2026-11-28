@@ -36,13 +36,16 @@ fn add(a: usize, b: usize) -> Option<usize> {
 /// Переменная длина QUIC (упрощённо: 1/2/4/8 байт по старшим битам).
 fn read_varint(d: &[u8], off: usize) -> Option<(u64, usize)> {
     let b0 = u8_at(d, off)?;
-    match b0 >> 6 {
-        0 => Some((b0 as u64, 1)),
-        1 => Some((
-            u16::from_be_bytes([b0 & 0x3f, u8_at(d, off + 1)?]) as u64,
-            2,
-        )),
-        2 => Some((
+    let kind = b0 >> 6;
+    if kind == 3 {
+        let mut v = 0u64;
+        for k in 0..8 {
+            let b = u8_at(d, add(off, 1 + k)?)?;
+            v = (v << 8) | b as u64;
+        }
+        Some((v & 0x3fff_ffff_ffff_ffff, 9))
+    } else if kind == 2 {
+        Some((
             u32::from_be_bytes([
                 b0 & 0x3f,
                 u8_at(d, off + 1)?,
@@ -50,16 +53,14 @@ fn read_varint(d: &[u8], off: usize) -> Option<(u64, usize)> {
                 u8_at(d, off + 3)?,
             ]) as u64,
             4,
-        )),
-        3 => {
-            let mut v = 0u64;
-            for k in 0..8 {
-                let b = u8_at(d, add(off, 1 + k)?)?;
-                v = (v << 8) | b as u64;
-            }
-            Some((v & 0x3fff_ffff_ffff_ffff, 9))
-        }
-        _ => None,
+        ))
+    } else if kind == 1 {
+        Some((
+            u16::from_be_bytes([b0 & 0x3f, u8_at(d, off + 1)?]) as u64,
+            2,
+        ))
+    } else {
+        Some((b0 as u64, 1))
     }
 }
 
@@ -349,6 +350,58 @@ mod tests {
         assert_eq!(slice_at(&[1], 1, 99), None);
         assert_eq!(u16_at(&[0x12, 0x34], 0), Some(0x1234));
         assert_eq!(u32_at(&[1, 2, 3, 4], 0), Some(0x0102_0304));
+    }
+
+    fn hello_with_extensions(exts: &[(u16, &[u8])]) -> Vec<u8> {
+        let mut ext = Vec::new();
+        for (kind, data) in exts {
+            ext.extend_from_slice(&kind.to_be_bytes());
+            ext.extend_from_slice(&(data.len() as u16).to_be_bytes());
+            ext.extend_from_slice(data);
+        }
+        let body_len = 2 + 32 + 1 + 2 + 2 + 1 + 1 + 2 + ext.len();
+        let mut hs = vec![
+            0x01,
+            (body_len >> 16) as u8,
+            (body_len >> 8) as u8,
+            body_len as u8,
+        ];
+        hs.extend_from_slice(&[0x03, 0x03]);
+        hs.extend_from_slice(&[0u8; 32]);
+        hs.push(0);
+        hs.extend_from_slice(&2u16.to_be_bytes());
+        hs.extend_from_slice(&[0x13, 0x01]);
+        hs.push(1);
+        hs.push(0);
+        hs.extend_from_slice(&(ext.len() as u16).to_be_bytes());
+        hs.extend_from_slice(&ext);
+        let mut rec = vec![0x16, 0x03, 0x01];
+        rec.extend_from_slice(&(hs.len() as u16).to_be_bytes());
+        rec.extend_from_slice(&hs);
+        rec
+    }
+
+    #[test]
+    fn client_hello_covers_alpn_ech_and_length_errors() {
+        let hello = hello_with_extensions(&[(0x0010, &[0, 1, 1, b'h']), (0xfe0d, &[1, 2, 3])]);
+        let i = parse_tls_client_hello(&hello).unwrap();
+        assert_eq!(i.alpn, Some(&b"h"[..]));
+        assert!(i.has_ech);
+
+        let zero = hello_with_extensions(&[(0x0000, &[])]);
+        assert!(parse_tls_client_hello(&zero).is_some());
+
+        let mut bad_hs = client_hello(b"x");
+        bad_hs[6..9].copy_from_slice(&[0xff, 0xff, 0xff]);
+        assert!(parse_tls_client_hello(&bad_hs).is_none());
+
+        let mut bad_ext = client_hello(b"x");
+        bad_ext[50..52].copy_from_slice(&[0xff, 0xff]);
+        assert!(parse_tls_client_hello(&bad_ext).is_none());
+
+        let mut bad_len = hello_with_extensions(&[(0x0010, &[0, 1, 1, b'h'])]);
+        bad_len[54..56].copy_from_slice(&[0xff, 0xff]);
+        assert!(parse_tls_client_hello(&bad_len).is_none());
     }
 
     #[test]
