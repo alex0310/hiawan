@@ -1,6 +1,7 @@
 //! Системная обвязка WARP: внешние `wg/awg`, `ip`, `nft`, `curl`.
 //! Чистая логика (рендер команд, парсинг, watchdog) — в `hiawan_ctl::warp`.
 
+use super::common::fail;
 use super::run_shell;
 use hiawan_ctl::cli::{self, WarpAction};
 use hiawan_ctl::warp;
@@ -19,11 +20,6 @@ pub(super) struct WarpOptions<'a> {
 }
 
 /// Лицензия из файла 0600 приоритетнее `--license` (тот виден в `ps`).
-fn fail(msg: &str) -> i32 {
-    eprintln!("hiawan-ctl: {msg}");
-    1
-}
-
 fn resolve_license(opts: &WarpOptions<'_>) -> Result<Option<String>, String> {
     if let Some(path) = opts.license_file {
         let text = std::fs::read_to_string(path).map_err(|e| format!("лицензия: {e}"))?;

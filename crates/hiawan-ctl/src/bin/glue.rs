@@ -10,6 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command as Process, Stdio};
 
+mod common;
 mod ctl_ext;
 mod masque_watchdog_sys;
 mod secrets;

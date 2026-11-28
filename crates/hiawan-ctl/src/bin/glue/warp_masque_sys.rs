@@ -2,6 +2,7 @@
 //! `/etc/init.d/hiawan-masque`, ip/nft/fw4-команды из чистой логики.
 //! Секреты (токен, P-256 ключ) не печатаются и не пишутся в логи.
 
+use super::common::{fail, sh_quote};
 use super::masque_watchdog_sys::{self, tun_present};
 use super::run_shell;
 use base64::engine::general_purpose::STANDARD;
@@ -44,15 +45,6 @@ pub(super) fn masque_cmd(action: MasqueAction, opts: MasqueOptions<'_>) -> i32 {
         MasqueAction::Status => status(&opts),
         MasqueAction::Watchdog => masque_watchdog_sys::watchdog(&opts),
     }
-}
-
-pub(super) fn fail(msg: &str) -> i32 {
-    eprintln!("hiawan-ctl: {msg}");
-    1
-}
-
-pub(super) fn sh_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 pub(super) fn masque_bin() -> String {

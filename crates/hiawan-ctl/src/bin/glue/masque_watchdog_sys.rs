@@ -1,9 +1,10 @@
 //! Системная обвязка watchdog MASQUE: проба точки, рестарт демона,
 //! ротация портов и fail-open. Чистые решения — в `warp::masque_watchdog`.
 
+use super::common::{fail, sh_quote};
 use super::run_shell;
 use super::warp_masque_sys::{
-    down, fail, load_cfg, masque_bin, sh_quote, up, wait_for_device, MasqueOptions, MASQUE_INIT,
+    down, load_cfg, masque_bin, up, wait_for_device, MasqueOptions, MASQUE_INIT,
 };
 use hiawan_ctl::warp::{masque_route, masque_watchdog};
 use std::process::Command as Process;
