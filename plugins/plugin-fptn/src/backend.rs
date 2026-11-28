@@ -1,6 +1,10 @@
 //! Реальный FPTN backend: фоновый поток туннеля + снимок состояния для RPC.
 
 use crate::rpc::{FptnBackend, StartParams, StartResult, StateNotif, StatsNotif, StatusResult};
+
+#[path = "backend/deps.rs"]
+mod deps;
+use deps::{RealTunnelDeps, TunnelDeps, TunnelTun};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -179,13 +183,25 @@ fn worker_main(
     snap: Arc<Mutex<TunnelSnapshot>>,
     tx: std::sync::mpsc::Sender<Result<StartResult, String>>,
 ) {
+    worker_main_with(RealTunnelDeps, params, stop, snap, tx);
+}
+
+///-worker_main с инъецированными зависимостями: тесты проверяют success-путь
+/// без TLS-сервера и `/dev/net/tun`.
+fn worker_main_with<D: TunnelDeps + Send + 'static>(
+    deps: D,
+    params: StartParams,
+    stop: Arc<AtomicBool>,
+    snap: Arc<Mutex<TunnelSnapshot>>,
+    tx: std::sync::mpsc::Sender<Result<StartResult, String>>,
+) {
     // §10.1: часы роутера часто расходятся до DHCP/NTP; синхронизируем время
     // до логина и DNS, иначе obfuscator отвергает корректный ответ сервера.
     let _ = crate::time::sync_at_startup();
     let lifetime = crate::strategy::parse_lifetime(&params.tunnel_lifetime);
     let mut first = true;
     while !stop.load(Ordering::Relaxed) {
-        match setup_tunnel(&params, &snap) {
+        match setup_tunnel_with(&deps, &params, &snap) {
             Ok((result, tun, ws, assigned)) => {
                 if first {
                     let _ = tx.send(Ok(result));
@@ -226,123 +242,17 @@ struct Assigned {
     ip6: Option<std::net::Ipv6Addr>,
 }
 
-/// Choose the candidate servers and the reality-mode decoy SNI.
-///
-/// The decoy must be a DNS name: rustls omits the SNI extension for an IP
-/// literal, and the FPTN server has no cached ServerHello for an IP, so a
-/// handshake with an IP SNI fails with `no decoy ServerHello`. Upstream uses
-/// `google.com` by default (`FPTN_DEFAULT_SNI`).
-fn select_login_target_with_strategy(
-    cfg: &crate::config::ClientConfig,
-    preferred: &str,
-    sni: &str,
-    strategy: crate::strategy::Strategy,
-    rotation: usize,
-) -> Result<(Vec<crate::config::ServerInfo>, String), String> {
-    let names: Vec<String> = preferred
-        .split(',')
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
-        .collect();
-    let candidates = crate::strategy::select(&cfg.selected_servers(&names), strategy, rotation);
-    if candidates.is_empty() {
-        return Err("no servers in token".into());
-    }
-    let decoy = if sni.is_empty() {
-        DEFAULT_DECOY_SNI.to_string()
-    } else {
-        sni.to_string()
-    };
-    Ok((candidates, decoy))
-}
+#[path = "backend/login.rs"]
+mod login;
+pub(crate) use login::select_login_target_with_strategy;
+#[cfg(test)]
+pub(crate) use login::{login_race, pick_login_candidates};
 
-fn pick_login_candidates(
-    candidates: &[crate::config::ServerInfo],
-) -> Vec<crate::config::ServerInfo> {
-    candidates
-        .iter()
-        .take(MAX_LOGIN_CANDIDATES)
-        .cloned()
-        .collect()
-}
-
-/// Race a login against several candidate servers, keeping the first success.
-///
-/// A single FPTN node may have a dead decoy (no cached ServerHello): trying
-/// only `servers[0]` then fails with `no decoy ServerHello` even though other
-/// nodes work. Upstream races a random half of the candidates; here we race
-/// the whole token, bounded by `MAX_LOGIN_CANDIDATES`.
-fn login_race(
-    candidates: &[crate::config::ServerInfo],
-    sni: &str,
-    username: &str,
-    password: &str,
-    reality: bool,
-    timeout: Duration,
-    fwmark: u32,
-) -> Result<(crate::config::ServerInfo, String), String> {
-    // The supervisor caps plugin address space at 16 MB; a default 2 MB
-    // thread stack × 18 workers would exhaust it. TLS buffers are heap-based,
-    // so a small stack per worker is sufficient.
-    const STACK_BYTES: usize = 256 * 1024;
-    let picked = pick_login_candidates(candidates);
-    let (tx, rx) =
-        std::sync::mpsc::channel::<(crate::config::ServerInfo, Result<String, String>)>();
-    let mut spawned = 0usize;
-    for server in picked {
-        let tx = tx.clone();
-        let sni = sni.to_string();
-        let user = username.to_string();
-        let pass = password.to_string();
-        if std::thread::Builder::new()
-            .stack_size(STACK_BYTES)
-            .spawn(move || {
-                let result = crate::api::login_with_mark(
-                    &server.host,
-                    server.port,
-                    &sni,
-                    &user,
-                    &pass,
-                    reality,
-                    timeout,
-                    fwmark,
-                )
-                .map_err(|e| e.to_string());
-                let _ = tx.send((server, result));
-            })
-            .is_ok()
-        {
-            spawned += 1;
-        }
-    }
-    if spawned == 0 {
-        return Err("cannot spawn login workers (address space limit?)".into());
-    }
-    drop(tx);
-    let deadline = Instant::now() + timeout + Duration::from_secs(3);
-    let mut last_err = "no servers responded".to_string();
-    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-        match rx.recv_timeout(remaining) {
-            Ok((server, Ok(token))) => return Ok((server, token)),
-            Ok((_, Err(e))) => last_err = e,
-            Err(_) => break,
-        }
-    }
-    Err(format!("login failed on all candidates: {last_err}"))
-}
-
-fn setup_tunnel(
+fn setup_tunnel_with<D: TunnelDeps>(
+    deps: &D,
     params: &StartParams,
     snap: &Arc<Mutex<TunnelSnapshot>>,
-) -> Result<
-    (
-        StartResult,
-        crate::tun::Tun,
-        crate::transport::ws::WsClient,
-        Assigned,
-    ),
-    String,
-> {
+) -> Result<(StartResult, D::Tun, D::Ws, Assigned), String> {
     let cfg = ctx(
         "token",
         crate::config::ClientConfig::parse_token(&params.access_token),
@@ -356,7 +266,7 @@ fn setup_tunnel(
         rotation,
     )?;
     let reality = true;
-    let (server, token) = login_race(
+    let (server, token) = deps.login(
         &candidates,
         &sni,
         &cfg.username,
@@ -367,7 +277,7 @@ fn setup_tunnel(
     )?;
     let (dns4, dns6) = ctx(
         "dns",
-        crate::api::dns_with_mark(
+        deps.dns(
             &server.host,
             server.port,
             &sni,
@@ -377,18 +287,20 @@ fn setup_tunnel(
             params.fwmark,
         ),
     )?;
-    let mut ctrl = crate::ctrl::Controller::new_with_mark(
-        &server.host,
-        server.port,
-        &sni,
-        &token,
-        reality,
-        params.fwmark,
-    );
-    let ws = ctx("ws", ctrl.connect_ws(None, None, Duration::from_secs(10)))?;
-    let a = ctrl.assigned().ok_or("no IP assignment")?;
+    let (ws, a) = ctx(
+        "ws",
+        deps.ws(
+            &server.host,
+            server.port,
+            &sni,
+            &token,
+            reality,
+            params.fwmark,
+            Duration::from_secs(10),
+        ),
+    )?;
     let tun_name = "tun-fptn0".to_string();
-    let tun = ctx("tun", crate::tun::Tun::open(&tun_name))?;
+    let mut tun = ctx("tun", deps.open_tun(&tun_name))?;
     ctx("mtu", tun.set_mtu(1400))?;
     let ipv4 = parse_cidr(&a.ipv4, 24);
     let ipv6 = parse_cidr_v6(&a.ipv6, 64);
@@ -481,3 +393,7 @@ include!("backend_relay.rs");
 #[cfg(test)]
 #[path = "backend_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "backend/setup_tests.rs"]
+mod setup_tests;
