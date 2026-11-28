@@ -1,0 +1,29 @@
+[package]
+name = "hiawan-nostd-smoke"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Working #![no_std] #![no_main] binary proving the hiawan-entry template"
+# Отдельный workspace: рабочие гейты основной сборки не должны требовать
+# panic=abort в dev-профиле для бинарника без std.
+[workspace]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[[bin]]
+name = "hiawan-nostd-smoke"
+path = "src/main.rs"
+
+[dependencies]
+hiawan-entry = { path = "../hiawan-entry", version = "0.1.0" }
+
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = true
