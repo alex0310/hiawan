@@ -302,3 +302,94 @@ fn http_connect_handshake_rejects_bad_requests() {
         assert!(http_connect_handshake(&mut server, body[0]).is_err());
     }
 }
+
+fn uds_tcp_pair() -> (TcpStream, std::os::unix::net::UnixStream) {
+    use std::os::fd::{FromRawFd, IntoRawFd};
+    let (local, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    let stream = unsafe { TcpStream::from_raw_fd(local.into_raw_fd()) };
+    (stream, peer)
+}
+
+#[test]
+fn socks5_handshake_covers_address_types_and_errors() {
+    use std::io::Write;
+
+    let (mut stream, mut peer) = uds_tcp_pair();
+    peer.write_all(&[1, 0, 5, 1, 0, 1, 1, 2, 3, 4, 0x01, 0xbb])
+        .unwrap();
+    let (host, port, socks) = socks5_handshake(&mut stream, 5).unwrap();
+    assert_eq!(host, "1.2.3.4");
+    assert_eq!(port, 443);
+    assert!(socks);
+
+    let (mut stream, mut peer) = uds_tcp_pair();
+    peer.write_all(&[1, 0, 5, 1, 0, 3, 3, b'a', b'b', b'c', 0x00, 0x50])
+        .unwrap();
+    let (host, port, _) = socks5_handshake(&mut stream, 5).unwrap();
+    assert_eq!(host, "abc");
+    assert_eq!(port, 80);
+
+    let (mut stream, mut peer) = uds_tcp_pair();
+    let mut req = vec![1, 0, 5, 1, 0, 4];
+    req.extend_from_slice(&[0u8; 16]);
+    req.extend_from_slice(&[0x01, 0xbb]);
+    peer.write_all(&req).unwrap();
+    let (host, port, _) = socks5_handshake(&mut stream, 5).unwrap();
+    assert_eq!(host, "::");
+    assert_eq!(port, 443);
+
+    let (mut stream, mut peer) = uds_tcp_pair();
+    peer.write_all(&[4]).unwrap();
+    assert!(socks5_handshake(&mut stream, 4).is_err());
+
+    let (mut stream, mut peer) = uds_tcp_pair();
+    peer.write_all(&[1, 2, 0, 1]).unwrap();
+    assert!(socks5_handshake(&mut stream, 5).is_err());
+
+    let (mut stream, mut peer) = uds_tcp_pair();
+    peer.write_all(&[1, 0, 5, 2, 0, 1, 1, 1, 1, 1, 0, 80])
+        .unwrap();
+    assert!(socks5_handshake(&mut stream, 5).is_err());
+
+    let (mut stream, mut peer) = uds_tcp_pair();
+    peer.write_all(&[1, 0, 5, 1, 0, 9]).unwrap();
+    assert!(socks5_handshake(&mut stream, 5).is_err());
+
+    let (mut stream, mut peer) = uds_tcp_pair();
+    peer.write_all(&[1, 0, 5, 1, 0, 3, 2, 0xff, 0xff, 0, 80])
+        .unwrap();
+    assert!(socks5_handshake(&mut stream, 5).is_err());
+}
+
+#[test]
+fn http_connect_handshake_covers_success_and_errors() {
+    use std::io::Write;
+
+    let (mut stream, mut peer) = uds_tcp_pair();
+    peer.write_all(b"ONNECT example.com:443 HTTP/1.1\r\nHost: x\r\n\r\n")
+        .unwrap();
+    let (host, port, socks) = http_connect_handshake(&mut stream, b'C').unwrap();
+    assert_eq!(host, "example.com");
+    assert_eq!(port, 443);
+    assert!(!socks);
+
+    let (mut stream, mut peer) = uds_tcp_pair();
+    peer.write_all(b"ET / HTTP/1.1\r\n\r\n").unwrap();
+    assert!(http_connect_handshake(&mut stream, b'G').is_err());
+
+    let (mut stream, mut peer) = uds_tcp_pair();
+    peer.write_all(b"ONNECT example.com HTTP/1.1\r\n\r\n")
+        .unwrap();
+    assert!(http_connect_handshake(&mut stream, b'C').is_err());
+
+    let (mut stream, mut peer) = uds_tcp_pair();
+    peer.write_all(b"ONNECT example.com:bad HTTP/1.1\r\n\r\n")
+        .unwrap();
+    assert!(http_connect_handshake(&mut stream, b'C').is_err());
+
+    let (mut stream, mut peer) = uds_tcp_pair();
+    peer.write_all(b"ONNECT example.com:443 HTTP/1.1\r\nHost: x\n")
+        .unwrap();
+    drop(peer);
+    assert!(http_connect_handshake(&mut stream, b'C').is_err());
+}
