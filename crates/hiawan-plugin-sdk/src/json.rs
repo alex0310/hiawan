@@ -389,4 +389,20 @@ mod tests {
         assert!(parse("fals").is_err());
         assert!(parse("nul").is_err());
     }
+
+    #[test]
+    fn parse_covers_remaining_error_and_depth_branches() {
+        assert!(JVal::Num(1).as_bool().is_none());
+        assert_eq!(parse(r#""\u00ff""#).unwrap().as_str(), Some("ÿ"));
+        assert!(parse("\"\u{1}\"").is_err());
+
+        let deep_arr = format!("{}{}", "[".repeat(33), "]".repeat(33));
+        assert!(parse(&deep_arr).is_err());
+        let deep_obj = format!("{}{}", "{\"a\":".repeat(33), "}".repeat(33));
+        assert!(parse(&deep_obj).is_err());
+
+        assert!(parse("[1 2]").is_err());
+        assert!(parse("{\"a\" 1}").is_err());
+        assert!(parse("{\"a\":1 2}").is_err());
+    }
 }

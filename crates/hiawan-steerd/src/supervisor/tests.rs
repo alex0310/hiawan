@@ -464,3 +464,6 @@ fn try_start_box_finds_profile_in_memory() {
     let c = cfg("/no/such/spec.json", true);
     s.try_start("box", &c, None, 1000, &mut |_| {});
 }
+
+#[path = "fd_glue_tests.rs"]
+mod fd_glue_tests;
