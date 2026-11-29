@@ -53,7 +53,7 @@ const HiawanView = view.extend({
 
 		var root = E('div', {}, [
 			E('h2', {}, 'Hiawan'),
-			E('p', {}, 'JSON-only control plane: spec.json is the single source of truth. Secret values are shown as <redacted> and preserved on save.'),
+			E('p', {}, 'JSON-only control plane: spec.json is the single source of truth. Secret values are shown as &lt;redacted&gt; and preserved on save.'),
 			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Status'), status ]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, 'Tunnel'),

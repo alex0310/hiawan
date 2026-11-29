@@ -8,7 +8,7 @@ ROOT=feeds/hiawan/luci-app-hiawan/files
 UCODE="$ROOT/usr/share/rpcd/ucode/hiawan"
 ACL="$ROOT/usr/share/rpcd/acl.d/luci-app-hiawan.json"
 MENU="$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json"
-VIEW="$ROOT/www/luci-static/resources/view/hiawan/panel.js"
+VIEW="$ROOT/www/luci-static/resources/view/hiawan/main.js"
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
@@ -22,7 +22,7 @@ node --check "$VIEW" || fail "view: синтаксис JS"
 grep -q "'require view';" "$VIEW" || fail "view: нет require view"
 grep -q 'const HiawanView = view.extend({' "$VIEW" || fail "view: класс не наследует View"
 grep -q 'Object.setPrototypeOf(HiawanView, view)' "$VIEW" || fail "view: нет явной связки прототипа"
-grep -q '"path": "hiawan/panel"' "$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json" || fail "menu: неверный путь view"
+grep -q '"path": "hiawan/main"' "$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json" || fail "menu: неверный путь view"
 
 # §5.6 ТЗ: в образе не должно быть luci-app-fptn, /etc/config/fptn,
 # 99-fptn, fptn.init и «адаптера UCI↔JSON».
