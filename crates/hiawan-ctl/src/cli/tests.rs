@@ -470,3 +470,29 @@ fn parse_curl_http_output_extracts_status() {
     assert_eq!(body, "error code: 522");
     assert_eq!(status, Some(522));
 }
+
+#[test]
+fn rpc_command_for_rpcd_adapter() {
+    assert_eq!(
+        parse(&argv(&["rpc", "spec.get"])).unwrap(),
+        Command::Rpc {
+            method: "spec.get".into(),
+            params: None,
+        }
+    );
+    assert_eq!(
+        parse(&argv(&[
+            "rpc",
+            "spec.set",
+            "--params",
+            r#"{"spec":"/run/hiawan/spec.luci.json"}"#,
+        ]))
+        .unwrap(),
+        Command::Rpc {
+            method: "spec.set".into(),
+            params: Some(r#"{"spec":"/run/hiawan/spec.luci.json"}"#.into()),
+        }
+    );
+    assert!(parse(&argv(&["rpc", "Bad.Method"])).is_err());
+    assert!(parse(&argv(&["rpc"])).is_err());
+}

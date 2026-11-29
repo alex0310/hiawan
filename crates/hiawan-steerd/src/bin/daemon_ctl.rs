@@ -67,6 +67,32 @@ fn event(ring: &mut LogRing, now: u64, text: &str) {
     );
 }
 
+/// Каталог rpcd/LuCI: только эти временные файлы демон удаляет после чтения.
+const LUCI_TMP_PREFIX: &str = "/run/hiawan/spec.luci.";
+
+fn read_spec_input(text: Option<String>, path: Option<String>) -> Result<String, String> {
+    if let Some(t) = text {
+        return Ok(t);
+    }
+    let Some(p) = path else {
+        return Err("spec: нет текста или пути".into());
+    };
+    let content = fs::read_to_string(&p).map_err(|e| format!("spec: чтение {p}: {e}"))?;
+    if p.starts_with(LUCI_TMP_PREFIX) {
+        let _ = fs::remove_file(&p);
+    }
+    if content.len() > control_ext::MAX_SPEC_TEXT {
+        return Err("spec: текст слишком большой".into());
+    }
+    Ok(content)
+}
+
+fn validate_spec(text: &str) -> Result<(), String> {
+    hiawan_steerd::plugins::prepare_spec_text(text)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
     let now = super::super::now_ms();
     match req {
@@ -168,6 +194,39 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
         ExtendedRequest::Shutdown => {
             let rc = unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
             control_ext::render_operation_response(rc == 0, "shutdown requested")
+        }
+        ExtendedRequest::SpecGet => match fs::read_to_string(&ctx.scfg.spec_path) {
+            Ok(text) => match control_ext::redact_spec(&text) {
+                Ok(redacted) => {
+                    control_ext::render_spec_get_response(&ctx.scfg.spec_path, &redacted)
+                }
+                Err(e) => control_ext::render_operation_response(false, &e),
+            },
+            Err(e) => control_ext::render_operation_response(false, &format!("spec: {e}")),
+        },
+        ExtendedRequest::SpecSchema => control_ext::render_spec_schema_response(),
+        ExtendedRequest::SpecValidate { text, path } => {
+            match read_spec_input(text, path).and_then(|t| validate_spec(&t)) {
+                Ok(()) => control_ext::render_spec_validate_response(true, "спека валидна"),
+                Err(e) => control_ext::render_spec_validate_response(false, &e),
+            }
+        }
+        ExtendedRequest::SpecSet { text, path } => {
+            let result = (|| -> Result<(), String> {
+                let incoming = read_spec_input(text, path)?;
+                let current = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
+                let merged = control_ext::restore_secrets(&current, &incoming)?;
+                validate_spec(&merged)?;
+                snapshot_before_apply(&current);
+                write_0600(&ctx.scfg.spec_path, &merged).map_err(|e| format!("spec: запись: {e}"))
+            })();
+            match result {
+                Ok(()) => {
+                    event(ctx.ring, now, "spec.reloaded: written via LuCI");
+                    control_ext::render_operation_response(true, "спека записана; вызовите apply")
+                }
+                Err(e) => control_ext::render_operation_response(false, &e),
+            }
         }
         ExtendedRequest::Events { limit } => {
             control_ext::render_events_response(&control_ext::ring_events(ctx.ring, limit))

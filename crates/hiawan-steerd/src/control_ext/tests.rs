@@ -197,3 +197,79 @@ fn renders_plugin_list_dry_run_and_events() {
     assert_eq!(out["result"]["events"].as_array().unwrap().len(), 2);
     assert_eq!(snapshot_path(), SNAPSHOT_PATH);
 }
+
+#[test]
+fn parses_spec_methods_with_text_or_path() {
+    assert_eq!(
+        parse(r#"{"method":"spec.validate","params":{"text":"{\"version\":2}"}}"#),
+        Some(ExtendedRequest::SpecValidate {
+            text: Some("{\"version\":2}".into()),
+            path: None,
+        })
+    );
+    assert_eq!(
+        parse(r#"{"method":"spec.set","params":{"spec":"/run/hiawan/spec.luci.json"}}"#),
+        Some(ExtendedRequest::SpecSet {
+            text: None,
+            path: Some("/run/hiawan/spec.luci.json".into()),
+        })
+    );
+    assert_eq!(
+        parse(r#"{"method":"spec.get"}"#),
+        Some(ExtendedRequest::SpecGet)
+    );
+    assert_eq!(
+        parse(r#"{"method":"spec.schema"}"#),
+        Some(ExtendedRequest::SpecSchema)
+    );
+    assert_eq!(parse(r#"{"method":"spec.set"}"#), None);
+    assert_eq!(
+        parse(r#"{"method":"spec.set","params":{"spec":"../x"}}"#),
+        None
+    );
+}
+
+#[test]
+fn redaction_and_secret_restore_are_roundtrip() {
+    let spec = r#"{"version":2,"outputs":{"p":{"kind":"plugin","plugin":"fptn","access_token":"SECRET","sni":"google.com"}},"dns":{"servers":[]},"arrays":[{"private_key":"KEY"}]}"#;
+    let redacted = super::redact_spec(spec).unwrap();
+    assert!(redacted.contains(super::REDACTED));
+    assert!(!redacted.contains("SECRET"));
+    assert!(!redacted.contains("KEY"));
+    assert!(redacted.contains("google.com"));
+
+    let restored = super::restore_secrets(spec, &redacted).unwrap();
+    assert!(restored.contains("SECRET"));
+    assert!(restored.contains("KEY"));
+
+    // Новый секрет не подменяется старым.
+    let changed = redacted.replace(super::REDACTED, "NEW");
+    let restored = super::restore_secrets(spec, &changed).unwrap();
+    assert!(restored.contains("NEW"));
+    assert!(super::redact_spec("not json").is_err());
+    assert!(super::restore_secrets(spec, "not json").is_err());
+}
+
+#[test]
+fn spec_responses_have_documented_shape() {
+    let get = serde_json::from_str::<serde_json::Value>(&super::render_spec_get_response(
+        "/etc/hiawan/spec.json",
+        "{}",
+    ))
+    .unwrap();
+    assert_eq!(get["result"]["redacted"], true);
+    assert_eq!(get["result"]["placeholder"], super::REDACTED);
+
+    let schema =
+        serde_json::from_str::<serde_json::Value>(&super::render_spec_schema_response()).unwrap();
+    assert_eq!(
+        schema["result"]["schema"]["properties"]["version"]["const"],
+        2
+    );
+
+    let ok = serde_json::from_str::<serde_json::Value>(&super::render_spec_validate_response(
+        true, "ok",
+    ))
+    .unwrap();
+    assert_eq!(ok["result"]["ok"], true);
+}

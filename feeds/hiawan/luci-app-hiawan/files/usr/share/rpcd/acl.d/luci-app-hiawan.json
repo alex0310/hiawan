@@ -1,0 +1,20 @@
+{
+	"luci-app-hiawan": {
+		"description": "Grant LuCI access to the Hiawan control plane",
+		"read": {
+			"ubus": {
+				"hiawan": [
+					"status", "diag", "spec_get", "spec_schema",
+					"spec_validate", "apply_dry_run", "logs", "events"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"hiawan": [
+					"spec_set", "apply", "rollback", "tunnel_up", "tunnel_down"
+				]
+			}
+		}
+	}
+}

@@ -75,6 +75,19 @@ pub(super) fn parse(cmd: &str, a: &mut Args) -> Result<Option<Command>, CliError
             a.finish("shutdown")?;
             Command::Shutdown
         }
+        "rpc" => {
+            let method = a.take_first().ok_or(CliError::MissingArg("rpc <method>"))?;
+            let params = a.value("--params")?;
+            a.finish("rpc")?;
+            if method.is_empty()
+                || !method
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '_')
+            {
+                return Err(CliError::UnknownCommand(method));
+            }
+            Command::Rpc { method, params }
+        }
         "events" => {
             let limit = a
                 .value("--limit")?

@@ -177,5 +177,18 @@ elif [ -n "$KMOD_APK" ]; then
     echo "kmod: $(basename "$KMOD_APK")"
 fi
 
+# LuCI-панель: только JSON-спека, ubus-объект "hiawan" через rpcd/ucode.
+# В образ не попадают сторонняя FPTN-панель, её UCI-конфиг и адаптер (§5.6 ТЗ).
+LUCI_FILES="$HIAWAN_SRC/feeds/hiawan/luci-app-hiawan/files"
+if [ -d "$LUCI_FILES" ]; then
+    D="$WORK/luci-app-hiawan"
+    mkdir -p "$D"
+    cp -a "$LUCI_FILES/." "$D/"
+    find "$D" -type f -exec chmod 0644 {} +
+    mkpkg luci-app-hiawan "LuCI app for Hiawan (JSON-only)" \
+        "hiawan-ctl luci-base rpcd-mod-ucode" \
+        "luci-app-hiawan-any"
+fi
+
 sign_release_sums "$OUT"
 echo "Готово: $OUT"

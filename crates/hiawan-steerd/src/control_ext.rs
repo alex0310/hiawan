@@ -17,20 +17,58 @@ pub const SNAPSHOT_PATH: &str = "/run/hiawan/spec.snapshot.json";
 pub const DEFAULT_EVENT_LIMIT: usize = 32;
 pub const MAX_EVENT_LIMIT: usize = 256;
 pub const EVENT_PREFIX: &str = "event:";
+/// Максимальный объём текста спки в кадре (§13: защита от злоупотреблений).
+pub const MAX_SPEC_TEXT: usize = 1024 * 1024;
+/// Маркер, которым `spec.get` закрывает чувствительные поля. `spec.set`
+/// восстанавливает исходное значение, если видит его на том же месте.
+pub const REDACTED: &str = "<redacted>";
+/// Ключи, значения которых не покидают ctl-сокет в открытом виде.
+const SENSITIVE_KEYS: &[&str] = &[
+    "access_token",
+    "private_key",
+    "peer_public_key",
+    "preshared_key",
+    "credential",
+    "password",
+    "license",
+    "license_key",
+    "secret",
+    "token",
+    "profile_json",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtendedRequest {
-    ApplyDryRun { spec: Option<String> },
+    ApplyDryRun {
+        spec: Option<String>,
+    },
     Diag,
-    Explain { query: String },
+    Explain {
+        query: String,
+    },
     PluginList,
-    PluginRemove { name: String },
+    PluginRemove {
+        name: String,
+    },
     Metrics,
     SnapshotSave,
     SnapshotRestore,
     Rollback,
     Shutdown,
-    Events { limit: usize },
+    Events {
+        limit: usize,
+    },
+    /// Чтение/валидация/запись спки и её схема — контракт для LuCI (JSON-only).
+    SpecGet,
+    SpecValidate {
+        text: Option<String>,
+        path: Option<String>,
+    },
+    SpecSet {
+        text: Option<String>,
+        path: Option<String>,
+    },
+    SpecSchema,
 }
 
 fn u64_param(v: &Value, key: &str) -> Option<u64> {
@@ -43,6 +81,23 @@ fn str_param<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     let params = v.get("params")?;
     let value = params.get(key)?;
     value.as_str()
+}
+
+fn text_param(v: &Value) -> Option<String> {
+    let text = str_param(v, "text")?;
+    if text.is_empty() || text.len() > MAX_SPEC_TEXT {
+        return None;
+    }
+    Some(text.to_string())
+}
+
+fn spec_input(v: &Value) -> Option<(Option<String>, Option<String>)> {
+    let text = text_param(v);
+    let path = spec_param(v);
+    if text.is_none() && path.is_none() {
+        return None;
+    }
+    Some((text, path))
 }
 
 /// Путь спеки из ctl: только абсолютный и без `..` (§13 ТЗ).
@@ -86,6 +141,12 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
         "snapshot.restore" => Some(ExtendedRequest::SnapshotRestore),
         "rollback" => Some(ExtendedRequest::Rollback),
         "shutdown" => Some(ExtendedRequest::Shutdown),
+        "spec.get" => Some(ExtendedRequest::SpecGet),
+        "spec.schema" => Some(ExtendedRequest::SpecSchema),
+        "spec.validate" => {
+            spec_input(v).map(|(text, path)| ExtendedRequest::SpecValidate { text, path })
+        }
+        "spec.set" => spec_input(v).map(|(text, path)| ExtendedRequest::SpecSet { text, path }),
         "events" => {
             let limit = u64_param(v, "limit")
                 .unwrap_or(DEFAULT_EVENT_LIMIT as u64)
@@ -219,6 +280,103 @@ pub fn list_path_is_safe(path: &str) -> bool {
 
 pub fn snapshot_path() -> &'static str {
     SNAPSHOT_PATH
+}
+
+/// Рекурсивно заменяет значения чувствительных ключей маркером.
+fn redact_value(v: &mut Value) {
+    match v {
+        Value::Object(map) => {
+            for (k, val) in map.iter_mut() {
+                if SENSITIVE_KEYS.contains(&k.as_str()) && val.is_string() {
+                    *val = Value::String(REDACTED.to_string());
+                } else {
+                    redact_value(val);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for val in items.iter_mut() {
+                redact_value(val);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn redact_spec(text: &str) -> Result<String, String> {
+    let mut v: Value = match serde_json::from_str(text) {
+        Ok(v) => v,
+        Err(e) => return Err(format!("bad json: {e}")),
+    };
+    redact_value(&mut v);
+    match serde_json::to_string(&v) {
+        Ok(s) => Ok(s),
+        Err(e) => Err(format!("render: {e}")),
+    }
+}
+
+/// Восстановить секреты из старой спки там, где клиент оставил `<redacted>`.
+fn restore_secrets_in(old: &Value, new: &mut Value) {
+    match (old, new) {
+        (Value::Object(om), Value::Object(nm)) => {
+            for (k, nv) in nm.iter_mut() {
+                let Some(ov) = om.get(k) else { continue };
+                if SENSITIVE_KEYS.contains(&k.as_str())
+                    && matches!(nv, Value::String(s) if s == REDACTED)
+                    && ov.is_string()
+                {
+                    *nv = ov.clone();
+                } else {
+                    restore_secrets_in(ov, nv);
+                }
+            }
+        }
+        (Value::Array(oa), Value::Array(na)) => {
+            for (i, nv) in na.iter_mut().enumerate() {
+                if let Some(ov) = oa.get(i) {
+                    restore_secrets_in(ov, nv);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn restore_secrets(old: &str, new: &str) -> Result<String, String> {
+    let ov: Value = serde_json::from_str(old).unwrap_or(Value::Null);
+    let mut nv: Value = match serde_json::from_str(new) {
+        Ok(v) => v,
+        Err(e) => return Err(format!("bad json: {e}")),
+    };
+    restore_secrets_in(&ov, &mut nv);
+    match serde_json::to_string(&nv) {
+        Ok(s) => Ok(s),
+        Err(e) => Err(format!("render: {e}")),
+    }
+}
+
+pub fn render_spec_get_response(path: &str, text: &str) -> String {
+    json!({
+        "jsonrpc":"2.0","id":1,
+        "result":{"ok":true,"path":path,"text":text,"redacted":true,"placeholder":REDACTED}
+    })
+    .to_string()
+}
+
+pub fn render_spec_validate_response(ok: bool, message: &str) -> String {
+    json!({
+        "jsonrpc":"2.0","id":1,
+        "result":{"ok":ok,"message":message}
+    })
+    .to_string()
+}
+
+pub fn render_spec_schema_response() -> String {
+    json!({
+        "jsonrpc":"2.0","id":1,
+        "result":{"ok":true,"schema":serde_json::from_str::<Value>(hiawan_core::spec::schema::schema()).unwrap_or(Value::Null)}
+    })
+    .to_string()
 }
 
 #[cfg(test)]

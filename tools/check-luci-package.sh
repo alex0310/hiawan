@@ -1,0 +1,63 @@
+#!/bin/sh
+# Гейт LuCI-пакета: JSON-валидность, запрет UCI/FPTN-панели, whitelist
+# ctl-методов, синтаксис JS и неизменность модели «только JSON».
+set -eu
+cd "$(dirname "$0")/.."
+
+ROOT=feeds/hiawan/luci-app-hiawan/files
+UCODE="$ROOT/usr/share/rpcd/ucode/hiawan"
+ACL="$ROOT/usr/share/rpcd/acl.d/luci-app-hiawan.json"
+MENU="$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json"
+VIEW="$ROOT/www/luci-static/resources/view/hiawan/status.js"
+
+fail() { echo "FAIL: $1" >&2; exit 1; }
+
+for f in "$UCODE" "$ACL" "$MENU" "$VIEW"; do
+    [ -f "$f" ] || fail "нет $f"
+done
+
+python3 -m json.tool "$ACL" >/dev/null || fail "ACL: некорректный JSON"
+python3 -m json.tool "$MENU" >/dev/null || fail "menu.d: некорректный JSON"
+node --check "$VIEW" || fail "view: синтаксис JS"
+
+# §5.6 ТЗ: в образе не должно быть luci-app-fptn, /etc/config/fptn,
+# 99-fptn, fptn.init и «адаптера UCI↔JSON».
+if grep -rniE 'luci-app-fptn|/etc/config/fptn|99-fptn|fptn\.init|uci.?adapter|UCI.?↔.?JSON' "$ROOT"; then
+    fail "обнаружены запрещённые UCI/FPTN-артефакты"
+fi
+
+# ACL должен давать доступ только к ubus-объекту hiawan.
+python3 - "$ACL" <<'PY' || fail "ACL: объект не hiawan"
+import json, sys
+d = json.load(open(sys.argv[1]))
+for scope in ("read", "write"):
+    ubus = d["luci-app-hiawan"][scope]["ubus"]
+    assert set(ubus) == {"hiawan"}, ubus
+PY
+
+# Плагин должен экспортировать ровно объект hiawan и не выполнять
+# произвольные команды: все вызовы идут через hiawan-ctl rpc.
+grep -q 'return { hiawan: methods };' "$UCODE" || fail "ucode: нет экспорта hiawan"
+python3 - "$UCODE" <<'PY' || fail "ucode: посторонний system/popen"
+import sys
+text = open(sys.argv[1]).read()
+assert "system(" not in text
+assert text.count("popen(") == 1, "только один popen"
+assert "popen(cmd + " in text, "popen должен вызывать собранную команду"
+assert "hiawan-ctl rpc " in text, "команда только через hiawan-ctl rpc"
+PY
+
+# Whitelist методов ctl, доступных из LuCI.
+python3 - "$UCODE" <<'PY' || fail "ucode: метод вне whitelist"
+import re, sys
+text = open(sys.argv[1]).read()
+called = set(re.findall(r"ctl\('([a-zA-Z0-9_.]+)'", text))
+allowed = {
+    "status", "diag", "spec.get", "spec.schema", "spec.validate", "spec.set",
+    "apply.dryRun", "apply", "rollback", "get_logs", "events", "warp.up", "warp.down",
+}
+extra = called - allowed
+assert not extra, extra
+PY
+
+echo "OK: LuCI-пакет (JSON-only, ubus hiawan) корректен"

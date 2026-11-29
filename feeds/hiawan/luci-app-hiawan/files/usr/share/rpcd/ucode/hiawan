@@ -1,0 +1,107 @@
+// LuCI/rpcd adapter for Hiawan control-plane (JSON-only model).
+// Exposes the existing ctl.sock JSON-RPC methods as ubus object "hiawan".
+// No UCI config and no vendor FPTN panel: spec.json is the single source
+// of truth. Sensitive values are masked by steerd.
+
+'use strict';
+
+import { popen, open, unlink } from 'fs';
+
+const SOCK_TMP = '/run/hiawan/spec.luci.json';
+const MAX_SPEC_TEXT = 1048576;
+
+function shellquote(s) {
+	return `'${replace(s, "'", "'\\''")}'`;
+}
+
+function ctl(method, params) {
+	let cmd = 'hiawan-ctl rpc ' + shellquote(method);
+	if (params != null)
+		cmd += ' --params ' + shellquote(sprintf('%J', params));
+
+	let fd = popen(cmd + ' 2>/dev/null', 'r');
+	if (!fd)
+		return { error: 'hiawan-ctl unavailable' };
+
+	let out = fd.read('all');
+	fd.close();
+
+	if (type(out) != 'string' || length(trim(out)) == 0)
+		return { error: 'empty ctl response' };
+
+	let parsed = json(out);
+	if (!parsed)
+		return { error: 'malformed ctl response' };
+
+	if (parsed.error)
+		return { error: sprintf('%J', parsed.error) };
+
+	return parsed.result ?? parsed;
+}
+
+function write_temp(text) {
+	if (type(text) != 'string' || length(text) == 0 || length(text) > MAX_SPEC_TEXT)
+		return { error: 'invalid spec text' };
+
+	let fd = open(SOCK_TMP, 'w', 384); // 0600: spec may contain secrets
+	if (!fd)
+		return { error: 'cannot create temp spec' };
+	fd.write(text);
+	fd.close();
+	return null;
+}
+
+function spec_call(method, text) {
+	let err = write_temp(text);
+	if (err)
+		return err;
+	let out = ctl(method, { spec: SOCK_TMP });
+	unlink(SOCK_TMP); // daemon removes it too; harmless if already gone
+	return out;
+}
+
+const methods = {
+	status: {
+		call: function() { return ctl('status'); }
+	},
+	diag: {
+		call: function() { return ctl('diag'); }
+	},
+	spec_get: {
+		call: function() { return ctl('spec.get'); }
+	},
+	spec_schema: {
+		call: function() { return ctl('spec.schema'); }
+	},
+	spec_validate: {
+		args: { text: '' },
+		call: function(req) { return spec_call('spec.validate', req.args.text); }
+	},
+	spec_set: {
+		args: { text: '' },
+		call: function(req) { return spec_call('spec.set', req.args.text); }
+	},
+	apply_dry_run: {
+		call: function() { return ctl('apply.dryRun'); }
+	},
+	apply: {
+		call: function() { return ctl('apply'); }
+	},
+	rollback: {
+		call: function() { return ctl('rollback'); }
+	},
+	logs: {
+		call: function() { return ctl('get_logs', { limit: 50 }); }
+	},
+	events: {
+		call: function() { return ctl('events', { limit: 32 }); }
+	},
+	tunnel_up: {
+		call: function() { return ctl('warp.up'); }
+	},
+	tunnel_down: {
+		call: function() { return ctl('warp.down'); }
+	}
+};
+
+return { hiawan: methods };

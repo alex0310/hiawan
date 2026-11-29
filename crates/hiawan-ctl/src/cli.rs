@@ -189,6 +189,11 @@ pub enum Command {
         json: bool,
         passthrough: Vec<String>,
     },
+    /// Произвольный JSON-RPC метод к ctl-сокету (тонкий адаптер для rpcd/LuCI).
+    Rpc {
+        method: String,
+        params: Option<String>,
+    },
     Help,
     Version,
 }

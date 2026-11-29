@@ -1,0 +1,13 @@
+{
+	"admin/services/hiawan": {
+		"title": "Hiawan",
+		"order": 90,
+		"action": {
+			"type": "view",
+			"path": "hiawan/status"
+		},
+		"depends": {
+			"acl": [ "luci-app-hiawan" ]
+		}
+	}
+}

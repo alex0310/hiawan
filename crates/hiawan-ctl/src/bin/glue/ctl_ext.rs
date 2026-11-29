@@ -20,6 +20,7 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::Rollback
             | Command::Shutdown
             | Command::Events { .. }
+            | Command::Rpc { .. }
     )
 }
 
@@ -43,6 +44,19 @@ pub(super) fn execute(cmd: Command) -> i32 {
         Command::Rollback => send("rollback", None),
         Command::Shutdown => send("shutdown", None),
         Command::Events { limit } => send("events", Some(serde_json::json!({ "limit": limit }))),
+        Command::Rpc { method, params } => {
+            let parsed = match params {
+                Some(raw) => match serde_json::from_str::<Value>(&raw) {
+                    Ok(v) => Some(v),
+                    Err(e) => {
+                        eprintln!("hiawan-ctl: rpc: некорректные --params: {e}");
+                        return 1;
+                    }
+                },
+                None => None,
+            };
+            send(&method, parsed)
+        }
         _ => 2,
     }
 }
