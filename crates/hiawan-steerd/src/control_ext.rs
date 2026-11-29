@@ -21,7 +21,12 @@ pub const EVENT_PREFIX: &str = "event:";
 pub const MAX_SPEC_TEXT: usize = 1024 * 1024;
 /// Маркер, которым `spec.get` закрывает чувствительные поля. `spec.set`
 /// восстанавливает исходное значение, если видит его на том же месте.
-pub const REDACTED: &str = "<redacted>";
+pub const REDACTED: &str = "***REDACTED***";
+/// Старый маркер принимается на запись для совместимости с уже открытыми UI.
+pub const LEGACY_REDACTED: &str = "<redacted>";
+/// Постоянные точки отката спеки (в дополнение к tmpfs-снимку).
+pub const SNAPSHOT_DIR: &str = "/etc/hiawan/snapshots";
+pub const MAX_SNAPSHOTS: usize = 5;
 /// Ключи, значения которых не покидают ctl-сокет в открытом виде.
 const SENSITIVE_KEYS: &[&str] = &[
     "access_token",
@@ -52,7 +57,10 @@ pub enum ExtendedRequest {
     },
     Metrics,
     SnapshotSave,
-    SnapshotRestore,
+    SnapshotRestore {
+        name: Option<String>,
+    },
+    SnapshotList,
     Rollback,
     Shutdown,
     Events {
@@ -65,6 +73,10 @@ pub enum ExtendedRequest {
         path: Option<String>,
     },
     SpecSet {
+        text: Option<String>,
+        path: Option<String>,
+    },
+    SpecApply {
         text: Option<String>,
         path: Option<String>,
     },
@@ -138,7 +150,10 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
         }
         "metrics" => Some(ExtendedRequest::Metrics),
         "snapshot.save" => Some(ExtendedRequest::SnapshotSave),
-        "snapshot.restore" => Some(ExtendedRequest::SnapshotRestore),
+        "snapshot.restore" => Some(ExtendedRequest::SnapshotRestore {
+            name: str_param(v, "name").map(ToString::to_string),
+        }),
+        "snapshot.list" => Some(ExtendedRequest::SnapshotList),
         "rollback" => Some(ExtendedRequest::Rollback),
         "shutdown" => Some(ExtendedRequest::Shutdown),
         "spec.get" => Some(ExtendedRequest::SpecGet),
@@ -147,6 +162,7 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
             spec_input(v).map(|(text, path)| ExtendedRequest::SpecValidate { text, path })
         }
         "spec.set" => spec_input(v).map(|(text, path)| ExtendedRequest::SpecSet { text, path }),
+        "spec.apply" => spec_input(v).map(|(text, path)| ExtendedRequest::SpecApply { text, path }),
         "events" => {
             let limit = u64_param(v, "limit")
                 .unwrap_or(DEFAULT_EVENT_LIMIT as u64)
@@ -282,6 +298,21 @@ pub fn snapshot_path() -> &'static str {
     SNAPSHOT_PATH
 }
 
+/// Оба маркера означают «оставить текущий секрет».
+pub fn is_redacted(s: &str) -> bool {
+    s == REDACTED || s == LEGACY_REDACTED
+}
+
+/// Имя снапшота: только безопасные символы, без `..` и разделителей пути.
+pub fn snapshot_name_is_safe(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+}
+
 /// Рекурсивно заменяет значения чувствительных ключей маркером.
 fn redact_value(v: &mut Value) {
     match v {
@@ -322,7 +353,7 @@ fn restore_secrets_in(old: &Value, new: &mut Value) {
             for (k, nv) in nm.iter_mut() {
                 let Some(ov) = om.get(k) else { continue };
                 if SENSITIVE_KEYS.contains(&k.as_str())
-                    && matches!(nv, Value::String(s) if s == REDACTED)
+                    && matches!(nv, Value::String(s) if is_redacted(s))
                     && ov.is_string()
                 {
                     *nv = ov.clone();
@@ -359,6 +390,14 @@ pub fn render_spec_get_response(path: &str, text: &str) -> String {
     json!({
         "jsonrpc":"2.0","id":1,
         "result":{"ok":true,"path":path,"text":text,"redacted":true,"placeholder":REDACTED}
+    })
+    .to_string()
+}
+
+pub fn render_snapshot_list_response(names: &[String]) -> String {
+    json!({
+        "jsonrpc":"2.0","id":1,
+        "result":{"ok":true,"snapshots":names}
     })
     .to_string()
 }

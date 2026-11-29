@@ -56,7 +56,7 @@ fn parses_all_documented_methods() {
     );
     assert_eq!(
         parse(r#"{"method":"snapshot.restore"}"#),
-        Some(ExtendedRequest::SnapshotRestore)
+        Some(ExtendedRequest::SnapshotRestore { name: None })
     );
     assert_eq!(
         parse(r#"{"method":"rollback"}"#),
@@ -272,4 +272,65 @@ fn spec_responses_have_documented_shape() {
     ))
     .unwrap();
     assert_eq!(ok["result"]["ok"], true);
+}
+
+#[test]
+fn secret_marker_and_snapshot_names_are_checked() {
+    assert_eq!(super::REDACTED, "***REDACTED***");
+    assert!(super::is_redacted(super::REDACTED));
+    assert!(super::is_redacted(super::LEGACY_REDACTED));
+    assert!(!super::is_redacted("real-secret"));
+    assert!(super::snapshot_name_is_safe("snapshot-1732506547000.json"));
+    assert!(super::snapshot_name_is_safe("snap_v1-2.json"));
+    assert!(!super::snapshot_name_is_safe(""));
+    assert!(!super::snapshot_name_is_safe("../etc/passwd"));
+    assert!(!super::snapshot_name_is_safe("a/b"));
+    assert!(!super::snapshot_name_is_safe("x..y"));
+    assert!(!super::snapshot_name_is_safe(&"x".repeat(65)));
+}
+
+#[test]
+fn new_rpc_methods_are_parsed_and_rendered() {
+    assert_eq!(
+        parse(r#"{"method":"spec.apply","params":{"text":"{}"}}"#),
+        Some(ExtendedRequest::SpecApply {
+            text: Some("{}".into()),
+            path: None,
+        })
+    );
+    assert_eq!(
+        parse(r#"{"method":"snapshot.list"}"#),
+        Some(ExtendedRequest::SnapshotList)
+    );
+    assert_eq!(
+        parse(r#"{"method":"snapshot.restore","params":{"name":"snapshot-1.json"}}"#),
+        Some(ExtendedRequest::SnapshotRestore {
+            name: Some("snapshot-1.json".into())
+        })
+    );
+    let list = serde_json::from_str::<serde_json::Value>(&super::render_snapshot_list_response(&[
+        "snapshot-1.json".into(),
+    ]))
+    .unwrap();
+    assert_eq!(list["result"]["snapshots"][0], "snapshot-1.json");
+}
+
+#[test]
+fn both_redaction_markers_restore_the_original_secret() {
+    let old = r#"{"outputs":{"p":{"access_token":"SECRET","private_key":"KEY","sni":"x"}}}"#;
+    for marker in [super::REDACTED, super::LEGACY_REDACTED] {
+        let masked = format!(
+            r#"{{"outputs":{{"p":{{"access_token":"{marker}","private_key":"{marker}","sni":"x"}}}}}}"#
+        );
+        let merged = super::restore_secrets(old, &masked).unwrap();
+        assert!(merged.contains("SECRET"));
+        assert!(merged.contains("KEY"));
+    }
+    let new_secret = super::restore_secrets(
+        old,
+        r#"{"outputs":{"p":{"access_token":"NEW","private_key":"***REDACTED***","sni":"x"}}}"#,
+    )
+    .unwrap();
+    assert!(new_secret.contains("NEW"));
+    assert!(new_secret.contains("KEY"));
 }

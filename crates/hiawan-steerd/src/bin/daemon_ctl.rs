@@ -4,14 +4,19 @@
 use super::{apply_spec, log_info, metrics_body, refresh_warp, status_views};
 use hiawan_core::engine::SteerEngine;
 use hiawan_core::logbuf::LogRing;
-use hiawan_steerd::control_ext::{self, DiagView, ExtendedRequest, SNAPSHOT_PATH};
+use hiawan_steerd::control_ext::{
+    self, snapshot_name_is_safe, DiagView, ExtendedRequest, MAX_SNAPSHOTS, SNAPSHOT_DIR,
+    SNAPSHOT_PATH,
+};
 use hiawan_steerd::supervisor::{PluginSupervisor, SupervisorConfig};
 use hiawan_steerd::warp_runtime::WarpRuntime;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct ExtContext<'a> {
     pub ring: &'a mut LogRing,
@@ -37,8 +42,64 @@ fn write_0600(path: &str, text: &str) -> io::Result<()> {
             .mode(0o600)
             .open(&tmp)?;
         f.write_all(text.as_bytes())?;
+        f.sync_all()?; // fsync до rename: спка не потеряется при обрыве питания
     }
     fs::rename(&tmp, path)
+}
+
+/// Имя постоянной точки отката: монотонное по времени.
+fn new_snapshot_name() -> String {
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    format!("snapshot-{ms}.json")
+}
+
+fn snapshot_entries() -> Result<Vec<String>, String> {
+    let rd = fs::read_dir(SNAPSHOT_DIR).map_err(|e| format!("snapshots: {e}"))?;
+    let mut names = Vec::new();
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if snapshot_name_is_safe(&name) {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Сохранить постоянный снимок и ограничить их число (§13: диск роутера).
+fn write_named_snapshot(text: &str) -> Result<String, String> {
+    fs::create_dir_all(SNAPSHOT_DIR).map_err(|e| format!("snapshots: {e}"))?;
+    fs::set_permissions(SNAPSHOT_DIR, fs::Permissions::from_mode(0o700))
+        .map_err(|e| format!("snapshots: chmod: {e}"))?;
+    // Повторный снимок того же содержимого не создаём (apply делает snapshot
+    // и сам, и через вызов spec.apply — иначе копии размножаются).
+    if let Ok(names) = snapshot_entries() {
+        if let Some(last) = names.last() {
+            if fs::read_to_string(format!("{SNAPSHOT_DIR}/{last}")).unwrap_or_default() == text {
+                return Ok(last.clone());
+            }
+        }
+    }
+    let name = new_snapshot_name();
+    write_0600(&format!("{SNAPSHOT_DIR}/{name}"), text).map_err(|e| format!("snapshots: {e}"))?;
+    let mut names = snapshot_entries()?;
+    while names.len() > MAX_SNAPSHOTS {
+        let oldest = names.remove(0);
+        let _ = fs::remove_file(format!("{SNAPSHOT_DIR}/{oldest}"));
+    }
+    Ok(name)
+}
+
+fn restore_named(spec_path: &str, name: &str) -> Result<(), String> {
+    if !snapshot_name_is_safe(name) {
+        return Err("некорректное имя снимка".into());
+    }
+    let text = fs::read_to_string(format!("{SNAPSHOT_DIR}/{name}"))
+        .map_err(|e| format!("снимок {name}: {e}"))?;
+    write_0600(spec_path, &text).map_err(|e| format!("запись спки: {e}"))
 }
 
 /// Перед каждым apply сохраняем **последнюю применённую** спеку (из памяти
@@ -48,6 +109,7 @@ pub fn snapshot_before_apply(last_applied: &str) {
     if old != last_applied {
         let _ = write_0600(SNAPSHOT_PATH, last_applied);
     }
+    let _ = write_named_snapshot(last_applied);
 }
 
 fn restore_snapshot(spec_path: &str) -> Result<(), String> {
@@ -171,14 +233,24 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
             v.to_string()
         }
         ExtendedRequest::SnapshotSave => match fs::read_to_string(&ctx.scfg.spec_path) {
-            Ok(text) => match write_0600(SNAPSHOT_PATH, &text) {
-                Ok(()) => control_ext::render_operation_response(true, "снимок сохранён"),
-                Err(e) => control_ext::render_operation_response(false, &e.to_string()),
+            Ok(text) => match write_named_snapshot(&text) {
+                Ok(name) => {
+                    control_ext::render_operation_response(true, &format!("снимок {name} сохранён"))
+                }
+                Err(e) => control_ext::render_operation_response(false, &e),
             },
             Err(e) => control_ext::render_operation_response(false, &e.to_string()),
         },
-        ExtendedRequest::SnapshotRestore | ExtendedRequest::Rollback => {
-            match restore_snapshot(&ctx.scfg.spec_path) {
+        ExtendedRequest::SnapshotList => match snapshot_entries() {
+            Ok(names) => control_ext::render_snapshot_list_response(&names),
+            Err(e) => control_ext::render_operation_response(false, &e),
+        },
+        ExtendedRequest::SnapshotRestore { name } => {
+            let restored = match name {
+                Some(n) => restore_named(&ctx.scfg.spec_path, &n),
+                None => restore_snapshot(&ctx.scfg.spec_path),
+            };
+            match restored {
                 Ok(()) => {
                     event(ctx.ring, now, "spec.reloaded: rollback");
                     let out = apply_spec(ctx.supervisor, ctx.scfg, ctx.ring, ctx.engine, now, None);
@@ -191,6 +263,18 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                 Err(e) => control_ext::render_operation_response(false, &e),
             }
         }
+        ExtendedRequest::Rollback => match restore_snapshot(&ctx.scfg.spec_path) {
+            Ok(()) => {
+                event(ctx.ring, now, "spec.reloaded: rollback");
+                let out = apply_spec(ctx.supervisor, ctx.scfg, ctx.ring, ctx.engine, now, None);
+                refresh_warp(ctx.scfg, ctx.warp, now);
+                control_ext::render_operation_response(
+                    out.ok,
+                    &format!("snapshot restore: {}", out.message),
+                )
+            }
+            Err(e) => control_ext::render_operation_response(false, &e),
+        },
         ExtendedRequest::Shutdown => {
             let rc = unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
             control_ext::render_operation_response(rc == 0, "shutdown requested")
@@ -209,6 +293,40 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
             match read_spec_input(text, path).and_then(|t| validate_spec(&t)) {
                 Ok(()) => control_ext::render_spec_validate_response(true, "спека валидна"),
                 Err(e) => control_ext::render_spec_validate_response(false, &e),
+            }
+        }
+        ExtendedRequest::SpecApply { text, path } => {
+            let result = (|| -> Result<hiawan_steerd::supervisor::ApplyOutcome, String> {
+                let incoming = read_spec_input(text, path)?;
+                let current = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
+                let merged = control_ext::restore_secrets(&current, &incoming)?;
+                validate_spec(&merged)?;
+                let same = serde_json::from_str::<serde_json::Value>(&current).ok()
+                    == serde_json::from_str::<serde_json::Value>(&merged).ok();
+                if !same {
+                    snapshot_before_apply(&current);
+                    write_0600(&ctx.scfg.spec_path, &merged)
+                        .map_err(|e| format!("spec: запись: {e}"))?;
+                }
+                let out = apply_spec(
+                    ctx.supervisor,
+                    ctx.scfg,
+                    ctx.ring,
+                    ctx.engine,
+                    now,
+                    Some(&ctx.scfg.spec_path),
+                );
+                refresh_warp(ctx.scfg, ctx.warp, now);
+                Ok(out)
+            })();
+            match result {
+                Ok(out) => hiawan_steerd::control::render_apply_response(
+                    out.ok,
+                    out.generation,
+                    out.degraded,
+                    &out.message,
+                ),
+                Err(e) => control_ext::render_operation_response(false, &e),
             }
         }
         ExtendedRequest::SpecSet { text, path } => {

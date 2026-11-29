@@ -4,15 +4,28 @@
 		"read": {
 			"ubus": {
 				"hiawan": [
-					"status", "diag", "spec_get", "spec_schema",
-					"spec_validate", "apply_dry_run", "logs", "events"
+					"status",
+					"diag",
+					"spec_get",
+					"spec_schema",
+					"spec_validate",
+					"apply_dry_run",
+					"logs",
+					"events",
+					"snapshot_list"
 				]
 			}
 		},
 		"write": {
 			"ubus": {
 				"hiawan": [
-					"spec_set", "apply", "rollback", "tunnel_up", "tunnel_down"
+					"spec_set",
+					"apply",
+					"rollback",
+					"tunnel_up",
+					"tunnel_down",
+					"spec_apply",
+					"snapshot_restore"
 				]
 			}
 		}

@@ -8,7 +8,7 @@ ROOT=feeds/hiawan/luci-app-hiawan/files
 UCODE="$ROOT/usr/share/rpcd/ucode/hiawan"
 ACL="$ROOT/usr/share/rpcd/acl.d/luci-app-hiawan.json"
 MENU="$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json"
-VIEW="$ROOT/www/luci-static/resources/view/hiawan/main.js"
+VIEW="$ROOT/www/luci-static/resources/view/hiawan/app.js"
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
@@ -19,10 +19,15 @@ done
 python3 -m json.tool "$ACL" >/dev/null || fail "ACL: некорректный JSON"
 python3 -m json.tool "$MENU" >/dev/null || fail "menu.d: некорректный JSON"
 node --check "$VIEW" || fail "view: синтаксис JS"
+if command -v ucode >/dev/null 2>&1; then
+    ucode -c "$UCODE" || fail "ucode: синтаксис плагина rpcd"
+else
+    echo "NOTE: ucode отсутствует — проверка синтаксиса rpcd пропущена (выполняется на роутере)"
+fi
 grep -q "'require view';" "$VIEW" || fail "view: нет require view"
 grep -q 'const HiawanView = view.extend({' "$VIEW" || fail "view: класс не наследует View"
 grep -q 'Object.setPrototypeOf(HiawanView, view)' "$VIEW" || fail "view: нет явной связки прототипа"
-grep -q '"path": "hiawan/main"' "$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json" || fail "menu: неверный путь view"
+grep -q '"path": "hiawan/app"' "$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json" || fail "menu: неверный путь view"
 
 # §5.6 ТЗ: в образе не должно быть luci-app-fptn, /etc/config/fptn,
 # 99-fptn, fptn.init и «адаптера UCI↔JSON».
@@ -59,9 +64,21 @@ called = set(re.findall(r"ctl\('([a-zA-Z0-9_.]+)'", text))
 allowed = {
     "status", "diag", "spec.get", "spec.schema", "spec.validate", "spec.set",
     "apply.dryRun", "apply", "rollback", "get_logs", "events", "warp.up", "warp.down",
+    "spec.apply", "snapshot.list", "snapshot.restore",
 }
 extra = called - allowed
 assert not extra, extra
 PY
+
+# Проверка собранного .apk (опционально: LUCI_APK=/path/to/luci-app-hiawan.apk).
+if [ -n "${LUCI_APK:-}" ] && [ -f "$LUCI_APK" ]; then
+    APK_BIN=${APK_BIN:-/home/vasek/zapret2-mipsel/openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64/staging_dir/host/bin/apk}
+    if [ -x "$APK_BIN" ]; then
+        if "$APK_BIN" adbdump "$LUCI_APK" 2>/dev/null | grep -E 'luci-app-fptn|/etc/config/fptn|99-fptn'; then
+            fail "apk: запрещённые legacy-артефакты"
+        fi
+        echo "OK: .apk не содержит legacy-артефактов"
+    fi
+fi
 
 echo "OK: LuCI-пакет (JSON-only, ubus hiawan) корректен"

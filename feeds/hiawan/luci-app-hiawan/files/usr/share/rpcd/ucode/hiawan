@@ -81,6 +81,17 @@ const methods = {
 		args: { text: '' },
 		call: function(req) { return spec_call('spec.set', req.args.text); }
 	},
+	spec_apply: {
+		args: { text: '' },
+		call: function(req) { return spec_call('spec.apply', req.args.text); }
+	},
+	snapshot_list: {
+		call: function() { return ctl('snapshot.list'); }
+	},
+	snapshot_restore: {
+		args: { name: '' },
+		call: function(req) { return ctl('snapshot.restore', { name: req.args.name }); }
+	},
 	apply_dry_run: {
 		call: function() { return ctl('apply.dryRun'); }
 	},
