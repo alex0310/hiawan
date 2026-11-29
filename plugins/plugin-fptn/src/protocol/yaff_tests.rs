@@ -193,3 +193,48 @@ fn malformed_frames_are_rejected() {
     assert_eq!(parse_message(&[]), None);
     assert_eq!(parse_message(&[0xff, 0xff, 0xff, 0xff]), None);
 }
+
+#[test]
+fn yaff_edge_branches_are_covered() {
+    let mut buf = Buf::new();
+    assert_eq!(serialize_offset_array(&mut buf, &[]), 0);
+    assert_eq!(
+        Field::Scalar {
+            id: 7,
+            value: 1,
+            default: 0
+        }
+        .id(),
+        7
+    );
+    assert!(serialize_batch_message(&[]).is_none());
+    assert!(serialize_batch_message(&[IpPacketData {
+        payload: &[],
+        padding_data: None,
+    }])
+    .is_none());
+    assert!(!serialize_ip_packet_message(b"x", Some(b"pad")).is_empty());
+
+    // typed_limit без флага flat layout и пустой кадр.
+    assert!(FlatReader::new(&[]).is_none());
+    assert!(FlatReader::new(&[0, 0]).is_none());
+
+    let mut defaults = vec![0u8; 16];
+    defaults[1] = 0x80; // typed_limit = 0x8000, max_id = 0
+    let reader = FlatReader::new(&defaults).unwrap();
+    assert_eq!(reader.scalar(9, 0, 42), Some(42));
+    assert_eq!(reader.nested(9, 0), None);
+
+    let mut null_pointer = vec![0u8; 16];
+    null_pointer[0] = 0x0C;
+    null_pointer[1] = 0x80; // typed_limit = 0x800C, max_id = 3
+    let reader = FlatReader::new(&null_pointer).unwrap();
+    assert_eq!(reader.nested(1, 0), None); // pointer == 0
+
+    // Неизвестный тип сообщения.
+    let mut unknown = vec![0u8; 16];
+    unknown[4] = 0x0C;
+    unknown[5] = 0x80;
+    unknown[6..10].copy_from_slice(&999u32.to_le_bytes());
+    assert!(parse_message(&unknown).is_none());
+}

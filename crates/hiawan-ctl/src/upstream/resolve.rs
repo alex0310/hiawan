@@ -360,3 +360,56 @@ mod tests {
         set_bypass_mark(file.as_raw_fd());
     }
 }
+
+#[test]
+fn resolve_host_filters_literals_and_uses_bootstrap() {
+    assert!(FamilyFilter::Ipv6Only.allows("::1".parse().unwrap()));
+    assert!(!FamilyFilter::Ipv6Only.allows("1.2.3.4".parse().unwrap()));
+    assert!(resolve_host("1.2.3.4", 53, None, FamilyFilter::Ipv6Only).is_err());
+    assert_eq!(
+        resolve_host("::1", 53, None, FamilyFilter::Any).unwrap(),
+        vec!["::1".parse::<IpAddr>().unwrap()]
+    );
+    assert_eq!(
+        resolve_host("1.2.3.4", 53, None, FamilyFilter::Ipv4Only).unwrap(),
+        vec!["1.2.3.4".parse::<IpAddr>().unwrap()]
+    );
+
+    fn query(host: &str, _b: IpAddr, qtype: u16) -> Result<Vec<IpAddr>, String> {
+        assert_eq!(host, "example.test");
+        if qtype == 1 {
+            Ok(vec!["1.2.3.4".parse().unwrap()])
+        } else {
+            Err("no AAAA".into())
+        }
+    }
+    assert_eq!(
+        resolve_via_bootstrap("example.test", "8.8.8.8".parse().unwrap(), query).unwrap(),
+        vec!["1.2.3.4".parse::<IpAddr>().unwrap()]
+    );
+    fn failing(_host: &str, _b: IpAddr, _qtype: u16) -> Result<Vec<IpAddr>, String> {
+        Err("offline".into())
+    }
+    assert!(resolve_via_bootstrap("example.test", "8.8.8.8".parse().unwrap(), failing).is_err());
+}
+
+#[test]
+fn dns_parsers_cover_truncated_and_pointer_paths() {
+    assert!(parse_rcode(&[0u8; 3]).is_err());
+    let mut short_q = vec![0u8; 12];
+    short_q[5] = 1; // qd=1 without question bytes
+    assert!(parse_answers(&short_q, 1).is_err());
+
+    assert!(skip_name(&[], 0).is_err());
+    assert!(skip_name(&[0xC0], 0).is_err());
+    let mut pointer = vec![0u8; 14];
+    pointer[0] = 0xC0;
+    pointer[1] = 0x0C;
+    assert_eq!(skip_name(&pointer, 0).unwrap(), 2);
+    let mut loop_buf = vec![0u8; 4];
+    loop_buf[0] = 0xC0;
+    loop_buf[1] = 0; // self pointer
+    assert!(skip_name(&loop_buf, 0).is_err());
+    assert!(skip_name(&[4, b'a', b'b'], 0).is_err());
+    assert_eq!(skip_name(&[1, b'a', 0], 0).unwrap(), 3);
+}
