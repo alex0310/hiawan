@@ -212,19 +212,28 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
             }
         }
         ExtendedRequest::SpecSet { text, path } => {
-            let result = (|| -> Result<(), String> {
+            // true = файл действительно перезаписан, false = содержимое то же.
+            let result = (|| -> Result<bool, String> {
                 let incoming = read_spec_input(text, path)?;
                 let current = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
                 let merged = control_ext::restore_secrets(&current, &incoming)?;
                 validate_spec(&merged)?;
+                let same = serde_json::from_str::<serde_json::Value>(&current).ok()
+                    == serde_json::from_str::<serde_json::Value>(&merged).ok();
+                if same {
+                    return Ok(false);
+                }
                 snapshot_before_apply(&current);
-                write_0600(&ctx.scfg.spec_path, &merged).map_err(|e| format!("spec: запись: {e}"))
+                write_0600(&ctx.scfg.spec_path, &merged)
+                    .map_err(|e| format!("spec: запись: {e}"))?;
+                Ok(true)
             })();
             match result {
-                Ok(()) => {
+                Ok(true) => {
                     event(ctx.ring, now, "spec.reloaded: written via LuCI");
                     control_ext::render_operation_response(true, "спека записана; вызовите apply")
                 }
+                Ok(false) => control_ext::render_operation_response(true, "спека не изменилась"),
                 Err(e) => control_ext::render_operation_response(false, &e),
             }
         }

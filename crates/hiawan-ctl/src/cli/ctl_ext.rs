@@ -82,7 +82,7 @@ pub(super) fn parse(cmd: &str, a: &mut Args) -> Result<Option<Command>, CliError
             if method.is_empty()
                 || !method
                     .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '_')
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
             {
                 return Err(CliError::UnknownCommand(method));
             }

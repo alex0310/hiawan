@@ -485,6 +485,9 @@ pub use curl::*;
 mod tests;
 
 #[cfg(test)]
+#[path = "cli/tests_rpc.rs"]
+mod tests_rpc;
+#[cfg(test)]
 #[path = "cli/tests_warp.rs"]
 mod tests_warp;
 
