@@ -1,5 +1,5 @@
 'use strict';
-'require baseclass';
+'require view';
 'require rpc';
 
 var callStatus = rpc.declare({ object: 'hiawan', method: 'status', expect: { '': {} } });
@@ -17,8 +17,11 @@ var callTunnelDown = rpc.declare({ object: 'hiawan', method: 'tunnel_down', expe
 
 function fmt(v) { return JSON.stringify(v, null, 2) || String(v); }
 
-return baseclass.extend({
-	render: function() {
+const HiawanView = view.extend({
+	load: function() {
+		return Promise.all([callStatus(), callSpecGet()]);
+	},
+	render: function(data) {
 		var out = E('pre', { 'class': 'hiawan-output' }, 'Loading...');
 		var status = E('pre', { 'class': 'hiawan-output' }, 'Loading...');
 		var ta = E('textarea', {
@@ -48,7 +51,7 @@ return baseclass.extend({
 			});
 		}
 
-		var view = E('div', {}, [
+		var root = E('div', {}, [
 			E('h2', {}, 'Hiawan'),
 			E('p', {}, 'JSON-only control plane: spec.json is the single source of truth. Secret values are shown as <redacted> and preserved on save.'),
 			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Status'), status ]),
@@ -81,13 +84,16 @@ return baseclass.extend({
 			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Result'), out ])
 		]);
 
-		return Promise.all([callStatus(), loadSpec()]).then(function(res) {
-			status.textContent = fmt(res[0]);
-			say({ ok: true, message: 'Loaded. Validate before Apply; Save writes spec.json atomically.' });
-			return view;
-		}).catch(function(e) {
-			say({ error: String(e) });
-			return view;
-		});
+		status.textContent = fmt(data[0]);
+		if (data[1] && data[1].text)
+			ta.value = fmt(JSON.parse(data[1].text));
+		say({ ok: true, message: 'Loaded. Validate before Apply; Save writes spec.json atomically.' });
+		return root;
 	}
 });
+
+// LuCI UI.instantiateView() проверяет `loaded instanceof View`. Классы,
+// созданные baseclass.extend(), не имеют View в цепочке прототипов
+// конструктора — явно связываем его, чтобы проверка проходила во всех версиях.
+Object.setPrototypeOf(HiawanView, view);
+return HiawanView;
