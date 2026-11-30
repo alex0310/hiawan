@@ -30,7 +30,7 @@
 		"order": 20,
 		"action": {
 			"type": "view",
-			"path": "hiawan/lists"
+			"path": "hiawan/hostlist3"
 		},
 		"depends": {
 			"acl": [

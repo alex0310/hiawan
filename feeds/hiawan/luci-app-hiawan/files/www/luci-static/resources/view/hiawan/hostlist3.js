@@ -194,21 +194,19 @@ var HostListView = view.extend({
 		var root = E('div', {}, [
 			E('h2', {}, 'Host List'),
 			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, 'List'), select, button('+ New List', newList),
+				E('h3', {}, 'List'), select, button('+ New List', newList), button('Del List', deleteList),
 				E('br'), counter, ' | rule: ', ruleInfo
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, 'Import'),
-				button('Save to PC', saveToPc),
-				fileInput, button('Import from PC', importFromPc),
-				E('br'), preset, urlInput,
+				button('Save to PC', saveToPc), button('Import from PC', importFromPc),
+				E('br'), fileInput,
+				E('br'), preset, urlInput, button('Import from web', importFromWeb),
 				E('br'), 'insert mode: ', mode
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, 'Editor'), ta,
-				button('Import from web', importFromWeb),
-				button('Save & Apply', saveApply),
-				button('Del List', deleteList)
+				button('Save & Apply', saveApply)
 			]),
 			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Result'), message ])
 		]);
