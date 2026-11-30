@@ -10,6 +10,8 @@ use alloc::vec::Vec;
 
 /// Предел размера одного списка: ~20 000 доменов, защита RAM роутера.
 pub const MAX_LIST_BYTES: usize = 512 * 1024;
+/// Предел числа строк одного списка доменов ( domains.txt ).
+pub const MAX_LIST_LINES: usize = 5000;
 pub const LIST_DIR: &str = "/etc/hiawan/lists";
 const GITHUB_BLOB: &str = "/blob/";
 
@@ -115,6 +117,11 @@ pub fn normalize_domains(content: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Превышен лимит физических строк файла списка.
+pub fn too_many_lines(content: &str) -> bool {
+    content.lines().count() > MAX_LIST_LINES
 }
 
 /// Число активных доменов (комментарии и пустые строки не считаются).

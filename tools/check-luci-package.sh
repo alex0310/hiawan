@@ -9,7 +9,7 @@ UCODE="$ROOT/usr/share/rpcd/ucode/hiawan"
 ACL="$ROOT/usr/share/rpcd/acl.d/luci-app-hiawan.json"
 MENU="$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json"
 VIEW="$ROOT/www/luci-static/resources/view/hiawan/app.js"
-HOSTLIST="$ROOT/www/luci-static/resources/view/hiawan/hosts.js"
+HOSTLIST="$ROOT/www/luci-static/resources/view/hiawan/lists.js"
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
@@ -37,7 +37,7 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["admin/services/hiawan"]["action"]["type"] == "alias"
 assert d["admin/services/hiawan/overview"]["action"]["path"] == "hiawan/app"
-assert d["admin/services/hiawan/hostlist"]["action"]["path"] == "hiawan/hosts"
+assert d["admin/services/hiawan/hostlist"]["action"]["path"] == "hiawan/lists"
 PY2
 
 # §5.6 ТЗ: в образе не должно быть luci-app-fptn, /etc/config/fptn,
@@ -76,7 +76,7 @@ allowed = {
     "status", "diag", "spec.get", "spec.schema", "spec.validate", "spec.set",
     "apply.dryRun", "apply", "rollback", "get_logs", "events", "warp.up", "warp.down",
     "spec.apply", "snapshot.list", "snapshot.restore",
-    "list.get", "list.save", "list.fetch_url",
+    "list.get", "list.save", "list.fetch_url", "list.delete",
 }
 extra = called - allowed
 assert not extra, extra

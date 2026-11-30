@@ -347,7 +347,8 @@ fn list_rpc_methods_are_parsed_and_rendered() {
         ),
         Some(ExtendedRequest::ListSave {
             name: "ai".into(),
-            content: "a.example".into(),
+            content: Some("a.example".into()),
+            path: None,
             apply: true,
         })
     );
@@ -392,4 +393,33 @@ fn list_rpc_methods_are_parsed_and_rendered() {
         .as_str()
         .unwrap()
         .contains("raw.githubusercontent.com"));
+}
+
+#[test]
+fn list_delete_and_path_based_save_are_parsed() {
+    assert_eq!(
+        parse(r#"{"method":"list.delete","params":{"name":"domains"}}"#),
+        Some(ExtendedRequest::ListDelete {
+            name: "domains".into()
+        })
+    );
+    assert_eq!(
+        parse(r#"{"method":"list.delete","params":{"name":"../x"}}"#),
+        None
+    );
+    assert_eq!(
+        parse(
+            r#"{"method":"list.save","params":{"name":"domains","spec":"/run/hiawan/spec.luci.list.txt","apply":false}}"#
+        ),
+        Some(ExtendedRequest::ListSave {
+            name: "domains".into(),
+            content: None,
+            path: Some("/run/hiawan/spec.luci.list.txt".into()),
+            apply: false,
+        })
+    );
+    assert_eq!(
+        parse(r#"{"method":"list.save","params":{"name":"domains"}}"#),
+        None
+    );
 }

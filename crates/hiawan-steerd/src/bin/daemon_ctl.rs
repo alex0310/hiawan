@@ -1,6 +1,9 @@
 //! Обработка расширенных ctl-методов §6 ТЗ. Системная обвязка: файлы в tmpfs,
 //! сигналы, мутация супервизора. Вся чистая логика — в `control_ext`/`explain`.
 
+mod daemon_lists;
+use daemon_lists::{fetch_url, register_list, unregister_list, write_list_file};
+
 use super::{apply_spec, log_info, metrics_body, refresh_warp, status_views};
 use hiawan_core::engine::SteerEngine;
 use hiawan_core::hostlist::{self, MAX_LIST_BYTES};
@@ -157,79 +160,6 @@ fn validate_spec(text: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Атомарная запись списка доменов: `0644`, tmp + fsync + rename.
-fn write_list_file(path: &str, content: &str) -> io::Result<()> {
-    if let Some(parent) = Path::new(path).parent() {
-        fs::create_dir_all(parent)?;
-        fs::set_permissions(parent, fs::Permissions::from_mode(0o755))?;
-    }
-    let tmp = format!("{path}.tmp");
-    let _ = fs::remove_file(&tmp);
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o644)
-            .open(&tmp)?;
-        f.write_all(content.as_bytes())?;
-        f.sync_all()?;
-    }
-    fs::rename(&tmp, path)
-}
-
-/// Зарегистрировать `<name>` в `spec.json`, если записи ещё нет.
-fn register_list(scfg: &SupervisorConfig, name: &str, path: &str) -> Result<bool, String> {
-    let current = fs::read_to_string(&scfg.spec_path).unwrap_or_default();
-    let mut spec: serde_json::Value =
-        serde_json::from_str(&current).map_err(|e| format!("spec: {e}"))?;
-    let lists = spec
-        .as_object_mut()
-        .ok_or_else(|| "spec: не объект".to_string())?
-        .entry("lists")
-        .or_insert_with(|| serde_json::json!({}));
-    let obj = lists
-        .as_object_mut()
-        .ok_or_else(|| "spec: lists не объект".to_string())?;
-    if obj.contains_key(name) {
-        return Ok(false);
-    }
-    obj.insert(name.into(), serde_json::json!({ "domains_file": path }));
-    let text = serde_json::to_string(&spec).map_err(|e| format!("spec: {e}"))?;
-    validate_spec(&text)?;
-    snapshot_before_apply(&current);
-    write_0600(&scfg.spec_path, &text).map_err(|e| format!("spec: запись: {e}"))?;
-    Ok(true)
-}
-
-fn fetch_url(url: &str) -> Result<String, String> {
-    let resolved = hostlist::normalize_github_url(url);
-    let out = Process::new("curl")
-        .args([
-            "--silent",
-            "--show-error",
-            "--fail",
-            "--location",
-            "--max-time",
-            "10",
-        ])
-        .arg(format!("--max-filesize={MAX_LIST_BYTES}"))
-        .arg(&resolved)
-        .output()
-        .map_err(|e| format!("curl: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "curl: HTTP outage: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    if out.stdout.len() > MAX_LIST_BYTES {
-        return Err("curl: ответ слишком большой".into());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
 pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
     let now = super::super::now_ms();
     match req {
@@ -365,6 +295,37 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                 Err(_) => control_ext::render_list_get_response(&path, "", 0),
             }
         }
+        ExtendedRequest::ListDelete { name } => {
+            let result = (|| -> Result<serde_json::Value, String> {
+                if !hostlist::valid_list_name(&name) {
+                    return Err("некорректное имя списка".into());
+                }
+                let file = hostlist::list_path(&name);
+                let file_removed = fs::remove_file(&file).is_ok();
+                let removed = unregister_list(ctx.scfg, &name)?;
+                let out = apply_spec(
+                    ctx.supervisor,
+                    ctx.scfg,
+                    ctx.ring,
+                    ctx.engine,
+                    now,
+                    Some(&ctx.scfg.spec_path),
+                );
+                refresh_warp(ctx.scfg, ctx.warp, now);
+                if !out.ok {
+                    return Err(format!("apply: {}", out.message));
+                }
+                Ok(serde_json::json!({
+                    "ok": true, "name": name,
+                    "removed": removed || file_removed,
+                    "generation": out.generation
+                }))
+            })();
+            match result {
+                Ok(v) => format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{v}}}"),
+                Err(e) => control_ext::render_operation_response(false, &e),
+            }
+        }
         ExtendedRequest::ListFetchUrl { url } => match fetch_url(&url) {
             Ok(text) => control_ext::render_list_fetch_response(
                 &hostlist::normalize_github_url(&url),
@@ -376,11 +337,18 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
         ExtendedRequest::ListSave {
             name,
             content,
+            path: source,
             apply,
         } => {
             let result = (|| -> Result<serde_json::Value, String> {
-                if !hostlist::valid_list_name(&name) || content.len() > MAX_LIST_BYTES {
-                    return Err("некорректное имя списка или превышение лимита".into());
+                if !hostlist::valid_list_name(&name) {
+                    return Err("некорректное имя списка".into());
+                }
+                // Содержимое может быть ~512 КБ — передаём егоtmp-файлом,
+                // чтобы не упираться в лимит argv при вызове hiawan-ctl.
+                let content = read_spec_input(content, source)?;
+                if content.len() > MAX_LIST_BYTES || hostlist::too_many_lines(&content) {
+                    return Err("превышение лимита списка (512 КБ / 5000 строк)".into());
                 }
                 let path = hostlist::list_path(&name);
                 write_list_file(&path, &content).map_err(|e| format!("list: {e}"))?;

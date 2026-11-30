@@ -6,6 +6,7 @@ var callSpecGet = rpc.declare({ object: 'hiawan', method: 'spec_get', expect: { 
 var callListGet = rpc.declare({ object: 'hiawan', method: 'list_get', params: [ 'name' ], expect: { '': {} } });
 var callListSave = rpc.declare({ object: 'hiawan', method: 'list_save', params: [ 'name', 'text', 'apply' ], expect: { '': {} } });
 var callFetch = rpc.declare({ object: 'hiawan', method: 'list_fetch_url', params: [ 'url' ], expect: { '': {} } });
+var callListDelete = rpc.declare({ object: 'hiawan', method: 'list_delete', params: [ 'name' ], expect: { '': {} } });
 
 var PRESETS = [
 	{ label: 'Russia - Inside', url: 'https://github.com/itdoginfo/allow-domains/blob/main/Russia/inside-kvas.lst' },
@@ -92,7 +93,10 @@ var HostListView = view.extend({
 		function activeName() { return select.value || current }
 		function show(v) { message.textContent = fmt(v) }
 		function updateCounter() {
-			counter.textContent = normalizeLocal(ta.value).length + ' domains';
+			var lines = ta.value.split(/\r?\n/).length;
+			counter.textContent = normalizeLocal(ta.value).length + ' domains / ' + lines + ' lines of 5000';
+			counter.style.color = lines > 5000 ? '#b00' : '';
+			counter.title = lines > 5000 ? 'list limit exceeded: 5000 lines max' : '';
 			var found = null;
 			(spec.rules || []).forEach(function(r) {
 				if (r.for === activeName() || r.to === activeName())
@@ -144,9 +148,23 @@ var HostListView = view.extend({
 			});
 		}
 		function saveApply() {
+			if (ta.value.split(/\r?\n/).length > 5000) {
+				show({ error: 'list limit: 5000 lines max' });
+				return;
+			}
 			return callListSave(activeName(), ta.value, true).then(function(res) {
 				show(res);
 				updateCounter();
+			});
+		}
+		function deleteList() {
+			var name = activeName();
+			if (!window.confirm('Delete list ' + name + '?'))
+				return;
+			return callListDelete(name).then(function(res) {
+				show(res);
+				if (res.ok)
+					window.location.reload();
 			});
 		}
 		function newList() {
@@ -183,12 +201,14 @@ var HostListView = view.extend({
 				E('h3', {}, 'Import'),
 				button('Save to PC', saveToPc),
 				fileInput, button('Import from PC', importFromPc),
-				E('br'), preset, urlInput, button('Fetch', importFromWeb),
+				E('br'), preset, urlInput,
 				E('br'), 'insert mode: ', mode
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, 'Editor'), ta,
-				button('Save & Apply', saveApply)
+				button('Import from web', importFromWeb),
+				button('Save & Apply', saveApply),
+				button('Del List', deleteList)
 			]),
 			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Result'), message ])
 		]);

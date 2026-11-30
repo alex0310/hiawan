@@ -7,7 +7,9 @@
 			"path": "admin/services/hiawan/overview"
 		},
 		"depends": {
-			"acl": [ "luci-app-hiawan" ]
+			"acl": [
+				"luci-app-hiawan"
+			]
 		}
 	},
 	"admin/services/hiawan/overview": {
@@ -18,7 +20,9 @@
 			"path": "hiawan/app"
 		},
 		"depends": {
-			"acl": [ "luci-app-hiawan" ]
+			"acl": [
+				"luci-app-hiawan"
+			]
 		}
 	},
 	"admin/services/hiawan/hostlist": {
@@ -26,10 +30,12 @@
 		"order": 20,
 		"action": {
 			"type": "view",
-			"path": "hiawan/hosts"
+			"path": "hiawan/lists"
 		},
 		"depends": {
-			"acl": [ "luci-app-hiawan" ]
+			"acl": [
+				"luci-app-hiawan"
+			]
 		}
 	}
 }

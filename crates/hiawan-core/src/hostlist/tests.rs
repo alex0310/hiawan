@@ -55,6 +55,8 @@ fn lst_lines_are_normalized_and_deduplicated() {
     );
     assert_eq!(domain_count(list), 4);
     assert_eq!(MAX_LIST_BYTES, 512 * 1024);
+    assert!(!too_many_lines(&"a.example\n".repeat(5000)));
+    assert!(too_many_lines(&"a.example\n".repeat(5001)));
 }
 
 #[test]

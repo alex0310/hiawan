@@ -4,6 +4,9 @@
 //! Здесь только чистый разбор/рендеринг иbounded-данных: файлы, сигналы и
 //! мутация состояния остаются в системной обвязке демона.
 
+mod render_lists;
+pub use render_lists::*;
+
 use crate::catalog::PLUGIN_NAMES;
 use crate::control::PluginStatusView;
 use hiawan_core::explain::Explanation;
@@ -87,8 +90,12 @@ pub enum ExtendedRequest {
     },
     ListSave {
         name: String,
-        content: String,
+        content: Option<String>,
+        path: Option<String>,
         apply: bool,
+    },
+    ListDelete {
+        name: String,
     },
     ListFetchUrl {
         url: String,
@@ -183,14 +190,28 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
         }
         "list.save" => {
             let name = str_param(v, "name")?;
-            let content = str_param(v, "content")?;
-            if !hostlist::valid_list_name(name) || content.len() > MAX_LIST_BYTES {
+            if !hostlist::valid_list_name(name) {
+                return None;
+            }
+            let content = str_param(v, "content")
+                .filter(|s| !s.is_empty() && s.len() <= MAX_LIST_BYTES)
+                .map(ToString::to_string);
+            // Большой список передаём по пути к tmp-файлу: argv ограничен.
+            let path = spec_param(v);
+            if content.is_none() && path.is_none() {
                 return None;
             }
             Some(ExtendedRequest::ListSave {
                 name: name.to_string(),
-                content: content.to_string(),
+                content,
+                path,
                 apply: bool_param(v, "apply"),
+            })
+        }
+        "list.delete" => {
+            let name = str_param(v, "name")?;
+            hostlist::valid_list_name(name).then(|| ExtendedRequest::ListDelete {
+                name: name.to_string(),
             })
         }
         "list.fetch_url" => {
@@ -430,47 +451,6 @@ pub fn restore_secrets(old: &str, new: &str) -> Result<String, String> {
         Ok(s) => Ok(s),
         Err(e) => Err(format!("render: {e}")),
     }
-}
-
-pub fn render_spec_get_response(path: &str, text: &str) -> String {
-    json!({
-        "jsonrpc":"2.0","id":1,
-        "result":{"ok":true,"path":path,"text":text,"redacted":true,"placeholder":REDACTED}
-    })
-    .to_string()
-}
-
-pub fn render_snapshot_list_response(names: &[String]) -> String {
-    json!({
-        "jsonrpc":"2.0","id":1,
-        "result":{"ok":true,"snapshots":names}
-    })
-    .to_string()
-}
-
-pub fn render_list_get_response(path: &str, content: &str, count: usize) -> String {
-    json!({
-        "jsonrpc":"2.0","id":1,
-        "result":{"ok":true,"name":path.rsplit('/').next().unwrap_or("").trim_end_matches(".txt"),
-                  "path":path,"content":content,"domain_count":count}
-    })
-    .to_string()
-}
-
-pub fn render_list_fetch_response(resolved_url: &str, content: &str, count: usize) -> String {
-    json!({
-        "jsonrpc":"2.0","id":1,
-        "result":{"ok":true,"resolved_url":resolved_url,"content":content,"domain_count":count}
-    })
-    .to_string()
-}
-
-pub fn render_spec_validate_response(ok: bool, message: &str) -> String {
-    json!({
-        "jsonrpc":"2.0","id":1,
-        "result":{"ok":ok,"message":message}
-    })
-    .to_string()
 }
 
 pub fn render_spec_schema_response() -> String {

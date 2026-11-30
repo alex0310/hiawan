@@ -28,7 +28,8 @@
 					"spec_apply",
 					"snapshot_restore",
 					"list_save",
-					"list_fetch_url"
+					"list_fetch_url",
+					"list_delete"
 				]
 			}
 		}
