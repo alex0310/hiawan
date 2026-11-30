@@ -32,7 +32,13 @@ fi
 grep -q "'require view';" "$VIEW" || fail "view: нет require view"
 grep -q 'const HiawanView = view.extend({' "$VIEW" || fail "view: класс не наследует View"
 grep -q 'Object.setPrototypeOf(HiawanView, view)' "$VIEW" || fail "view: нет явной связки прототипа"
-grep -q '"path": "hiawan/app"' "$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json" || fail "menu: неверный путь view"
+python3 - "$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json" <<'PY2' || fail "menu: нужен alias + две view-вкладки"
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["admin/services/hiawan"]["action"]["type"] == "alias"
+assert d["admin/services/hiawan/overview"]["action"]["path"] == "hiawan/app"
+assert d["admin/services/hiawan/hostlist"]["action"]["path"] == "hiawan/hosts"
+PY2
 
 # §5.6 ТЗ: в образе не должно быть luci-app-fptn, /etc/config/fptn,
 # 99-fptn, fptn.init и «адаптера UCI↔JSON».
