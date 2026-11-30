@@ -42,3 +42,11 @@ pub fn render_spec_validate_response(ok: bool, message: &str) -> String {
     })
     .to_string()
 }
+
+pub fn render_targets_response(value: &serde_json::Value) -> String {
+    serde_json::json!({
+        "jsonrpc":"2.0","id":1,
+        "result":{ "ok":true, "available_targets": value }
+    })
+    .to_string()
+}

@@ -61,6 +61,8 @@ impl Cidr {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoutePolicy {
     domains: BTreeMap<String, u8>,
+    /// Домены внешнего desync (zapret2): `external.desync_marks` из спеки.
+    desync: BTreeMap<String, u32>,
     default_route_id: u8,
     direct_networks: Vec<Cidr>,
 }
@@ -69,6 +71,7 @@ impl RoutePolicy {
     pub fn new(default_route_id: u8) -> RoutePolicy {
         RoutePolicy {
             domains: BTreeMap::new(),
+            desync: BTreeMap::new(),
             default_route_id,
             direct_networks: Self::builtin_direct_networks(),
         }
@@ -117,6 +120,37 @@ impl RoutePolicy {
             .iter()
             .any(|net| net.contains(ip))
             .then_some(DIRECT_ROUTE_ID)
+    }
+
+    /// Добавить домен с внешней маркой desync (0 = не desync).
+    pub fn add_desync_domain(&mut self, domain: &str, mark: u32) {
+        let key = normalize_domain(domain);
+        if !key.is_empty() && mark != 0 {
+            self.desync.insert(key, mark);
+        }
+    }
+
+    /// Внешняя марка desync для домена (самый длинный суффикс побеждает).
+    pub fn desync_for(&self, domain: &str) -> Option<u32> {
+        let host = normalize_domain(domain);
+        if host.is_empty() {
+            return None;
+        }
+        if let Some(mark) = self.desync.get(&host) {
+            return Some(*mark);
+        }
+        let bytes = host.as_bytes();
+        for (i, b) in bytes.iter().enumerate() {
+            if *b == b'.' {
+                if let Some(mark) = self.desync.get(&host[i + 1..]) {
+                    return Some(*mark);
+                }
+                if let Some(mark) = self.desync.get(&host[i..]) {
+                    return Some(*mark);
+                }
+            }
+        }
+        None
     }
 
     pub fn len(&self) -> usize {
@@ -295,5 +329,15 @@ mod tests {
         assert_eq!(p.route_id_for("a.example"), 2);
         assert_eq!(p.default_route_id(), 0);
         assert_eq!(p.domains(), vec![("a.example", 2)]);
+    }
+
+    #[test]
+    fn external_desync_domains_are_matched_by_suffix() {
+        let mut p = RoutePolicy::new(1);
+        p.add_desync_domain("youtube.com", 0x4000_0000);
+        assert_eq!(p.desync_for("www.youtube.com"), Some(0x4000_0000));
+        assert_eq!(p.desync_for("other.example"), None);
+        p.add_desync_domain("bad.example", 0);
+        assert_eq!(p.desync_for("bad.example"), None);
     }
 }

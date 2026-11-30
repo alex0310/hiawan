@@ -90,6 +90,8 @@ pub struct CacheEntry {
     pub last_used: u64,
     pub route_id: u8,
     pub matched_rule_id: u32,
+    /// Внешняя марка desync (zapret2) из `external.desync_marks`.
+    pub desync_mark: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -153,6 +155,7 @@ impl DnsCache {
                     last_used: now,
                     route_id,
                     matched_rule_id,
+                    desync_mark: 0,
                 },
             );
             added += 1;
@@ -191,6 +194,15 @@ impl DnsCache {
         Some(e)
     }
 
+    /// Пометить IP внешней маркой desync (например, 0x40000000 zapret2).
+    pub fn set_desync(&mut self, ip: &IpAddr, now: u64, mark: u32) {
+        if let Some(entry) = self.entries.get_mut(ip) {
+            if entry.expires_at > now {
+                entry.desync_mark = mark;
+            }
+        }
+    }
+
     /// Мгновенный `ctmark` для совпадения IP: сохраняет младшие 16 бит
     /// OpenWrt, ставит route/tag и Bypass (§19 битовая карта).
     pub fn ctmark_for(
@@ -200,8 +212,10 @@ impl DnsCache {
         current_ctmark: u32,
         tag: u8,
     ) -> Option<u32> {
-        let route_id = self.lookup_mut(ip, now)?.route_id;
-        Some(mark::apply_mark(current_ctmark, route_id, tag, true, false))
+        let entry = self.lookup_mut(ip, now)?;
+        let route_id = entry.route_id;
+        let desync_mark = entry.desync_mark;
+        Some(mark::apply_mark(current_ctmark, route_id, tag, true, false) | desync_mark)
     }
 }
 
@@ -325,5 +339,16 @@ mod tests {
         assert_eq!(DEFAULT_MIN_TTL, 60);
         let c = DnsCache::new(0, 60);
         assert_eq!(c.max_entries(), 1, "лимит не должен быть нулевым");
+    }
+
+    #[test]
+    fn desync_mark_is_carried_into_ctmark() {
+        let mut c = DnsCache::new(10, 60);
+        let ip = parse_ip("9.8.7.6").unwrap();
+        assert_eq!(c.insert(&rec("a.example", &[ip], 60), 100, 0, 0), 1);
+        c.set_desync(&ip, 100, 0x4000_0000);
+        let m = c.ctmark_for(&ip, 100, 0xdead, 3).unwrap();
+        assert_ne!(m & 0x4000_0000, 0);
+        assert_eq!(m & mark::HIAWAN_OPENWRT_MASK, 0xdead);
     }
 }

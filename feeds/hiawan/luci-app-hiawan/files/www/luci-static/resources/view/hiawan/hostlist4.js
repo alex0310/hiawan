@@ -4,7 +4,8 @@
 
 var callSpecGet = rpc.declare({ object: 'hiawan', method: 'spec_get', expect: { '': {} } });
 var callListGet = rpc.declare({ object: 'hiawan', method: 'list_get', params: [ 'name' ], expect: { '': {} } });
-var callListSave = rpc.declare({ object: 'hiawan', method: 'list_save', params: [ 'name', 'text', 'apply' ], expect: { '': {} } });
+var callListSave = rpc.declare({ object: 'hiawan', method: 'list_save', params: [ 'name', 'text', 'apply', 'target_out' ], expect: { '': {} } });
+var callTargetsList = rpc.declare({ object: 'hiawan', method: 'targets_list', expect: { '': {} } });
 var callFetch = rpc.declare({ object: 'hiawan', method: 'list_fetch_url', params: [ 'url' ], expect: { '': {} } });
 var callListDelete = rpc.declare({ object: 'hiawan', method: 'list_delete', params: [ 'name' ], expect: { '': {} } });
 
@@ -53,13 +54,15 @@ function mergeInto(current, domains, mode) {
 
 var HostListView = view.extend({
 	load: function() {
-		return Promise.all([callSpecGet()]).then(function(res) {
+		return Promise.all([callSpecGet(), callTargetsList()]).then(function(res) {
 			var spec = {};
 			try { spec = JSON.parse(res[0].text || '{}') } catch (e) { spec = {} }
-			return spec;
+			return { spec: spec, targets: res[1] && res[1].available_targets ? res[1].available_targets : {} };
 		});
 	},
-	render: function(spec) {
+	render: function(data) {
+		var spec = data.spec;
+		var targets = data.targets || {};
 		var names = Object.keys(spec.lists || {});
 		if (!names.length)
 			names = [ 'domains' ];
@@ -87,7 +90,32 @@ var HostListView = view.extend({
 			E('option', { 'value': 'append' }, 'Append'),
 			E('option', { 'value': 'replace' }, 'Replace')
 		]);
-		var fileInput = E('input', { 'type': 'file', 'accept': '.txt,.lst' });
+		var fileInput = E('input', { 'type': 'file', 'accept': '.txt,.lst', 'style': 'display:none' });
+		var fileName = E('span', {}, 'no file selected');
+		fileInput.addEventListener('change', function() {
+			fileName.textContent = fileInput.files && fileInput.files[0]
+				? fileInput.files[0].name : 'no file selected';
+		});
+		var chooseFile = E('button', {
+			'class': 'cbi-button cbi-button-action',
+			'click': function(ev) { ev.preventDefault(); fileInput.click() }
+		}, 'Choose file');
+
+		var targetSelect = E('select', { 'class': 'cbi-input-select' });
+		[ [ '', '— Не маршрутизировать —' ], [ 'direct', 'Direct (Напрямую)' ] ].forEach(function(p) {
+			targetSelect.appendChild(E('option', { 'value': p[0] }, p[1]));
+		});
+		if (targets.masque && targets.masque.installed)
+			targetSelect.appendChild(E('option', { 'value': 'masque' }, 'Cloudflare MASQUE (hiawan-masque0)'));
+		if (targets.fptn && targets.fptn.installed) {
+			var fptnOpt = E('option', { 'value': 'fptn' },
+				targets.fptn.configured ? 'FPTN VPN Plugin' : 'FPTN VPN Plugin (no access token)');
+			if (!targets.fptn.configured)
+				fptnOpt.disabled = true;
+			targetSelect.appendChild(fptnOpt);
+		}
+		if (targets.zapret2 && targets.zapret2.installed)
+			targetSelect.appendChild(E('option', { 'value': 'zapret2' }, 'Zapret2 (DPI Bypass 0x40000000)'));
 
 		var current = names[0];
 		function activeName() { return select.value || current }
@@ -152,7 +180,7 @@ var HostListView = view.extend({
 				show({ error: 'list limit: 5000 lines max' });
 				return;
 			}
-			return callListSave(activeName(), ta.value, true).then(function(res) {
+			return callListSave(activeName(), ta.value, true, targetSelect.value).then(function(res) {
 				show(res);
 				updateCounter();
 			});
@@ -195,12 +223,13 @@ var HostListView = view.extend({
 			E('h2', {}, 'Host List'),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, 'List'), select, button('+ New List', newList), button('Del List', deleteList),
-				E('br'), counter, ' | rule: ', ruleInfo
+				E('br'), counter, ' | rule: ', ruleInfo,
+				E('br'), 'Route to: ', targetSelect
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, 'Import'),
 				button('Save to PC', saveToPc), button('Import from PC', importFromPc),
-				E('br'), fileInput,
+				E('br'), chooseFile, fileName, fileInput,
 				E('br'), preset, urlInput, button('Import from web', importFromWeb),
 				E('br'), 'insert mode: ', mode
 			]),

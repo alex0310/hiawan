@@ -37,6 +37,18 @@ pub const HIAWAN_TUNNEL_SOCKET_FWMARK: u32 = 0x0000_8000;
 /// получают route_id из ct mark и уходят в table 101/TUN — потеря управления.
 pub const HIAWAN_LOCAL_OUTPUT_FWMARK: u32 = HIAWAN_FWMARK_KEEP_MASK | HIAWAN_BYPASS_BIT;
 pub const HIAWAN_ROUTE_SHIFT: u32 = 16;
+
+/// Разбор марки из `external.desync_marks` (`0x40000000` или десятичное).
+pub fn parse_mark(s: &str) -> Option<u32> {
+    let t = s.trim();
+    let (radix, digits) = if let Some(rest) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X"))
+    {
+        (16, rest)
+    } else {
+        (10, t)
+    };
+    u32::from_str_radix(digits, radix).ok()
+}
 pub const HIAWAN_TAG_SHIFT: u32 = 24;
 /// Инверсия `HIAWAN_ROUTE_MASK` = `0xFF00FFFF`: что сохраняется в `fwmark`
 /// при трансляции маршрутных битов (шаг 3 правил nftables).

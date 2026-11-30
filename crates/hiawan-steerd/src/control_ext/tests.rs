@@ -350,6 +350,7 @@ fn list_rpc_methods_are_parsed_and_rendered() {
             content: Some("a.example".into()),
             path: None,
             apply: true,
+            target_out: None,
         })
     );
     assert_eq!(
@@ -416,10 +417,51 @@ fn list_delete_and_path_based_save_are_parsed() {
             content: None,
             path: Some("/run/hiawan/spec.luci.list.txt".into()),
             apply: false,
+            target_out: None,
         })
     );
     assert_eq!(
         parse(r#"{"method":"list.save","params":{"name":"domains"}}"#),
         None
+    );
+}
+
+#[test]
+fn targets_and_route_binding_are_parsed() {
+    assert_eq!(
+        parse(r#"{"method":"targets.list"}"#),
+        Some(ExtendedRequest::TargetsList)
+    );
+    assert_eq!(
+        parse(
+            r#"{"method":"list.save","params":{"name":"youtube","content":"youtube.com","target_out":"zapret2"}}"#
+        ),
+        Some(ExtendedRequest::ListSave {
+            name: "youtube".into(),
+            content: Some("youtube.com".into()),
+            path: None,
+            apply: false,
+            target_out: Some("zapret2".into()),
+        })
+    );
+    assert_eq!(
+        parse(
+            r#"{"method":"list.save","params":{"name":"youtube","content":"youtube.com","target_out":"evil"}}"#
+        ),
+        Some(ExtendedRequest::ListSave {
+            name: "youtube".into(),
+            content: Some("youtube.com".into()),
+            path: None,
+            apply: false,
+            target_out: None,
+        })
+    );
+    let out = serde_json::from_str::<serde_json::Value>(&super::render_targets_response(
+        &serde_json::json!({"fptn":{"installed":true}}),
+    ))
+    .unwrap();
+    assert_eq!(
+        out["result"]["available_targets"]["fptn"]["installed"],
+        true
     );
 }

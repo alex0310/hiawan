@@ -160,6 +160,11 @@ impl SteerEngine {
                 };
                 let route_id = self.policy.route_id_for(domain);
                 let added = self.cache.insert(&rec, now_ms / 1000, route_id, 0);
+                if let Some(desync) = self.policy.desync_for(domain) {
+                    for ip in &rec.ips {
+                        self.cache.set_desync(ip, now_ms / 1000, desync);
+                    }
+                }
                 self.counters.dns_updates += added as u64;
                 let delay = (ttl_sec as u64 + 1) * 1000;
                 self.timers.insert(TimerId::CachePurge, now_ms + delay);

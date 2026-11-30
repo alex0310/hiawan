@@ -74,6 +74,17 @@ fn build_from_parsed(spec: &Spec, base: &Path) -> BuildResult {
 
     let mut default_route = ROUTE_ID_WARP;
     let mut domains: Vec<(String, u8)> = Vec::new();
+    // Единый источник desync-марки — spec.external.desync_marks (уже в схеме).
+    let desync_mark = spec
+        .external
+        .as_ref()
+        .and_then(|e| {
+            e.desync_marks
+                .iter()
+                .find_map(|m| hiawan_core::mark::parse_mark(m))
+        })
+        .unwrap_or(0);
+    let mut desync_domains: Vec<String> = Vec::new();
     for rule in &spec.rules {
         let route_id = match routes.get(&rule.out) {
             Some(id) => *id,
@@ -95,6 +106,9 @@ fn build_from_parsed(spec: &Spec, base: &Path) -> BuildResult {
             match fs::read_to_string(&path) {
                 Ok(text) => {
                     for domain in parse_domains(&text) {
+                        if desync_mark != 0 && routes.get(&rule.out).copied() == Some(0u8) {
+                            desync_domains.push(domain.clone());
+                        }
                         domains.push((domain, route_id));
                     }
                 }
@@ -110,6 +124,9 @@ fn build_from_parsed(spec: &Spec, base: &Path) -> BuildResult {
     let mut policy = RoutePolicy::new(default_route);
     for (domain, route_id) in domains {
         policy.add_domain(&domain, route_id);
+    }
+    for domain in desync_domains {
+        policy.add_desync_domain(&domain, desync_mark);
     }
     apply_split_tunnel(&mut policy, &fptn, base, &mut warnings);
     BuildResult { policy, warnings }
@@ -408,5 +425,28 @@ mod tests {
         let out = build_from_text("not json", Path::new("/tmp"));
         assert_eq!(out.policy.default_route_id(), ROUTE_ID_WARP);
         assert_eq!(out.warnings.len(), 1);
+    }
+
+    #[test]
+    fn external_desync_marks_are_applied_to_direct_list_rules() {
+        let spec = r#"{
+            "version":2,
+            "lan":{"devices":["br-lan"]},
+            "outputs":{"direct":{"kind":"direct"}},
+            "lists":{"youtube":{"domains_file":"lists/youtube.txt"}},
+            "rules":[
+                {"name":"all","to":"all","out":"direct"},
+                {"name":"list-youtube","to":"youtube","out":"direct"}
+            ],
+            "external":{"desync_marks":["0x40000000"]}
+        }"#;
+        let dir = std::env::temp_dir().join(format!("hiawan-desync-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(dir.join("lists"));
+        std::fs::write(dir.join("lists/youtube.txt"), "youtube.com\n").unwrap();
+        let res = build_from_text(spec, &dir);
+        let policy = res.policy;
+        assert_eq!(policy.desync_for("youtube.com"), Some(0x4000_0000));
+        assert_eq!(policy.route_id_for("youtube.com"), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

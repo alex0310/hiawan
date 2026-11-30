@@ -13,7 +13,8 @@
 					"logs",
 					"events",
 					"snapshot_list",
-					"list_get"
+					"list_get",
+					"targets_list"
 				]
 			}
 		},

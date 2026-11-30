@@ -61,12 +61,15 @@ function spec_call(method, text) {
 }
 
 const methods = {
+	targets_list: {
+		call: function() { return ctl('targets.list'); }
+	},
 	list_get: {
 		args: { name: '' },
 		call: function(req) { return ctl('list.get', { name: req.args.name }); }
 	},
 	list_save: {
-		args: { name: '', text: '', apply: false },
+		args: { name: '', text: '', apply: false, target_out: '' },
 		call: function(req) {
 			// Список до 512 КБ: передаём содержимое tmp-файлом, не argv.
 			let tmp = '/run/hiawan/spec.luci.list.txt';
@@ -76,7 +79,8 @@ const methods = {
 			fd.write(req.args.text);
 			fd.close();
 			let out = ctl('list.save', {
-				name: req.args.name, spec: tmp, apply: !!req.args.apply
+				name: req.args.name, spec: tmp, apply: !!req.args.apply,
+				target_out: req.args.target_out
 			});
 			unlink(tmp);
 			return out;

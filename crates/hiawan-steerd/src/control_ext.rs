@@ -93,10 +93,12 @@ pub enum ExtendedRequest {
         content: Option<String>,
         path: Option<String>,
         apply: bool,
+        target_out: Option<String>,
     },
     ListDelete {
         name: String,
     },
+    TargetsList,
     ListFetchUrl {
         url: String,
     },
@@ -206,6 +208,9 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
                 content,
                 path,
                 apply: bool_param(v, "apply"),
+                target_out: str_param(v, "target_out")
+                    .filter(|t| ["direct", "masque", "fptn", "zapret2"].contains(t))
+                    .map(ToString::to_string),
             })
         }
         "list.delete" => {
@@ -214,6 +219,7 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
                 name: name.to_string(),
             })
         }
+        "targets.list" => Some(ExtendedRequest::TargetsList),
         "list.fetch_url" => {
             let url = str_param(v, "url")?;
             if url.is_empty() || url.len() > 2048 || !url.starts_with("http") {

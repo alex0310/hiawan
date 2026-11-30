@@ -1,6 +1,7 @@
 //! Файловые операции Host List и загрузка списков по URL.
 
 use super::*;
+use hiawan_steerd::coexistence::{Probe, SystemProbe, ZAPRET2_INIT, ZAPRET_INIT};
 
 /// Атомарная запись списка доменов: `0644`, tmp + fsync + rename.
 pub(crate) fn write_list_file(path: &str, content: &str) -> io::Result<()> {
@@ -98,4 +99,168 @@ pub(crate) fn unregister_list(
     snapshot_before_apply(&current);
     write_0600(&scfg.spec_path, &text).map_err(|e| format!("spec: запись: {e}"))?;
     Ok(removed)
+}
+
+/// Доступные цели маршрутизации:只用 проверки наличия файлов (без UCI/сети).
+pub(crate) fn detect_targets(
+    scfg: &hiawan_steerd::supervisor::SupervisorConfig,
+) -> serde_json::Value {
+    let probe = SystemProbe;
+    let text = fs::read_to_string(&scfg.spec_path).unwrap_or_default();
+    let spec: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    let masque = spec
+        .get("masque")
+        .and_then(|m| m.get("enabled"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+        || probe.path_exists("/etc/hiawan/warp-masque.json");
+    let fptn_installed = probe.path_exists("/usr/libexec/hiawan/plugin-fptn");
+    let fptn_configured = spec
+        .get("outputs")
+        .and_then(|o| o.get("fptn"))
+        .and_then(|f| f.get("access_token"))
+        .and_then(|v| v.as_str())
+        .is_some_and(|t| !t.is_empty());
+    let zapret2 = probe.path_exists(ZAPRET2_INIT)
+        || probe.path_exists(ZAPRET_INIT)
+        || probe.path_exists("/usr/bin/nfqws2");
+    serde_json::json!({
+        "direct": { "installed": true },
+        "masque": { "installed": masque },
+        "fptn": { "installed": fptn_installed, "configured": fptn_configured },
+        "zapret2": { "installed": zapret2 }
+    })
+}
+
+/// Привязать список к цели: единственная точка правки spec.json для Host List.
+pub(crate) fn bind_target(
+    scfg: &hiawan_steerd::supervisor::SupervisorConfig,
+    name: &str,
+    target: &str,
+) -> Result<(), String> {
+    let probe = SystemProbe;
+    let fptn_ok = probe.path_exists("/usr/libexec/hiawan/plugin-fptn");
+    let masque_ok = probe.path_exists("/etc/hiawan/warp-masque.json");
+    let zapret2_ok = probe.path_exists(ZAPRET2_INIT)
+        || probe.path_exists(ZAPRET_INIT)
+        || probe.path_exists("/usr/bin/nfqws2");
+    if target == "fptn" && !fptn_ok {
+        return Err("plugin-fptn не установлен".into());
+    }
+    if target == "masque" && !masque_ok {
+        return Err("нет /etc/hiawan/warp-masque.json".into());
+    }
+    if target == "zapret2" && !zapret2_ok {
+        return Err("zapret2 не установлен".into());
+    }
+
+    let current = fs::read_to_string(&scfg.spec_path).unwrap_or_default();
+    let mut spec: serde_json::Value =
+        serde_json::from_str(&current).map_err(|e| format!("spec: {e}"))?;
+
+    // plugin=fptn без токена отвергается validate_spec — проверяем заранее.
+    if target == "fptn" {
+        let configured = spec
+            .get("outputs")
+            .and_then(|o| o.get("fptn"))
+            .and_then(|f| f.get("access_token"))
+            .and_then(|v| v.as_str())
+            .is_some_and(|t| !t.is_empty());
+        if !configured {
+            return Err("fptn: нет access_token — добавьте токен в spec.json".into());
+        }
+    }
+
+    //_outputs: каждый output создаём только при отсутствии.
+    {
+        let outs = spec
+            .as_object_mut()
+            .ok_or_else(|| "spec: не объект".to_string())?
+            .entry("outputs")
+            .or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()
+            .ok_or_else(|| "spec: outputs не объект".to_string())?;
+        match target {
+            "fptn" => {
+                outs.entry("fptn")
+                    .or_insert_with(|| serde_json::json!({ "kind": "plugin", "plugin": "fptn" }));
+            }
+            "masque" => {
+                outs.entry("masque").or_insert_with(|| {
+                    serde_json::json!({
+                        "kind": "interface", "device": "hiawan-masque0", "on_fail": "direct"
+                    })
+                });
+            }
+            "zapret2" => {
+                outs.entry("zapret2")
+                    .or_insert_with(|| serde_json::json!({ "kind": "direct" }));
+            }
+            _ => {}
+        }
+    }
+
+    if target == "masque" {
+        if let Some(m) = spec.get_mut("masque") {
+            m["enabled"] = serde_json::Value::Bool(true);
+        }
+    }
+    if target == "fptn" {
+        if let Some(allow) = spec
+            .get_mut("plugins")
+            .and_then(|p| p.get_mut("allow"))
+            .and_then(|v| v.as_array_mut())
+        {
+            let v = serde_json::Value::String("fptn".into());
+            if !allow.contains(&v) {
+                allow.push(v);
+            }
+        }
+    }
+    if target == "zapret2" {
+        let external = spec
+            .as_object_mut()
+            .ok_or_else(|| "spec: не объект".to_string())?
+            .entry("external")
+            .or_insert_with(|| serde_json::json!({ "desync_marks": [] }));
+        if let Some(marks) = external
+            .as_object_mut()
+            .and_then(|m| m.get_mut("desync_marks"))
+            .and_then(|v| v.as_array_mut())
+        {
+            let v = serde_json::Value::String("0x40000000".into());
+            if !marks.contains(&v) {
+                marks.push(v);
+            }
+        }
+    }
+
+    // Правило списка — строго перед catch-all.
+    let rule_name = format!("list-{name}");
+    let rules = spec
+        .as_object_mut()
+        .ok_or_else(|| "spec: не объект".to_string())?
+        .entry("rules")
+        .or_insert_with(|| serde_json::json!([]))
+        .as_array_mut()
+        .ok_or_else(|| "spec: rules не массив".to_string())?;
+    rules.retain(|r| r.get("name").and_then(|v| v.as_str()) != Some(rule_name.as_str()));
+    let rule = serde_json::json!({ "name": rule_name, "to": name, "out": target });
+    let pos = rules.iter().position(|r| {
+        r.get("to")
+            .and_then(|v| v.as_str())
+            .is_some_and(|v| v == "all")
+            || r.get("name")
+                .and_then(|v| v.as_str())
+                .is_some_and(|v| v == "all" || v == "default")
+    });
+    match pos {
+        Some(i) => rules.insert(i, rule),
+        None => rules.push(rule),
+    }
+
+    let text = serde_json::to_string(&spec).map_err(|e| format!("spec: {e}"))?;
+    validate_spec(&text)?;
+    snapshot_before_apply(&current);
+    write_0600(&scfg.spec_path, &text).map_err(|e| format!("spec: запись: {e}"))
 }

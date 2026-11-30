@@ -2,7 +2,9 @@
 //! сигналы, мутация супервизора. Вся чистая логика — в `control_ext`/`explain`.
 
 mod daemon_lists;
-use daemon_lists::{fetch_url, register_list, unregister_list, write_list_file};
+use daemon_lists::{
+    bind_target, detect_targets, fetch_url, register_list, unregister_list, write_list_file,
+};
 
 use super::{apply_spec, log_info, metrics_body, refresh_warp, status_views};
 use hiawan_core::engine::SteerEngine;
@@ -295,6 +297,9 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                 Err(_) => control_ext::render_list_get_response(&path, "", 0),
             }
         }
+        ExtendedRequest::TargetsList => {
+            control_ext::render_targets_response(&detect_targets(ctx.scfg))
+        }
         ExtendedRequest::ListDelete { name } => {
             let result = (|| -> Result<serde_json::Value, String> {
                 if !hostlist::valid_list_name(&name) {
@@ -339,6 +344,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
             content,
             path: source,
             apply,
+            target_out,
         } => {
             let result = (|| -> Result<serde_json::Value, String> {
                 if !hostlist::valid_list_name(&name) {
@@ -353,6 +359,9 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                 let path = hostlist::list_path(&name);
                 write_list_file(&path, &content).map_err(|e| format!("list: {e}"))?;
                 let registered = register_list(ctx.scfg, &name, &path)?;
+                if let Some(target) = &target_out {
+                    bind_target(ctx.scfg, &name, target)?;
+                }
                 let mut generation = ctx.supervisor.generation;
                 if apply {
                     let out = apply_spec(

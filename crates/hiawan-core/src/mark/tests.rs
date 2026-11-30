@@ -131,3 +131,11 @@ fn openwrt_bits_and_hiawan_bits_partition_the_value() {
     assert_eq!(openwrt_bits(m), 0x4567);
     assert_eq!(hiawan_bits(m), 0xC123_0000);
 }
+
+#[test]
+fn parse_mark_accepts_hex_and_decimal() {
+    assert_eq!(super::parse_mark("0x40000000"), Some(0x4000_0000));
+    assert_eq!(super::parse_mark(" 0X10000 "), Some(0x1_0000));
+    assert_eq!(super::parse_mark("65536"), Some(0x1_0000));
+    assert_eq!(super::parse_mark("bad"), None);
+}
