@@ -107,7 +107,7 @@ var HostListView = view.extend({
 				return res;
 			});
 		}
-		function btn(label, fn) {
+		function button(label, fn) {
 			return E('button', {
 				'class': 'cbi-button cbi-button-action',
 				'click': function(ev) { ev.preventDefault(); Promise.resolve().then(fn).catch(function(e) { show({ error: String(e) }) }) }
