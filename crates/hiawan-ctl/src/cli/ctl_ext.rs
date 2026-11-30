@@ -1,7 +1,24 @@
 //! Разбор ctl-команд §6 ТЗ, вынесенный из `cli.rs` по лимиту 500 строк.
 
 use super::{Args, CliError, Command};
+
+/// Подкоманды `hiawan-ctl list` (Host List).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListAction {
+    Get {
+        name: String,
+    },
+    Save {
+        name: String,
+        file: String,
+        apply: bool,
+    },
+    FetchUrl {
+        url: String,
+    },
+}
 use alloc::format;
+use alloc::string::String;
 use alloc::string::ToString;
 
 fn num<T: core::str::FromStr>(s: &str) -> Result<T, CliError> {
@@ -74,6 +91,45 @@ pub(super) fn parse(cmd: &str, a: &mut Args) -> Result<Option<Command>, CliError
         "shutdown" => {
             a.finish("shutdown")?;
             Command::Shutdown
+        }
+        "list" => {
+            let action = a
+                .take_first()
+                .ok_or(CliError::MissingArg("list <get|save|fetch-url>"))?;
+            match action.as_str() {
+                "get" => {
+                    let name = a
+                        .take_first()
+                        .ok_or(CliError::MissingArg("list get <name>"))?;
+                    a.finish("list get")?;
+                    Command::List {
+                        action: ListAction::Get { name },
+                    }
+                }
+                "save" => {
+                    let name = a
+                        .take_first()
+                        .ok_or(CliError::MissingArg("list save <name>"))?;
+                    let file = a
+                        .take_first()
+                        .ok_or(CliError::MissingArg("list save <name> <file>"))?;
+                    let apply = a.flag("--apply");
+                    a.finish("list save")?;
+                    Command::List {
+                        action: ListAction::Save { name, file, apply },
+                    }
+                }
+                "fetch-url" => {
+                    let url = a
+                        .take_first()
+                        .ok_or(CliError::MissingArg("list fetch-url <url>"))?;
+                    a.finish("list fetch-url")?;
+                    Command::List {
+                        action: ListAction::FetchUrl { url },
+                    }
+                }
+                other => return Err(CliError::UnknownCommand(format!("list {other}"))),
+            }
         }
         "rpc" => {
             let method = a.take_first().ok_or(CliError::MissingArg("rpc <method>"))?;

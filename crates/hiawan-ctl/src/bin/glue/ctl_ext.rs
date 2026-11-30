@@ -1,7 +1,7 @@
 //! Системная обвязка расширенных ctl-команд §6 ТЗ (без сетевых вызовов ядра).
 
 use super::ctl_request;
-use hiawan_ctl::cli::Command;
+use hiawan_ctl::cli::{Command, ListAction};
 use hiawan_ctl::emit;
 use serde_json::Value;
 
@@ -21,6 +21,7 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::Shutdown
             | Command::Events { .. }
             | Command::Rpc { .. }
+            | Command::List { .. }
     )
 }
 
@@ -44,6 +45,25 @@ pub(super) fn execute(cmd: Command) -> i32 {
         Command::Rollback => send("rollback", None),
         Command::Shutdown => send("shutdown", None),
         Command::Events { limit } => send("events", Some(serde_json::json!({ "limit": limit }))),
+        Command::List { action } => match action {
+            ListAction::Get { name } => send("list.get", Some(serde_json::json!({ "name": name }))),
+            ListAction::Save { name, file, apply } => {
+                let content = match std::fs::read_to_string(&file) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!("hiawan-ctl: list save: {e}");
+                        return 1;
+                    }
+                };
+                send(
+                    "list.save",
+                    Some(serde_json::json!({ "name": name, "content": content, "apply": apply })),
+                )
+            }
+            ListAction::FetchUrl { url } => {
+                send("list.fetch_url", Some(serde_json::json!({ "url": url })))
+            }
+        },
         Command::Rpc { method, params } => {
             let parsed = match params {
                 Some(raw) => match serde_json::from_str::<Value>(&raw) {

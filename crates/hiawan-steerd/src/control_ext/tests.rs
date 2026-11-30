@@ -334,3 +334,62 @@ fn both_redaction_markers_restore_the_original_secret() {
     assert!(new_secret.contains("NEW"));
     assert!(new_secret.contains("KEY"));
 }
+
+#[test]
+fn list_rpc_methods_are_parsed_and_rendered() {
+    assert_eq!(
+        parse(r#"{"method":"list.get","params":{"name":"ai"}}"#),
+        Some(ExtendedRequest::ListGet { name: "ai".into() })
+    );
+    assert_eq!(
+        parse(
+            r#"{"method":"list.save","params":{"name":"ai","content":"a.example","apply":true}}"#
+        ),
+        Some(ExtendedRequest::ListSave {
+            name: "ai".into(),
+            content: "a.example".into(),
+            apply: true,
+        })
+    );
+    assert_eq!(
+        parse(
+            r#"{"method":"list.fetch_url","params":{"url":"https://github.com/itdoginfo/allow-domains/blob/main/Services/youtube.lst"}}"#
+        ),
+        Some(ExtendedRequest::ListFetchUrl {
+            url: "https://github.com/itdoginfo/allow-domains/blob/main/Services/youtube.lst".into()
+        })
+    );
+    assert_eq!(
+        parse(r#"{"method":"list.get","params":{"name":"../etc/passwd"}}"#),
+        None
+    );
+    assert_eq!(
+        parse(r#"{"method":"list.get","params":{"name":"a/b"}}"#),
+        None
+    );
+    assert_eq!(
+        parse(r#"{"method":"list.fetch_url","params":{"url":"ftp://x"}}"#),
+        None
+    );
+
+    let got = serde_json::from_str::<serde_json::Value>(&super::render_list_get_response(
+        "/etc/hiawan/lists/ai.txt",
+        "a.example\n",
+        1,
+    ))
+    .unwrap();
+    assert_eq!(got["result"]["name"], "ai");
+    assert_eq!(got["result"]["domain_count"], 1);
+
+    let fetched = serde_json::from_str::<serde_json::Value>(&super::render_list_fetch_response(
+        "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/Services/youtube.lst",
+        "youtube.com\n",
+        1,
+    ))
+    .unwrap();
+    assert_eq!(fetched["result"]["domain_count"], 1);
+    assert!(fetched["result"]["resolved_url"]
+        .as_str()
+        .unwrap()
+        .contains("raw.githubusercontent.com"));
+}

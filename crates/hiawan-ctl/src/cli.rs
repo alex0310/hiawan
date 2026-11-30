@@ -6,7 +6,7 @@ use crate::awg_import;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::fmt;
+pub use ctl_ext::ListAction;
 
 pub const DEFAULT_CTL_SOCKET: &str = "/run/hiawan/ctl.sock";
 pub const DEFAULT_WARP_PROFILE: &str = "/etc/hiawan/warp.json";
@@ -15,6 +15,8 @@ pub const DEFAULT_MASQUE_PROFILE: &str = "/etc/hiawan/warp-masque.json";
 pub const DEFAULT_SPEC_PATH: &str = "/etc/hiawan/spec.json";
 pub const DEFAULT_EMU_PROFILES_DIR: &str = "emu/profiles";
 pub const UART_LOG: &str = "emu/artifacts/uart.log";
+
+mod error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WarpAction {
@@ -194,36 +196,14 @@ pub enum Command {
         method: String,
         params: Option<String>,
     },
+    List {
+        action: ListAction,
+    },
     Help,
     Version,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CliError {
-    NoCommand,
-    UnknownCommand(String),
-    MissingArg(&'static str),
-    BadNumber(String),
-    BadLevel(String),
-    ExtraArgs(String),
-    EmuBadReport,
-}
-
-impl fmt::Display for CliError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            CliError::NoCommand => write!(f, "нет команды; см. `hiawan-ctl help`"),
-            CliError::UnknownCommand(s) => write!(f, "неизвестная команда: {s}"),
-            CliError::MissingArg(name) => write!(f, "нет значения для {name}"),
-            CliError::BadNumber(s) => write!(f, "некорректное число: {s}"),
-            CliError::BadLevel(s) => write!(f, "уровень лога 0..3: {s}"),
-            CliError::ExtraArgs(s) => write!(f, "лишние аргументы: {s}"),
-            CliError::EmuBadReport => write!(f, "некорректный JSON-отчёт эмулятора"),
-        }
-    }
-}
-
-impl core::error::Error for CliError {}
+pub use error::CliError;
 
 fn num<T: core::str::FromStr>(s: &str) -> Result<T, CliError> {
     s.parse::<T>()

@@ -7,6 +7,7 @@
 use crate::catalog::PLUGIN_NAMES;
 use crate::control::PluginStatusView;
 use hiawan_core::explain::Explanation;
+use hiawan_core::hostlist::{self, MAX_LIST_BYTES};
 use hiawan_core::logbuf::{LogLevel, LogRing};
 use serde_json::{json, Value};
 use std::string::{String, ToString};
@@ -81,12 +82,30 @@ pub enum ExtendedRequest {
         path: Option<String>,
     },
     SpecSchema,
+    ListGet {
+        name: String,
+    },
+    ListSave {
+        name: String,
+        content: String,
+        apply: bool,
+    },
+    ListFetchUrl {
+        url: String,
+    },
 }
 
 fn u64_param(v: &Value, key: &str) -> Option<u64> {
     let params = v.get("params")?;
     let value = params.get(key)?;
     value.as_u64()
+}
+
+fn bool_param(v: &Value, key: &str) -> bool {
+    v.get("params")
+        .and_then(|p| p.get(key))
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false)
 }
 
 fn str_param<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -156,6 +175,33 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
         "snapshot.list" => Some(ExtendedRequest::SnapshotList),
         "rollback" => Some(ExtendedRequest::Rollback),
         "shutdown" => Some(ExtendedRequest::Shutdown),
+        "list.get" => {
+            let name = str_param(v, "name")?;
+            hostlist::valid_list_name(name).then(|| ExtendedRequest::ListGet {
+                name: name.to_string(),
+            })
+        }
+        "list.save" => {
+            let name = str_param(v, "name")?;
+            let content = str_param(v, "content")?;
+            if !hostlist::valid_list_name(name) || content.len() > MAX_LIST_BYTES {
+                return None;
+            }
+            Some(ExtendedRequest::ListSave {
+                name: name.to_string(),
+                content: content.to_string(),
+                apply: bool_param(v, "apply"),
+            })
+        }
+        "list.fetch_url" => {
+            let url = str_param(v, "url")?;
+            if url.is_empty() || url.len() > 2048 || !url.starts_with("http") {
+                return None;
+            }
+            Some(ExtendedRequest::ListFetchUrl {
+                url: url.to_string(),
+            })
+        }
         "spec.get" => Some(ExtendedRequest::SpecGet),
         "spec.schema" => Some(ExtendedRequest::SpecSchema),
         "spec.validate" => {
@@ -398,6 +444,23 @@ pub fn render_snapshot_list_response(names: &[String]) -> String {
     json!({
         "jsonrpc":"2.0","id":1,
         "result":{"ok":true,"snapshots":names}
+    })
+    .to_string()
+}
+
+pub fn render_list_get_response(path: &str, content: &str, count: usize) -> String {
+    json!({
+        "jsonrpc":"2.0","id":1,
+        "result":{"ok":true,"name":path.rsplit('/').next().unwrap_or("").trim_end_matches(".txt"),
+                  "path":path,"content":content,"domain_count":count}
+    })
+    .to_string()
+}
+
+pub fn render_list_fetch_response(resolved_url: &str, content: &str, count: usize) -> String {
+    json!({
+        "jsonrpc":"2.0","id":1,
+        "result":{"ok":true,"resolved_url":resolved_url,"content":content,"domain_count":count}
     })
     .to_string()
 }

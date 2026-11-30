@@ -61,6 +61,22 @@ function spec_call(method, text) {
 }
 
 const methods = {
+	list_get: {
+		args: { name: '' },
+		call: function(req) { return ctl('list.get', { name: req.args.name }); }
+	},
+	list_save: {
+		args: { name: '', text: '', apply: false },
+		call: function(req) {
+			return ctl('list.save', {
+				name: req.args.name, content: req.args.text, apply: !!req.args.apply
+			});
+		}
+	},
+	list_fetch_url: {
+		args: { url: '' },
+		call: function(req) { return ctl('list.fetch_url', { url: req.args.url }); }
+	},
 	status: {
 		call: function() { return ctl('status'); }
 	},

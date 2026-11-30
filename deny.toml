@@ -7,7 +7,12 @@ all-features = false
 [advisories]
 version = 2
 yanked = "deny"
-ignore = []
+ignore = [
+    # RUSTSEC-2026-0620: problem only with the AVX-512 backend / target_feature
+    # avx512ifma+avx512vl / -C target-cpu=native. All hiawan builds use
+    # aarch64-unknown-linux-musl or generic x86_64 without those features.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512-only curve25519-dalek issue; no avx512 target features or native CPU in hiawan builds" },
+]
 
 [licenses]
 version = 2

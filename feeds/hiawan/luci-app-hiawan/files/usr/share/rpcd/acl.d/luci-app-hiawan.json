@@ -12,7 +12,8 @@
 					"apply_dry_run",
 					"logs",
 					"events",
-					"snapshot_list"
+					"snapshot_list",
+					"list_get"
 				]
 			}
 		},
@@ -25,7 +26,9 @@
 					"tunnel_up",
 					"tunnel_down",
 					"spec_apply",
-					"snapshot_restore"
+					"snapshot_restore",
+					"list_save",
+					"list_fetch_url"
 				]
 			}
 		}

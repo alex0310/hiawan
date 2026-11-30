@@ -1,0 +1,203 @@
+'use strict';
+'require view';
+'require rpc';
+
+var callSpecGet = rpc.declare({ object: 'hiawan', method: 'spec_get', expect: { '': {} } });
+var callListGet = rpc.declare({ object: 'hiawan', method: 'list_get', params: [ 'name' ], expect: { '': {} } });
+var callListSave = rpc.declare({ object: 'hiawan', method: 'list_save', params: [ 'name', 'text', 'apply' ], expect: { '': {} } });
+var callFetch = rpc.declare({ object: 'hiawan', method: 'list_fetch_url', params: [ 'url' ], expect: { '': {} } });
+
+var PRESETS = [
+	{ label: 'Russia - Inside', url: 'https://github.com/itdoginfo/allow-domains/blob/main/Russia/inside-kvas.lst' },
+	{ label: 'YouTube', url: 'https://github.com/itdoginfo/allow-domains/blob/main/Services/youtube.lst' },
+	{ label: 'Discord', url: 'https://github.com/itdoginfo/allow-domains/blob/main/Services/discord.lst' },
+	{ label: 'AI (Google AI)', url: 'https://github.com/itdoginfo/allow-domains/blob/main/Services/google_ai.lst' },
+	{ label: 'Custom URL...', url: '' }
+];
+
+function fmt(v) { return JSON.stringify(v, null, 2) || String(v); }
+
+function normalizeLocal(text) {
+	var out = [];
+	var seen = {};
+	text.split(/\r?\n/).forEach(function(raw) {
+		var s = raw.trim();
+		if (!s || s.charAt(0) === '#')
+			return;
+		s = s.split('#')[0].trim()
+			.replace(/^(https?:\/\/|\|\||domain:|full:|@@)/, '')
+			.replace(/\^$/, '')
+			.replace(/\/.*$/, '')
+			.replace(/:\d+$/, '')
+			.toLowerCase();
+		if (s.indexOf('.') === -1 || !/^[a-z0-9.-]+$/.test(s) || seen[s])
+			return;
+		seen[s] = true;
+		out.push(s);
+	});
+	return out;
+}
+
+function mergeInto(current, domains, mode) {
+	if (mode === 'replace')
+		return domains.join('\n') + (domains.length ? '\n' : '');
+	var seen = {};
+	normalizeLocal(current).forEach(function(d) { seen[d] = true });
+	var lines = current.split(/\r?\n/).filter(function(l) { return l.trim().length });
+	domains.forEach(function(d) {
+		if (!seen[d]) { seen[d] = true; lines.push(d) }
+	});
+	return lines.join('\n') + (lines.length ? '\n' : '');
+}
+
+var HostListView = view.extend({
+	load: function() {
+		return Promise.all([callSpecGet()]).then(function(res) {
+			var spec = {};
+			try { spec = JSON.parse(res[0].text || '{}') } catch (e) { spec = {} }
+			return spec;
+		});
+	},
+	render: function(spec) {
+		var names = Object.keys(spec.lists || {});
+		if (!names.length)
+			names = [ 'ai' ];
+
+		var select = E('select', { 'class': 'cbi-input-select' });
+		names.forEach(function(n) { select.appendChild(E('option', { 'value': n }, n)) });
+
+		var ta = E('textarea', {
+			'class': 'cbi-input-textarea',
+			'style': 'width:100%;height:22em;font-family:monospace',
+			'spellcheck': 'false'
+		});
+		var counter = E('span', {}, '0 domains');
+		var ruleInfo = E('span', {}, '');
+		var message = E('pre', { 'class': 'hiawan-output' }, 'Ready');
+		var preset = E('select', { 'class': 'cbi-input-select' });
+		PRESETS.forEach(function(p, i) {
+			preset.appendChild(E('option', { 'value': String(i) }, p.label));
+		});
+		var urlInput = E('input', {
+			'type': 'text', 'class': 'cbi-input-text',
+			'style': 'width:60%', 'value': PRESETS[0].url
+		});
+		var mode = E('select', { 'class': 'cbi-input-select' }, [
+			E('option', { 'value': 'append' }, 'Append'),
+			E('option', { 'value': 'replace' }, 'Replace')
+		]);
+		var fileInput = E('input', { 'type': 'file', 'accept': '.txt,.lst' });
+
+		var current = names[0];
+		function activeName() { return select.value || current }
+		function show(v) { message.textContent = fmt(v) }
+		function updateCounter() {
+			counter.textContent = normalizeLocal(ta.value).length + ' domains';
+			var found = null;
+			(spec.rules || []).forEach(function(r) {
+				if (r.for === activeName() || r.to === activeName())
+					found = r;
+			});
+			ruleInfo.textContent = found ? (found.name + ' -> ' + found.out) : 'no rule';
+		}
+		function loadList(name) {
+			return callListGet(name).then(function(res) {
+				ta.value = res.content || '';
+				updateCounter();
+				return res;
+			});
+		}
+		function btn(label, fn) {
+			return E('button', {
+				'class': 'cbi-button cbi-button-action',
+				'click': function(ev) { ev.preventDefault(); Promise.resolve().then(fn).catch(function(e) { show({ error: String(e) }) }) }
+			}, label);
+		}
+
+		function saveToPc() {
+			var blob = new Blob([ ta.value ], { type: 'text/plain;charset=utf-8' });
+			var a = E('a', { 'href': URL.createObjectURL(blob), 'download': activeName() + '.txt' });
+			document.body.appendChild(a);
+			a.click();
+			document.body.removeChild(a);
+			URL.revokeObjectURL(a.href);
+			show({ ok: true, message: 'saved to PC' });
+		}
+		function importFromPc() {
+			var file = fileInput.files && fileInput.files[0];
+			if (!file) { show({ error: 'no file selected' }); return }
+			var reader = new FileReader();
+			reader.onload = function() {
+				ta.value = mergeInto(ta.value, normalizeLocal(String(reader.result)), mode.value);
+				updateCounter();
+				show({ ok: true, message: 'imported', domain_count: normalizeLocal(ta.value).length });
+			};
+			reader.readAsText(file);
+		}
+		function importFromWeb() {
+			show({ ok: true, message: 'fetching...' });
+			return callFetch(urlInput.value).then(function(res) {
+				var domains = normalizeLocal(res.content || '');
+				ta.value = mergeInto(ta.value, domains, mode.value);
+				updateCounter();
+				show({ ok: true, resolved_url: res.resolved_url, domain_count: domains.length });
+			});
+		}
+		function saveApply() {
+			return callListSave(activeName(), ta.value, true).then(function(res) {
+				show(res);
+				updateCounter();
+			});
+		}
+		function newList() {
+			var name = window.prompt('New list name ([a-z0-9_-], up to 32 chars)', 'my-list');
+			if (!name || !/^[a-z0-9_-]{1,32}$/.test(name))
+				return;
+			var found = false;
+			Object.keys(select.options).forEach(function(k) {
+				if (select.options[k].value === name)
+					found = true;
+			});
+			if (!found)
+				select.appendChild(E('option', { 'value': name }, name));
+			select.value = name;
+			current = name;
+			ta.value = '';
+			updateCounter();
+		}
+
+		select.addEventListener('change', function() { loadList(activeName()) });
+		preset.addEventListener('change', function() {
+			var p = PRESETS[parseInt(preset.value, 10)];
+			if (p && p.url)
+				urlInput.value = p.url;
+		});
+
+		var root = E('div', {}, [
+			E('h2', {}, 'Host List'),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, 'List'), select, button('+ New List', newList),
+				E('br'), counter, ' | rule: ', ruleInfo
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, 'Import'),
+				button('Save to PC', saveToPc),
+				fileInput, button('Import from PC', importFromPc),
+				E('br'), preset, urlInput, button('Fetch', importFromWeb),
+				E('br'), 'insert mode: ', mode
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, 'Editor'), ta,
+				button('Save & Apply', saveApply)
+			]),
+			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Result'), message ])
+		]);
+
+		return loadList(current).then(function() { return root });
+	}
+});
+
+// UI.instantiateView() проверяет `loaded instanceof View`; baseclass.extend()
+// не связывает конструктор с View, поэтому добавляем связь явно.
+Object.setPrototypeOf(HostListView, view);
+return HostListView;

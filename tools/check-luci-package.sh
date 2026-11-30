@@ -9,16 +9,20 @@ UCODE="$ROOT/usr/share/rpcd/ucode/hiawan"
 ACL="$ROOT/usr/share/rpcd/acl.d/luci-app-hiawan.json"
 MENU="$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json"
 VIEW="$ROOT/www/luci-static/resources/view/hiawan/app.js"
+HOSTLIST="$ROOT/www/luci-static/resources/view/hiawan/hostlist.js"
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
-for f in "$UCODE" "$ACL" "$MENU" "$VIEW"; do
+for f in "$UCODE" "$ACL" "$MENU" "$VIEW" "$HOSTLIST"; do
     [ -f "$f" ] || fail "нет $f"
 done
 
 python3 -m json.tool "$ACL" >/dev/null || fail "ACL: некорректный JSON"
 python3 -m json.tool "$MENU" >/dev/null || fail "menu.d: некорректный JSON"
 node --check "$VIEW" || fail "view: синтаксис JS"
+node --check "$HOSTLIST" || fail "hostlist: синтаксис JS"
+grep -q "'require view';" "$HOSTLIST" || fail "hostlist: нет require view"
+grep -q 'Object.setPrototypeOf(HostListView, view)' "$HOSTLIST" || fail "hostlist: нет связки прототипа"
 if command -v ucode >/dev/null 2>&1; then
     ucode -c "$UCODE" || fail "ucode: синтаксис плагина rpcd"
 else
@@ -65,6 +69,7 @@ allowed = {
     "status", "diag", "spec.get", "spec.schema", "spec.validate", "spec.set",
     "apply.dryRun", "apply", "rollback", "get_logs", "events", "warp.up", "warp.down",
     "spec.apply", "snapshot.list", "snapshot.restore",
+    "list.get", "list.save", "list.fetch_url",
 }
 extra = called - allowed
 assert not extra, extra
