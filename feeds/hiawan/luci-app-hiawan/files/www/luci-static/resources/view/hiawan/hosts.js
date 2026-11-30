@@ -61,7 +61,7 @@ var HostListView = view.extend({
 	render: function(spec) {
 		var names = Object.keys(spec.lists || {});
 		if (!names.length)
-			names = [ 'ai' ];
+			names = [ 'domains' ];
 
 		var select = E('select', { 'class': 'cbi-input-select' });
 		names.forEach(function(n) { select.appendChild(E('option', { 'value': n }, n)) });
