@@ -94,8 +94,15 @@ pkg_stage_plugin() {
     [ -f "$manifest_src" ] || manifest_src="$HIAWAN_SRC/plugins/awg/plugin.json"
     [ -f "$manifest_src" ] || { echo "нет $manifest_src" >&2; exit 1; }
     cp "$manifest_src" "$d/usr/libexec/hiawan/plugin-$plugin.json"
-    [ ! -f "$src.minisig" ] || cp "$src.minisig" "$d/usr/libexec/hiawan/plugin-$plugin.minisig"
-    [ ! -f "$src.json.minisig" ] || cp "$src.json.minisig" "$d/usr/libexec/hiawan/plugin-$plugin.json.minisig"
+    # Подписи ephemeral-ключа НЕ должны попадать в shipped-пакет: на роутере
+    # .minisig всё равно проверяется, и Key ID вне пула доверия ломает apply
+    # плагина, хотя require_manifest_signatures=0 и allow_unsigned_plugins=1.
+    if [ "$EPHEMERAL_KEYS" = "0" ]; then
+        [ ! -f "$src.minisig" ] || cp "$src.minisig" "$d/usr/libexec/hiawan/plugin-$plugin.minisig"
+        [ ! -f "$src.json.minisig" ] || cp "$src.json.minisig" "$d/usr/libexec/hiawan/plugin-$plugin.json.minisig"
+    else
+        echo "NOTE: plugin-$plugin: dev-подписи не включены (нет ключей релиза)" >&2
+    fi
     chmod 0755 "$d/usr/libexec/hiawan/plugin-$plugin"
     if [ "$plugin" = fptn ]; then
         mkdir -p "$d/usr/bin"
