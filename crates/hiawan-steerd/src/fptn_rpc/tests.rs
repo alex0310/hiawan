@@ -31,6 +31,7 @@ fn start_params() -> FptnStartParams {
         sni: "google.com".into(),
         preferred_server: "Germany-1".into(),
         connection_strategy: "rolling-tunnel".into(),
+        bypass_method: String::new(),
         tunnel_lifetime: String::new(),
     }
 }
@@ -286,6 +287,7 @@ fn send_when_not_connected_fails() {
             sni: String::new(),
             preferred_server: String::new(),
             connection_strategy: String::new(),
+            bypass_method: String::new(),
             tunnel_lifetime: String::new(),
         }),
         Err(FptnRpcError::NotConnected)

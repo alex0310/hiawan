@@ -5,6 +5,7 @@ use super::deps::{TunnelDeps, TunnelTun};
 use super::*;
 use crate::ctrl::AssignedIps;
 use crate::transport::ws::Frame;
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -100,6 +101,7 @@ struct FakeDeps {
     /// Пустые строки включают fallback DNS и IPv6-ветви.
     empty_dns: bool,
     assigned_v6: bool,
+    reality: Cell<bool>,
 }
 
 impl FakeDeps {
@@ -108,6 +110,7 @@ impl FakeDeps {
             failures: Failures::default(),
             empty_dns: false,
             assigned_v6: false,
+            reality: Cell::new(true),
         }
     }
 }
@@ -122,10 +125,11 @@ impl TunnelDeps for FakeDeps {
         _sni: &str,
         _username: &str,
         _password: &str,
-        _reality: bool,
+        reality: bool,
         _timeout: Duration,
         _fwmark: u32,
     ) -> Result<(crate::config::ServerInfo, String), String> {
+        self.reality.set(reality);
         if self.failures.login {
             return Err("fake login failure".into());
         }
@@ -218,6 +222,7 @@ fn params() -> StartParams {
         sni: String::new(),
         preferred_server: String::new(),
         connection_strategy: String::new(),
+        bypass_method: String::new(),
         tunnel_lifetime: String::new(),
     }
 }
@@ -386,4 +391,20 @@ fn real_deps_are_reachable_without_network() {
     };
     let snap = Arc::new(Mutex::new(TunnelSnapshot::default()));
     assert!(setup_tunnel_with(&RealTunnelDeps, &bad, &snap).is_err());
+}
+
+#[test]
+fn bypass_method_controls_reality_handshake() {
+    let snap = Arc::new(Mutex::new(TunnelSnapshot::default()));
+    let deps = FakeDeps::new();
+    let obfuscation = StartParams {
+        bypass_method: "obfuscation".into(),
+        ..params()
+    };
+    setup_tunnel_with(&deps, &obfuscation, &snap).unwrap();
+    assert!(!deps.reality.get());
+
+    let deps2 = FakeDeps::new();
+    setup_tunnel_with(&deps2, &params(), &snap).unwrap();
+    assert!(deps2.reality.get());
 }

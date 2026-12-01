@@ -24,6 +24,8 @@ pub struct StartParams {
     pub preferred_server: String,
     /// `connection_strategy` из спеки: rolling/dual/triple/browser-mimicry.
     pub connection_strategy: String,
+    /// `bypass_method` из спеки: obfuscation/sni/...; пусто = reality по умолчанию.
+    pub bypass_method: String,
     /// `tunnel_lifetime` из спеки: число секунд, `Nm` или `Nh`.
     pub tunnel_lifetime: String,
 }
@@ -332,6 +334,7 @@ fn parse_start_params(p: &JVal) -> Result<StartParams, String> {
         .to_string();
     let connection_strategy = str_field(p, "connection_strategy").to_string();
     let tunnel_lifetime = str_field(p, "tunnel_lifetime").to_string();
+    let bypass_method = str_field(p, "bypass_method").to_string();
     let vpn_dns = match p.get("vpn_dns").and_then(|v| v.as_arr()) {
         Some(arr) => arr
             .iter()
@@ -347,6 +350,7 @@ fn parse_start_params(p: &JVal) -> Result<StartParams, String> {
         sni,
         preferred_server,
         connection_strategy,
+        bypass_method,
         tunnel_lifetime,
     })
 }

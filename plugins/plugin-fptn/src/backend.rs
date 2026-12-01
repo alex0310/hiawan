@@ -265,7 +265,8 @@ fn setup_tunnel_with<D: TunnelDeps>(
         crate::strategy::parse(&params.connection_strategy),
         rotation,
     )?;
-    let reality = true;
+    let reality =
+        crate::types::CensorshipStrategy::from_bypass_method(&params.bypass_method).is_reality();
     let (server, token) = deps.login(
         &candidates,
         &sni,

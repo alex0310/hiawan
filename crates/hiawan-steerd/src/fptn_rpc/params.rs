@@ -14,5 +14,6 @@ pub struct FptnStartParams {
     pub sni: String,
     pub preferred_server: String,
     pub connection_strategy: String,
+    pub bypass_method: String,
     pub tunnel_lifetime: String,
 }

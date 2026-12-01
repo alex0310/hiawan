@@ -50,6 +50,7 @@ fn cfg() -> FptnPluginConfig {
         sni: "google.com".into(),
         preferred_server: String::new(),
         connection_strategy: String::new(),
+        bypass_method: String::new(),
         tunnel_lifetime: String::new(),
         enable_split_tunnel: true,
         split_tunnel_mode: "domains".into(),

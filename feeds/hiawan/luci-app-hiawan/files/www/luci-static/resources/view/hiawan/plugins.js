@@ -120,6 +120,17 @@ var PluginsView = view.extend({
 		});
 		var fptnName = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': 'fptn' });
 		var fptnSni = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'placeholder': 'google.com' });
+		var fptnBypass = E('select', { 'class': 'cbi-input-select' }, [
+			E('option', { 'value': 'obfuscation' }, 'obfuscation (рекомендуется)'),
+			E('option', { 'value': 'sni' }, 'sni'),
+			E('option', { 'value': 'sni-reality' }, 'sni-reality'),
+			E('option', { 'value': 'sni-spoofing-yandex-26-4' }, 'yandex 26.4 (reality)'),
+			E('option', { 'value': 'sni-spoofing-chrome-149' }, 'chrome 149 (reality)')
+		]);
+		fptnBypass.value = 'obfuscation';
+		var currentFptn = (spec.outputs || {}).fptn;
+		if (currentFptn && currentFptn.bypass_method)
+			fptnBypass.value = currentFptn.bypass_method;
 		var fptnRoute = E('input', { 'type': 'checkbox' });
 
 		var conf = E('textarea', {
@@ -233,6 +244,8 @@ var PluginsView = view.extend({
 				throw new Error('access token required');
 			if (fptnSni.value.trim())
 				out.sni = fptnSni.value.trim();
+			if (fptnBypass.value)
+				out.bypass_method = fptnBypass.value;
 			outputs[name] = out;
 			var allow = allowList(next);
 			if (allow.indexOf('fptn') === -1)
@@ -283,7 +296,7 @@ var PluginsView = view.extend({
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, 'FPTN'),
 				'Output: ', fptnName, ' Access token: ', token, ' SNI: ', fptnSni,
-				E('br'), 'Получить токен: ', botLink(),
+				E('br'), 'Bypass: ', fptnBypass, E('br'), 'Получить токен: ', botLink(),
 				E('br'), E('label', {}, [ fptnRoute, ' route default rule to this output' ]),
 				E('br'), button('Save & Apply', saveFptn), button('Check connection', checkFptn),
 				verdictPane

@@ -19,6 +19,7 @@ fn fptn_cfg() -> FptnPluginConfig {
         sni: String::new(),
         preferred_server: String::new(),
         connection_strategy: String::new(),
+        bypass_method: String::new(),
         tunnel_lifetime: String::new(),
         enable_split_tunnel: false,
         split_tunnel_mode: String::new(),

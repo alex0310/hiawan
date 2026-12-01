@@ -101,6 +101,7 @@ fn empty_params() -> StartParams {
         sni: String::new(),
         preferred_server: String::new(),
         connection_strategy: String::new(),
+        bypass_method: String::new(),
         tunnel_lifetime: String::new(),
     }
 }

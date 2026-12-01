@@ -266,6 +266,7 @@ fn stub_backend_covers_trait_methods() {
         sni: String::new(),
         preferred_server: String::new(),
         connection_strategy: String::new(),
+        bypass_method: String::new(),
         tunnel_lifetime: String::new(),
     };
     let mut b = StubBackend::default();
