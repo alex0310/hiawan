@@ -1,7 +1,6 @@
 //! Рендеринг новых JSON-ответов control-plane (без I/O и мутации).
 
 use hiawan_core::explain::Explanation;
-use hiawan_core::mark::ZAPRET2_DESYNC_BIT;
 use serde_json::{json, Value};
 
 /// Ответ `spec.explain`: все поля, нужные UI «Куда пойдёт пакет».
@@ -20,10 +19,10 @@ pub fn render_explain_response(query: &str, e: &Explanation) -> String {
             "rule": e.rule,
             "reason": e.reason,
             "route_id": e.route_id,
-            "ctmark": format!("0x{:08x}", e.ctmark),
+            "ctmark": e.ctmark,
             "desync_mark": format!("0x{:08x}", e.desync_mark),
             "table": e.table,
-            "zapret2_desync": e.desync_mark & ZAPRET2_DESYNC_BIT != 0
+            "zapret2_desync": e.zapret2_desync
         }
     })
     .to_string()

@@ -1,0 +1,16 @@
+//! Разбор параметров AWG-RPC: `conf` по ТЗ, `text`/`spec` для совместимости.
+
+use super::{spec_param, text_param_key, MAX_SPEC_TEXT};
+use serde_json::Value;
+
+/// `.conf` принимается в `conf`, `text` или через tmp-файл в `spec`.
+pub fn awg_input(v: &Value) -> Option<(Option<String>, Option<String>)> {
+    let conf = text_param_key(v, "conf")
+        .or_else(|| text_param_key(v, "text"))
+        .filter(|s| s.len() <= MAX_SPEC_TEXT);
+    let path = spec_param(v);
+    if conf.is_none() && path.is_none() {
+        return None;
+    }
+    Some((conf, path))
+}

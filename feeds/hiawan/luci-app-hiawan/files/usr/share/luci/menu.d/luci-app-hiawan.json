@@ -37,5 +37,18 @@
 				"luci-app-hiawan"
 			]
 		}
+	},
+	"admin/services/hiawan/plugins": {
+		"title": "Plugins",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "hiawan/plugins"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-hiawan"
+			]
+		}
 	}
 }

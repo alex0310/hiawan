@@ -77,6 +77,33 @@ pub fn apply_mark(current_ctmark: u32, route_id: u8, tag: u8, bypass: bool, drop
     m
 }
 
+/// Единый вердикт маршрутизации: `ctmark`, таблица и признак внешней desync.
+///
+/// Одна точка расчёта для `explain` (core) и построителя политик (steerd).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RouteVerdict {
+    pub route_id: u8,
+    pub ctmark: u32,
+    pub table: Option<u32>,
+    pub zapret2_desync: bool,
+}
+
+/// Таблица маршрутизации для `route_id`: `None` = прямой выход.
+pub fn table_for_route(route_id: u8) -> Option<u32> {
+    (route_id != 0).then_some(100 + route_id as u32)
+}
+
+/// Детерминированный расчёт метки для домена/IP из спеки.
+/// `desync_mark` — внешняя марка (например, zapret2 `0x40000000`).
+pub fn route_verdict(route_id: u8, desync_mark: u32) -> RouteVerdict {
+    RouteVerdict {
+        route_id,
+        ctmark: apply_mark(0, route_id, 0, true, false) | desync_mark,
+        table: table_for_route(route_id),
+        zapret2_desync: desync_mark & ZAPRET2_DESYNC_BIT != 0,
+    }
+}
+
 pub fn route_id(mark: u32) -> u8 {
     ((mark & HIAWAN_ROUTE_MASK) >> HIAWAN_ROUTE_SHIFT) as u8
 }

@@ -4,8 +4,10 @@
 //! Здесь только чистый разбор/рендеринг иbounded-данных: файлы, сигналы и
 //! мутация состояния остаются в системной обвязке демона.
 
+mod parse_ops;
 mod render_lists;
 mod render_ops;
+pub use parse_ops::*;
 pub use render_lists::*;
 pub use render_ops::*;
 
@@ -111,6 +113,7 @@ pub enum ExtendedRequest {
         name: String,
         text: Option<String>,
         path: Option<String>,
+        apply: bool,
     },
 }
 
@@ -133,8 +136,8 @@ fn str_param<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     value.as_str()
 }
 
-fn text_param(v: &Value) -> Option<String> {
-    let text = str_param(v, "text")?;
+pub(crate) fn text_param_key(v: &Value, key: &str) -> Option<String> {
+    let text = str_param(v, key)?;
     if text.is_empty() || text.len() > MAX_SPEC_TEXT {
         return None;
     }
@@ -142,7 +145,7 @@ fn text_param(v: &Value) -> Option<String> {
 }
 
 fn spec_input(v: &Value) -> Option<(Option<String>, Option<String>)> {
-    let text = text_param(v);
+    let text = text_param_key(v, "text");
     let path = spec_param(v);
     if text.is_none() && path.is_none() {
         return None;
@@ -167,7 +170,7 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
             spec: spec_param(v),
         }),
         "diag" => Some(ExtendedRequest::Diag),
-        "spec.explain" | "explain" => {
+        "explain" => {
             let query = str_param(v, "query")?.trim();
             if query.is_empty() {
                 return None;
@@ -231,16 +234,21 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
         }
         "targets.list" => Some(ExtendedRequest::TargetsList),
         "awg.parse_conf" => {
-            let (text, path) = spec_input(v)?;
+            let (text, path) = awg_input(v)?;
             Some(ExtendedRequest::AwgParseConf { text, path })
         }
         "awg.import" => {
-            let (text, path) = spec_input(v)?;
+            let (text, path) = awg_input(v)?;
             let name = str_param(v, "name").unwrap_or("awg0").to_string();
             if !hiawan_core::spec::valid_iface_name(&name) {
                 return None;
             }
-            Some(ExtendedRequest::AwgImport { name, text, path })
+            Some(ExtendedRequest::AwgImport {
+                name,
+                text,
+                path,
+                apply: bool_param(v, "apply"),
+            })
         }
         "list.fetch_url" => {
             let url = str_param(v, "url")?;

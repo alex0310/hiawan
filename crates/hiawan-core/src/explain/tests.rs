@@ -108,7 +108,9 @@ fn hint_supplies_route_mark_and_matched_list() {
     assert_eq!(e.route_id, 0);
     assert_eq!(e.table, None);
     assert_eq!(e.desync_mark, 0x4000_0000);
-    assert_ne!(e.ctmark & 0x4000_0000, 0);
+    let mark = u32::from_str_radix(e.ctmark.trim_start_matches("0x"), 16).unwrap();
+    assert_ne!(mark & 0x4000_0000, 0);
+    assert!(e.zapret2_desync);
 
     let hint = super::RouteHint {
         route_id: 1,
@@ -118,4 +120,23 @@ fn hint_supplies_route_mark_and_matched_list() {
     assert_eq!(e.output, "tun");
     assert_eq!(e.table, Some(101));
     assert!(!hint.zapret2_desync());
+}
+
+#[test]
+fn verdict_fields_for_masque_fptn_and_direct() {
+    let hint = super::RouteHint {
+        route_id: 2,
+        desync_mark: 0,
+        cached_domain: None,
+    };
+    let e = explain_with_hint(SPEC, "ya.ru", &alloc::collections::BTreeMap::new(), &hint).unwrap();
+    assert!(e.route_id >= 1);
+    assert_eq!(e.table, Some(102)); // 100 + route_id
+    assert_eq!(e.ctmark.len(), 10);
+    assert!(!e.zapret2_desync);
+
+    let direct = explain(SPEC, "ya.ru").unwrap();
+    assert_eq!(direct.route_id, 0);
+    assert_eq!(direct.table, None);
+    assert_eq!(direct.ctmark, "0x10000000");
 }

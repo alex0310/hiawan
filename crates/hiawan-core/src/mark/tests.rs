@@ -139,3 +139,22 @@ fn parse_mark_accepts_hex_and_decimal() {
     assert_eq!(super::parse_mark("65536"), Some(0x1_0000));
     assert_eq!(super::parse_mark("bad"), None);
 }
+
+#[test]
+fn route_verdict_is_single_source_for_mark_and_table() {
+    let direct = route_verdict(0, 0);
+    assert_eq!(direct.ctmark, apply_mark(0, 0, 0, true, false));
+    assert_eq!(direct.table, None);
+    assert!(!direct.zapret2_desync);
+
+    let warp = route_verdict(1, 0);
+    assert_eq!(warp.table, Some(101));
+    assert_eq!(table_for_route(2), Some(102));
+    assert_eq!(route_id(warp.ctmark), 1);
+    assert!(is_bypass(warp.ctmark));
+
+    let zapret = route_verdict(2, ZAPRET2_DESYNC_BIT);
+    assert_eq!(zapret.table, Some(102));
+    assert!(zapret.zapret2_desync);
+    assert_ne!(zapret.ctmark & ZAPRET2_DESYNC_BIT, 0);
+}

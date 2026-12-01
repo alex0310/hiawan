@@ -55,6 +55,8 @@ pub mod rss_budget;
 #[cfg(any(test, feature = "std-io"))]
 pub mod rtnetlink;
 #[cfg(any(test, feature = "std-io"))]
+pub mod secrets;
+#[cfg(any(test, feature = "std-io"))]
 pub mod signer;
 #[cfg(any(test, feature = "std-io"))]
 pub mod signer_cli;

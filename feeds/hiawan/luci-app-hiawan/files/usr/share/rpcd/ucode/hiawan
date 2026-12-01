@@ -51,6 +51,25 @@ function write_temp(text) {
 	return null;
 }
 
+// `.conf` может быть больше argv: передаём tmp-файл 0600, как и спеку.
+function awg_preview(text) {
+	let err = write_temp(text);
+	if (err)
+		return err;
+	let out = ctl('awg.parse_conf', { spec: SOCK_TMP });
+	unlink(SOCK_TMP);
+	return out;
+}
+
+function awg_call(name, text, apply) {
+	let err = write_temp(text);
+	if (err)
+		return err;
+	let out = ctl('awg.import', { name: name, spec: SOCK_TMP, apply: !!apply });
+	unlink(SOCK_TMP);
+	return out;
+}
+
 function spec_call(method, text) {
 	let err = write_temp(text);
 	if (err)
@@ -100,6 +119,17 @@ const methods = {
 	diag: {
 		call: function() { return ctl('diag'); }
 	},
+	explain: {
+		args: { query: '' },
+		call: function(req) { return ctl('explain', { query: req.args.query }); }
+	},
+	plugin_list: {
+		call: function() { return ctl('plugin.list'); }
+	},
+	awg_parse_conf: {
+		args: { conf: '' },
+		call: function(req) { return awg_preview(req.args.conf); }
+	},
 	spec_get: {
 		call: function() { return ctl('spec.get'); }
 	},
@@ -145,6 +175,10 @@ const methods = {
 	},
 	tunnel_down: {
 		call: function() { return ctl('warp.down'); }
+	},
+	awg_import: {
+		args: { name: 'awg0', conf: '', apply: false },
+		call: function(req) { return awg_call(req.args.name, req.args.conf, req.args.apply); }
 	}
 };
 

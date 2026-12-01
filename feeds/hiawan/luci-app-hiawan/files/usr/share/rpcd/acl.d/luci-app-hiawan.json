@@ -14,7 +14,10 @@
 					"events",
 					"snapshot_list",
 					"list_get",
-					"targets_list"
+					"targets_list",
+					"explain",
+					"plugin_list",
+					"awg_parse_conf"
 				]
 			}
 		},
@@ -30,7 +33,8 @@
 					"snapshot_restore",
 					"list_save",
 					"list_fetch_url",
-					"list_delete"
+					"list_delete",
+					"awg_import"
 				]
 			}
 		}

@@ -1,30 +1,52 @@
 //! Обработчики новых RPC в системной обвязке демона: `spec.explain`,
-//! `awg.parse_conf/import` и защищённые файлы секретов. Чистая логика — в core.
+//! `awg.parse_conf/import` и единое хранение секретов в файлах `0600`.
+//! Чистая логика разбора — в `hiawan-core`, чтение `file:` — в `secrets`.
 
 use super::*;
 use hiawan_core::awg_conf::{output_section, parse as parse_awg};
 use hiawan_core::explain::{explain_with_hint, parse_list_text};
-use hiawan_core::spec::valid_iface_name;
+use hiawan_core::secret::{self, FILE_PREFIX};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Read;
 
-pub(crate) const FPTN_TOKEN_PATH: &str = "/etc/hiawan/fptn.token";
-const SECRET_KEYS: &[&str] = &["private_key", "peer_public_key", "preshared_key"];
-
-fn awg_key_path(name: &str) -> String {
-    format!("/etc/hiawan/awg-{name}.key")
+/// Имя файла с приватным ключом AWG: `/etc/hiawan/secrets/awg-<name>.key`.
+pub(crate) fn awg_key_name(name: &str) -> String {
+    format!("awg-{name}.key")
 }
 
-/// Атомарная запись секрета с режимом 0600 (тот же контракт, что у спеки).
+/// Имя файла с токеном FPTN: `/etc/hiawan/secrets/fptn-<name>.token`.
+pub(crate) fn fptn_token_name(name: &str) -> String {
+    format!("fptn-{name}.token")
+}
+
+/// Полный путь секрета с проверкой имени (без `..` и разделителей пути).
+pub(crate) fn secret_file_path(base: &Path, name: &str) -> Result<String, String> {
+    hiawan_steerd::secrets::path_in(base, name)
+        .map(|p| p.to_string_lossy().into_owned())
+        .ok_or_else(|| format!("недопустимое имя файла секрета: {name}"))
+}
+
+/// Каталог спеки — база для каталога `secrets`.
+fn spec_base(spec_path: &str) -> &Path {
+    Path::new(spec_path)
+        .parent()
+        .unwrap_or_else(|| Path::new("/"))
+}
+
+/// Ссылка на секрет в `spec.json` (`file:/etc/hiawan/secrets/...`).
+pub(crate) fn secret_ref(path: &str) -> String {
+    format!("{FILE_PREFIX}{path}")
+}
+
+/// Атомарная запись секрета: каталог `0700`, файл `0600`.
 pub(crate) fn write_secret_file(path: &str, value: &str) -> Result<(), String> {
+    if let Some(parent) = Path::new(path).parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("секреты: {e}"))?;
+        fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("секреты: chmod: {e}"))?;
+    }
     write_0600(path, value).map_err(|e| format!("секрет {path}: {e}"))
-}
-
-pub(crate) fn read_secret_file(path: &str) -> Option<String> {
-    fs::read_to_string(path)
-        .ok()
-        .map(|s| s.trim_end().to_string())
 }
 
 /// Списки для `explain` читаются с диска, но не меняют состояние движка.
@@ -54,7 +76,7 @@ pub(crate) fn load_explain_lists(spec_path: &str) -> BTreeMap<String, Vec<String
     lists
 }
 
-/// `spec.explain`: rule → list → output → route/ctmark/table/desync.
+/// `explain`: rule → list → output → route/ctmark/table/desync.
 pub(crate) fn spec_explain(ctx: &ExtContext<'_>, query: &str) -> String {
     let text = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
     let lists = load_explain_lists(&ctx.scfg.spec_path);
@@ -72,9 +94,9 @@ fn parse_section(text: &str, name: &str) -> Result<Value, String> {
 
 fn redact_section(section: &mut Value) {
     if let Some(map) = section.as_object_mut() {
-        for key in SECRET_KEYS {
-            if map.contains_key(*key) {
-                map.insert((*key).into(), Value::String(control_ext::REDACTED.into()));
+        for key in ["private_key", "peer_public_key"] {
+            if map.contains_key(key) {
+                map.insert(key.into(), Value::String(control_ext::REDACTED.into()));
             }
         }
     }
@@ -91,37 +113,88 @@ pub(crate) fn awg_parse(text: &str, name: &str) -> String {
     }
 }
 
-fn awg_import_at(spec_path: &str, name: &str, text: &str, key_path: &str) -> String {
-    let result = (|| -> Result<Value, String> {
-        let section = parse_section(text, name)?;
-        let key = section
-            .get("private_key")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "awg: отсутствует PrivateKey".to_string())?
-            .to_string();
-        write_secret_file(key_path, &key)?;
+/// Записать output в спеку, ключ — в отдельный файл `0600`.
+fn write_awg_output(spec_path: &str, name: &str, text: &str) -> Result<Value, String> {
+    let mut section = parse_section(text, name)?;
+    let key = section
+        .get("private_key")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "awg: отсутствует PrivateKey".to_string())?
+        .to_string();
+    let path = secret_file_path(spec_base(spec_path), &awg_key_name(name))?;
+    write_secret_file(&path, &key)?;
+    section["private_key"] = Value::String(secret_ref(&path));
 
-        let current = fs::read_to_string(spec_path).unwrap_or_default();
-        let mut spec: Value = serde_json::from_str(&current).map_err(|e| format!("spec: {e}"))?;
-        let outputs = spec
-            .as_object_mut()
-            .ok_or_else(|| "spec: не объект".to_string())?
-            .entry("outputs")
-            .or_insert_with(|| json!({}))
-            .as_object_mut()
-            .ok_or_else(|| "spec: outputs не объект".to_string())?;
-        for (existing, output) in outputs.iter() {
-            let is_awg = output.get("plugin").and_then(Value::as_str) == Some("awg");
-            if is_awg && existing != name {
-                return Err(format!("awg-output '{existing}' уже существует"));
+    let current = fs::read_to_string(spec_path).unwrap_or_default();
+    let mut spec: Value = serde_json::from_str(&current).map_err(|e| format!("spec: {e}"))?;
+    let outputs = spec
+        .as_object_mut()
+        .ok_or_else(|| "spec: не объект".to_string())?
+        .entry("outputs")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| "spec: outputs не объект".to_string())?;
+    for (existing, output) in outputs.iter() {
+        let is_awg = output.get("plugin").and_then(Value::as_str) == Some("awg");
+        if is_awg && existing != name {
+            return Err(format!("awg-output '{existing}' уже существует"));
+        }
+    }
+    outputs.insert(name.to_string(), section.clone());
+
+    // plugin=awg обязан быть в plugins.allow, иначе validate_spec отвергнет.
+    let allow = spec
+        .as_object_mut()
+        .and_then(|m| {
+            m.entry("plugins")
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+        })
+        .and_then(|m| m.entry("allow").or_insert_with(|| json!([])).as_array_mut())
+        .ok_or_else(|| "spec: plugins.allow не массив".to_string())?;
+    let allowed = serde_json::Value::String("awg".into());
+    if !allow.contains(&allowed) {
+        allow.push(allowed);
+    }
+
+    let merged = serde_json::to_string(&spec).map_err(|e| format!("spec: {e}"))?;
+    validate_spec(&merged)?;
+    snapshot_before_apply(&current);
+    write_0600(spec_path, &merged).map_err(|e| format!("spec: запись: {e}"))?;
+    Ok(section)
+}
+
+/// Перенести инлайн-секрет в файл `0600` и вернуть `file:`-ссылку.
+fn migrate_secret(value: &str, base: &Path, file_name: &str) -> Result<String, String> {
+    let path = secret_file_path(base, file_name)?;
+    write_secret_file(&path, value)?;
+    Ok(secret_ref(&path))
+}
+
+/// `awg.import`: импорт `.conf`, при `apply` — немедленное применение спеки.
+pub(crate) fn awg_import(
+    ctx: &mut ExtContext<'_>,
+    name: &str,
+    text: &str,
+    apply: bool,
+    now: u64,
+) -> String {
+    let result = (|| -> Result<Value, String> {
+        let section = write_awg_output(&ctx.scfg.spec_path, name, text)?;
+        if apply {
+            let out = apply_spec(
+                ctx.supervisor,
+                ctx.scfg,
+                ctx.ring,
+                ctx.engine,
+                now,
+                Some(&ctx.scfg.spec_path),
+            );
+            refresh_warp(ctx.scfg, ctx.warp, now);
+            if !out.ok {
+                return Err(out.message);
             }
         }
-        outputs.insert(name.to_string(), section.clone());
-
-        let merged = serde_json::to_string(&spec).map_err(|e| format!("spec: {e}"))?;
-        validate_spec(&merged)?;
-        snapshot_before_apply(&current);
-        write_0600(spec_path, &merged).map_err(|e| format!("spec: запись: {e}"))?;
         Ok(section)
     })();
     match result {
@@ -133,62 +206,46 @@ fn awg_import_at(spec_path: &str, name: &str, text: &str, key_path: &str) -> Str
     }
 }
 
-/// `awg.import`: импорт `.conf` с ключом в отдельном файле 0600.
-pub(crate) fn awg_import(ctx: &ExtContext<'_>, name: &str, text: &str) -> String {
-    let key_dir = Path::new(&ctx.scfg.spec_path)
-        .parent()
-        .unwrap_or_else(|| Path::new("/etc/hiawan"));
-    let key_path = key_dir.join(
-        awg_key_path(name)
-            .split('/')
-            .next_back()
-            .unwrap_or("awg.key"),
-    );
-    awg_import_at(&ctx.scfg.spec_path, name, text, &key_path.to_string_lossy())
-}
-
-/// Синхронизация секретов с защищёнными файлами: новый токен/ключ
-/// сохраняется в файл 0600, маркер редактирования восстанавливается из
-/// файла, если в прежней спеке значения не было.
-pub(crate) fn sync_secret_files(old: &str, new: &str, fptn_path: &str) -> Result<String, String> {
+/// При сохранении спеки новые секреты пишутся в файлы `0600`, а маркер
+/// `***REDACTED***` сохраняет прежнее значение (в т.ч. `file:`-ссылку).
+pub(crate) fn sync_secret_files(old: &str, new: &str, base: &Path) -> Result<String, String> {
     let mut nv: Value = serde_json::from_str(new).map_err(|e| format!("spec: {e}"))?;
-    let old_token = serde_json::from_str::<Value>(old).ok().and_then(|v| {
-        v["outputs"]["fptn"]["access_token"]
-            .as_str()
-            .map(str::to_string)
-    });
-
-    if let Some(token) = nv["outputs"]["fptn"]["access_token"]
-        .as_str()
-        .map(str::to_string)
-    {
-        let resolved = if control_ext::is_redacted(&token) {
-            old_token.or_else(|| read_secret_file(fptn_path))
-        } else {
-            write_secret_file(fptn_path, &token)?;
-            Some(token)
+    let ov: Value = serde_json::from_str(old).unwrap_or(Value::Null);
+    let Some(outputs) = nv.get_mut("outputs").and_then(Value::as_object_mut) else {
+        return serde_json::to_string(&nv).map_err(|e| format!("spec: {e}"));
+    };
+    for (name, output) in outputs.iter_mut() {
+        let plugin = output.get("plugin").and_then(Value::as_str).unwrap_or("");
+        let (key, file_name) = match plugin {
+            "fptn" => ("access_token", fptn_token_name(name)),
+            "awg" => ("private_key", awg_key_name(name)),
+            _ => continue,
         };
-        if let Some(value) = resolved {
-            nv["outputs"]["fptn"]["access_token"] = Value::String(value);
-        }
-    }
-
-    let outputs = nv.get_mut("outputs").and_then(Value::as_object_mut);
-    if let Some(outputs) = outputs {
-        for (name, output) in outputs.iter_mut() {
-            let is_awg = output.get("plugin").and_then(Value::as_str) == Some("awg");
-            if !is_awg || !valid_iface_name(name) {
-                continue;
-            }
-            let redacted = output
-                .get("private_key")
+        let Some(value) = output.get(key).and_then(Value::as_str).map(str::to_string) else {
+            continue;
+        };
+        let resolved = if secret::is_secret_ref(&value) {
+            Some(value)
+        } else if control_ext::is_redacted(&value) {
+            let previous = ov
+                .get("outputs")
+                .and_then(|o| o.get(name))
+                .and_then(|o| o.get(key))
                 .and_then(Value::as_str)
-                .is_some_and(control_ext::is_redacted);
-            if redacted {
-                if let Some(key) = read_secret_file(&awg_key_path(name)) {
-                    output["private_key"] = Value::String(key);
+                .map(str::to_string);
+            match previous {
+                Some(old_value) if secret::is_secret_ref(&old_value) => Some(old_value),
+                Some(old_value) => Some(migrate_secret(&old_value, base, &file_name)?),
+                None => {
+                    let path = secret_file_path(base, &file_name)?;
+                    (Path::new(&path).exists()).then(|| secret_ref(&path))
                 }
             }
+        } else {
+            Some(migrate_secret(&value, base, &file_name)?)
+        };
+        if let Some(resolved) = resolved {
+            output[key] = Value::String(resolved);
         }
     }
     serde_json::to_string(&nv).map_err(|e| format!("spec: {e}"))

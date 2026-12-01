@@ -4,6 +4,7 @@
 //! rlimit, чтение `/proc`) живут в обвязке демона.
 
 use hiawan_core::compile::{self, CompileError};
+use hiawan_core::model::Spec;
 use hiawan_core::plan::{CompilePlan, PlanAction};
 use hiawan_core::spec::{self, SpecError};
 use serde_json::Value;
@@ -87,7 +88,7 @@ impl FptnPluginConfig {
     }
 
     pub fn table(&self) -> u32 {
-        100 + self.route_id as u32
+        hiawan_core::mark::table_for_route(self.route_id).unwrap_or(0)
     }
 
     pub fn rule_priority(&self) -> u32 {
@@ -120,7 +121,8 @@ pub fn prepare_spec(spec_path: &Path) -> Result<PreparedPlan, ApplyError> {
 
 /// Разбор/компиляция из текста (удобно для тестов и ctl).
 pub fn prepare_spec_text(text: &str) -> Result<PreparedPlan, ApplyError> {
-    let spec = spec::parse_spec(text).map_err(ApplyError::Spec)?;
+    let mut spec = spec::parse_spec(text).map_err(ApplyError::Spec)?;
+    resolve_output_secrets(&mut spec).map_err(ApplyError::SpecRead)?;
     let plan = compile::compile(&spec).map_err(ApplyError::Compile)?;
     let plugin_names = plugin_names_from_plan(&plan);
     let dns_config = extract_dns_config(text);
@@ -136,6 +138,27 @@ pub fn prepare_spec_text(text: &str) -> Result<PreparedPlan, ApplyError> {
         box_configs,
         awg_config,
     })
+}
+
+/// Разрешить `file:...` в параметрах плагинов перед компиляцией.
+/// Инлайн-значения остаются нетронутыми (обратная совместимость).
+fn resolve_output_secrets(spec: &mut Spec) -> Result<(), String> {
+    for output in spec.outputs.values_mut() {
+        for field in [
+            &mut output.access_token,
+            &mut output.private_key,
+            &mut output.peer_public_key,
+            &mut output.header_protection_key,
+        ] {
+            if let Some(value) = field.as_mut() {
+                *value = crate::secrets::resolve(value)?;
+            }
+        }
+        if let Some(box_config) = output.box_config.as_mut() {
+            box_config.credential = crate::secrets::resolve(&box_config.credential)?;
+        }
+    }
+    Ok(())
 }
 
 /// Извлечь имена из `PluginStart` в порядке появления, без дублей.
@@ -467,3 +490,6 @@ mod tests;
 #[cfg(test)]
 #[path = "plugins/tests_box.rs"]
 mod tests_box;
+#[cfg(test)]
+#[path = "plugins/tests_secret.rs"]
+mod tests_secret;

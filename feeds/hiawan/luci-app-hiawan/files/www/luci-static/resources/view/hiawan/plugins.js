@@ -1,0 +1,218 @@
+'use strict';
+'require view';
+'require rpc';
+
+var callStatus = rpc.declare({ object: 'hiawan', method: 'status', expect: { '': {} } });
+var callTargets = rpc.declare({ object: 'hiawan', method: 'targets_list', expect: { '': {} } });
+var callSpecGet = rpc.declare({ object: 'hiawan', method: 'spec_get', expect: { '': {} } });
+var callPluginList = rpc.declare({ object: 'hiawan', method: 'plugin_list', expect: { '': {} } });
+var callExplain = rpc.declare({ object: 'hiawan', method: 'explain', params: [ 'query' ], expect: { '': {} } });
+var callSpecSet = rpc.declare({ object: 'hiawan', method: 'spec_set', params: [ 'text' ], expect: { '': {} } });
+var callDryRun = rpc.declare({ object: 'hiawan', method: 'apply_dry_run', expect: { '': {} } });
+var callApply = rpc.declare({ object: 'hiawan', method: 'apply', expect: { '': {} } });
+var callRollback = rpc.declare({ object: 'hiawan', method: 'rollback', expect: { '': {} } });
+var callAwgPreview = rpc.declare({ object: 'hiawan', method: 'awg_parse_conf', params: [ 'conf' ], expect: { '': {} } });
+var callAwgImport = rpc.declare({ object: 'hiawan', method: 'awg_import', params: [ 'name', 'conf', 'apply' ], expect: { '': {} } });
+
+var PLUGINS = [
+	{ id: 'dnsd', label: 'DNS daemon' },
+	{ id: 'fptn', label: 'FPTN VPN' },
+	{ id: 'awg', label: 'WireGuard / AmneziaWG' },
+	{ id: 'box', label: 'Box proxy (next batch)' }
+];
+
+function fmt(v) { return JSON.stringify(v, null, 2) || String(v); }
+
+function button(label, fn) {
+	return E('button', {
+		'class': 'cbi-button cbi-button-action',
+		'click': function(ev) { ev.preventDefault(); Promise.resolve().then(fn).catch(function(e) { showResult({ error: String(e) }) }) }
+	}, label);
+}
+
+var resultPane = null;
+function showResult(v) { if (resultPane) resultPane.textContent = fmt(v); }
+
+function specText(spec) { return JSON.stringify(spec, null, 2); }
+
+function allowList(spec) {
+	if (!spec.plugins || !Array.isArray(spec.plugins.allow))
+		spec.plugins = Object.assign({}, spec.plugins, { allow: [] });
+	return spec.plugins.allow;
+}
+
+function usedByRules(spec, name) {
+	return (spec.rules || []).some(function(r) { return r.out === name });
+}
+
+function routeToOutput(spec, name, enable) {
+	if (!enable)
+		return;
+	(spec.rules || []).forEach(function(r) {
+		if (r.to === 'all' || r.name === 'all' || r.name === 'default')
+			r.out = name;
+	});
+}
+
+var PluginsView = view.extend({
+	load: function() {
+		return Promise.all([callStatus(), callTargets(), callSpecGet(), callPluginList()]).then(function(res) {
+			var spec = {};
+			try { spec = JSON.parse(res[2].text || '{}') } catch (e) { spec = {} }
+			return {
+				status: res[0] || {},
+				targets: (res[1] && res[1].available_targets) || {},
+				plugins: (res[3] && res[3].plugins) || [],
+				spec: spec
+			};
+		});
+	},
+
+	render: function(data) {
+		var spec = data.spec;
+		var targets = data.targets;
+		var state = {};
+		(data.plugins || []).forEach(function(p) { state[p.name] = p });
+
+		var table = E('table', { 'class': 'cbi-section-table' });
+		table.appendChild(E('tr', {}, [
+			E('th', {}, 'Plugin'), E('th', {}, 'Installed'),
+			E('th', {}, 'Configured'), E('th', {}, 'Managed'), E('th', {}, 'State')
+		]));
+		PLUGINS.forEach(function(p) {
+			var t = targets[p.id] || {};
+			var run = state[p.id] || {};
+			table.appendChild(E('tr', {}, [
+				E('td', {}, p.label),
+				E('td', {}, t.installed ? 'yes' : 'no'),
+				E('td', {}, t.configured ? 'yes' : 'no'),
+				E('td', {}, run.ready ? 'ready' : (run.state || '-')),
+				E('td', {}, String(run.state || '-'))
+			]));
+		});
+
+		var token = E('input', {
+			'type': 'password', 'class': 'cbi-input-text',
+			'placeholder': '***REDACTED*** (leave empty to keep)',
+			'autocomplete': 'off', 'spellcheck': 'false'
+		});
+		var fptnName = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': 'fptn' });
+		var fptnSni = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'placeholder': 'google.com' });
+		var fptnRoute = E('input', { 'type': 'checkbox' });
+
+		var conf = E('textarea', {
+			'class': 'cbi-input-textarea',
+			'style': 'width:100%;height:14em;font-family:monospace',
+			'spellcheck': 'false',
+			'placeholder': '[Interface]\\nPrivateKey = ...\\n[Peer]\\nPublicKey = ...'
+		});
+		var awgName = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': 'awg0' });
+		var awgFile = E('input', { 'type': 'file', 'accept': '.conf,.txt', 'style': 'display:none' });
+		var awgFileName = E('span', {}, 'no file selected');
+		awgFile.addEventListener('change', function() {
+			var f = awgFile.files && awgFile.files[0];
+			awgFileName.textContent = f ? f.name : 'no file selected';
+			if (!f)
+				return;
+			var reader = new FileReader();
+			reader.onload = function() { conf.value = String(reader.result) };
+			reader.readAsText(f);
+		});
+
+		var query = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': 'youtube.com' });
+		resultPane = E('pre', { 'class': 'hiawan-output' }, 'Ready');
+
+		function reload() { return window.location.reload() }
+
+		function saveFptn() {
+			var name = fptnName.value.trim();
+			if (!/^[a-zA-Z0-9_-]{1,32}$/.test(name)) {
+				showResult({ error: 'invalid output name' });
+				return;
+			}
+			var next = JSON.parse(JSON.stringify(spec));
+			var outputs = next.outputs || (next.outputs = {});
+			var out = Object.assign({}, outputs[name] || {});
+			out.kind = 'plugin';
+			out.plugin = 'fptn';
+			var t = token.value.trim();
+			if (t)
+				out.access_token = t;
+			else if (!out.access_token)
+				throw new Error('access token required');
+			if (fptnSni.value.trim())
+				out.sni = fptnSni.value.trim();
+			outputs[name] = out;
+			var allow = allowList(next);
+			if (allow.indexOf('fptn') === -1)
+				allow.push('fptn');
+			routeToOutput(next, name, fptnRoute.checked);
+			return callSpecSet(specText(next))
+				.then(function(r) { showResult(r); return callApply() })
+				.then(function(r) { showResult(r); token.value = ''; return reload() });
+		}
+
+		function toggleDnsd() {
+			var next = JSON.parse(JSON.stringify(spec));
+			var allow = allowList(next);
+			var i = allow.indexOf('dnsd');
+			if (i === -1)
+				allow.push('dnsd');
+			else
+				allow.splice(i, 1);
+			return callSpecSet(specText(next))
+				.then(function(r) { showResult(r); return callApply() })
+				.then(reload);
+		}
+
+		function previewAwg() {
+			return callAwgPreview(conf.value).then(showResult);
+		}
+
+		function importAwg() {
+			var name = awgName.value.trim();
+			if (!/^[a-zA-Z0-9_-]{1,32}$/.test(name)) {
+				showResult({ error: 'invalid interface name' });
+				return;
+			}
+			return callAwgImport(name, conf.value, true).then(function(r) {
+				showResult(r);
+				if (r && r.ok)
+					return reload();
+			});
+		}
+
+		function verify() {
+			return callExplain(query.value.trim()).then(showResult);
+		}
+
+		var root = E('div', {}, [
+			E('h2', {}, 'Подключение плагинов'),
+			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Plugins'), table ]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, 'FPTN'),
+				'Output: ', fptnName, ' Access token: ', token, ' SNI: ', fptnSni,
+				E('br'), E('label', {}, [ fptnRoute, ' route default rule to this output' ]),
+				E('br'), button('Save & Apply', saveFptn)
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, 'WireGuard / AmneziaWG'),
+				'Output: ', awgName, ' ', button('Choose file', function() { awgFile.click() }),
+				awgFileName, awgFile, E('br'), conf,
+				E('br'), button('Preview', previewAwg), button('Import & Apply', importAwg)
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, 'dnsd'), button('Enable / Disable', toggleDnsd)
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, 'Verify'), query, button('Explain', verify),
+				E('br'), button('Dry-run', callDryRun), button('Rollback', callRollback)
+			]),
+			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Result'), resultPane ])
+		]);
+		return root;
+	}
+});
+
+Object.setPrototypeOf(PluginsView, view);
+return PluginsView;

@@ -20,8 +20,13 @@ fn awg_responses_render_structured_config() {
 
 #[test]
 fn explain_alias_and_awg_methods_are_parsed() {
+    // Имя RPC фиксировано: spec.explain не должно приниматься.
     assert_eq!(
         parse(r#"{"method":"spec.explain","params":{"query":"ya.ru"}}"#),
+        None
+    );
+    assert_eq!(
+        parse(r#"{"method":"explain","params":{"query":"ya.ru"}}"#),
         Some(ExtendedRequest::Explain {
             query: "ya.ru".into()
         })
@@ -39,10 +44,49 @@ fn explain_alias_and_awg_methods_are_parsed() {
             name: "awg0".into(),
             text: Some("x".into()),
             path: None,
+            apply: false,
         })
     );
     assert_eq!(
         parse(r#"{"method":"awg.import","params":{"name":"../bad","text":"x"}}"#),
         None
     );
+}
+
+#[test]
+fn awg_conf_param_and_apply_flag_are_parsed() {
+    let req = parse(
+        r#"{"method":"awg.import","params":{"name":"awg0","conf":"[Interface]","apply":true}}"#,
+    );
+    assert_eq!(
+        req,
+        Some(ExtendedRequest::AwgImport {
+            name: "awg0".into(),
+            text: Some("[Interface]".into()),
+            path: None,
+            apply: true,
+        })
+    );
+    let preview = parse(r#"{"method":"awg.parse_conf","params":{"conf":"[Interface]"}}"#);
+    assert_eq!(
+        preview,
+        Some(ExtendedRequest::AwgParseConf {
+            text: Some("[Interface]".into()),
+            path: None,
+        })
+    );
+    assert_eq!(
+        parse(r#"{"method":"awg.import","params":{"name":"awg0"}}"#),
+        None
+    );
+}
+
+#[test]
+fn file_ref_secrets_are_redacted_and_restored() {
+    let spec = r#"{"outputs":{"f":{"plugin":"fptn","access_token":"file:/etc/hiawan/secrets/fptn-f.token"}}}"#;
+    let masked = redact_spec(spec).unwrap();
+    assert!(!masked.contains("/etc/hiawan/secrets"));
+    assert!(masked.contains(REDACTED));
+    let restored = restore_secrets(spec, &masked).unwrap();
+    assert!(restored.contains("file:/etc/hiawan/secrets/fptn-f.token"));
 }

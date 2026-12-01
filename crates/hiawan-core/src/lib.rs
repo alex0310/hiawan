@@ -26,6 +26,7 @@ pub mod model;
 pub mod plan;
 pub mod route_policy;
 pub mod rules;
+pub mod secret;
 pub mod spec;
 pub mod verdict;
 

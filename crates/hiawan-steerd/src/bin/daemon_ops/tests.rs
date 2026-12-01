@@ -54,14 +54,21 @@ fn context<'a>(
 #[test]
 fn secret_file_roundtrip_is_private() {
     let d = dir("secret");
-    let path = d.join("fptn.token");
+    let path = d.join("nested/fptn.token");
     let p = path.to_string_lossy();
-    assert_eq!(read_secret_file(&p), None);
     write_secret_file(&p, "secret-token\n").unwrap();
-    assert_eq!(read_secret_file(&p).as_deref(), Some("secret-token"));
+    assert_eq!(fs::read_to_string(&path).unwrap().trim(), "secret-token");
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600
+    );
+    assert_eq!(
+        fs::metadata(path.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
     );
 }
 
@@ -127,59 +134,84 @@ fn awg_import_writes_key_0600_and_registers_output() {
     let mut engine = hiawan_core::engine::SteerEngine::new();
     let mut sup = PluginSupervisor::new();
     let mut warp = WarpRuntime::default();
-    let ctx = context(&cfg, &mut ring, &mut engine, &mut sup, &mut warp);
-    let out: Value = serde_json::from_str(&awg_import(&ctx, "awg0", AWG_CONF)).unwrap();
-    assert_eq!(out["result"]["ok"], true);
+    let mut ctx = context(&cfg, &mut ring, &mut engine, &mut sup, &mut warp);
+    let out: Value =
+        serde_json::from_str(&awg_import(&mut ctx, "awg0", AWG_CONF, false, 0)).unwrap();
+    assert_eq!(out["result"]["ok"], true, "{out}");
     assert_eq!(
         out["result"]["output"]["private_key"],
         control_ext::REDACTED
     );
-    let key = d.join("awg-awg0.key");
+    let key = d.join("secrets/awg-awg0.key");
     assert_eq!(
         fs::metadata(&key).unwrap().permissions().mode() & 0o777,
         0o600
     );
     let spec_text = fs::read_to_string(&cfg.spec_path).unwrap();
-    assert!(spec_text.contains("amneziawg"));
+    assert!(spec_text.contains(&format!("file:{}", key.display())));
+    assert!(!spec_text.contains("yAnz5TF"));
+    assert!(spec_text.contains("\"awg\""));
 
     // Повторный импорт под другим именем запрещён: только один awg-output.
-    let (cfg2, _) = scfg(&spec_text);
+    let (cfg2, d2) = scfg(&spec_text);
     let mut ring2 = LogRing::new(4 * hiawan_core::logbuf::LOG_SLOT_SIZE).unwrap();
     let mut engine2 = hiawan_core::engine::SteerEngine::new();
     let mut sup2 = PluginSupervisor::new();
     let mut warp2 = WarpRuntime::default();
-    let ctx2 = context(&cfg2, &mut ring2, &mut engine2, &mut sup2, &mut warp2);
-    let dup: Value = serde_json::from_str(&awg_import(&ctx2, "awg1", AWG_CONF)).unwrap();
+    let mut ctx2 = context(&cfg2, &mut ring2, &mut engine2, &mut sup2, &mut warp2);
+    let dup: Value =
+        serde_json::from_str(&awg_import(&mut ctx2, "awg1", AWG_CONF, false, 0)).unwrap();
     assert_eq!(dup["result"]["ok"], false);
+    assert!(!d2.join("secrets/awg-awg1.key").exists());
 }
 
 #[test]
-fn secret_sync_mirrors_new_values_and_restores_from_file() {
+fn secret_sync_migrates_inline_and_preserves_file_refs() {
     let d = dir("sync");
-    let token_path = d.join("fptn.token");
-    let p = token_path.to_string_lossy();
-    let old = r#"{"outputs":{"fptn":{"access_token":"OLD"}}}"#;
-    let new = r#"{"outputs":{"fptn":{"access_token":"NEW"}}}"#;
-    let merged = sync_secret_files(old, new, &p).unwrap();
-    assert!(merged.contains("NEW"));
-    assert_eq!(read_secret_file(&p).as_deref(), Some("NEW"));
+    let old = r#"{"outputs":{"fptn":{"plugin":"fptn","access_token":"OLD"}}}"#;
+    let new = r#"{"outputs":{"fptn":{"plugin":"fptn","access_token":"NEW"}}}"#;
+    let merged = sync_secret_files(old, new, &d).unwrap();
+    let path = d.join("secrets/fptn-fptn.token");
+    assert!(merged.contains(&format!("file:{}", path.display())));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "NEW");
 
-    // Маркер без значения в прежней спеке восстанавливается из файла.
-    let old2 = r#"{"outputs":{"fptn":{}}}"#;
+    // Маркер migration: прежний инлайн-токен переносится в файл.
     let new2 = format!(
-        r#"{{"outputs":{{"fptn":{{"access_token":"{}"}}}}}}"#,
+        r#"{{"outputs":{{"fptn":{{"plugin":"fptn","access_token":"{}"}}}}}}"#,
         control_ext::REDACTED
     );
-    let merged2 = sync_secret_files(old2, &new2, &p).unwrap();
-    assert!(merged2.contains("NEW"));
+    let merged2 = sync_secret_files(old, &new2, &d).unwrap();
+    assert!(merged2.contains(&format!("file:{}", path.display())));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "OLD");
 
-    // AWG-ключ по маркеру тоже берётся из файла.
-    let key = d.join("awg-awg0.key");
+    // Уже ссылка file: сохраняется без перезаписи файла.
+    let old_ref = format!(
+        r#"{{"outputs":{{"fptn":{{"plugin":"fptn","access_token":"file:{}"}}}}}}"#,
+        path.display()
+    );
+    let merged3 = sync_secret_files(&old_ref, &new2, &d).unwrap();
+    assert_eq!(merged3, old_ref);
+
+    // Маркер без прежнего значения и без файла остаётся маркером.
+    let merged4 = sync_secret_files("{}", &new2, &d.join("empty")).unwrap();
+    assert!(merged4.contains(control_ext::REDACTED));
+
+    // AWG-ключ по маркеру берётся из файла.
+    let key = d.join("secrets/awg-awg0.key");
     write_secret_file(&key.to_string_lossy(), "PRIVATEKEY").unwrap();
     let awg_new = format!(
         r#"{{"outputs":{{"awg0":{{"plugin":"awg","private_key":"{}"}}}}}}"#,
         control_ext::REDACTED
     );
-    let merged3 = sync_secret_files("{}", &awg_new, &p).unwrap();
-    assert!(merged3.contains("PRIVATEKEY"));
+    let merged5 = sync_secret_files("{}", &awg_new, &d).unwrap();
+    assert!(merged5.contains(&format!("file:{}", key.display())));
+
+    // Инлайн-ключ AWG мигрирует в файл.
+    let awg_inline = r#"{"outputs":{"awg0":{"plugin":"awg","private_key":"INLINEKEY"}}}"#;
+    let merged6 = sync_secret_files("{}", awg_inline, &d).unwrap();
+    assert!(merged6.contains(&format!("file:{}", key.display())));
+    assert_eq!(fs::read_to_string(&key).unwrap(), "INLINEKEY");
+
+    // Некорректное имя файла секрета отклоняется.
+    assert!(secret_file_path(&d, "../bad").is_err());
 }

@@ -10,10 +10,11 @@ ACL="$ROOT/usr/share/rpcd/acl.d/luci-app-hiawan.json"
 MENU="$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json"
 VIEW="$ROOT/www/luci-static/resources/view/hiawan/app.js"
 HOSTLIST="$ROOT/www/luci-static/resources/view/hiawan/hostlist4.js"
+PLUGINS="$ROOT/www/luci-static/resources/view/hiawan/plugins.js"
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
-for f in "$UCODE" "$ACL" "$MENU" "$VIEW" "$HOSTLIST"; do
+for f in "$UCODE" "$ACL" "$MENU" "$VIEW" "$HOSTLIST" "$PLUGINS"; do
     [ -f "$f" ] || fail "нет $f"
 done
 
@@ -21,6 +22,10 @@ python3 -m json.tool "$ACL" >/dev/null || fail "ACL: некорректный JS
 python3 -m json.tool "$MENU" >/dev/null || fail "menu.d: некорректный JSON"
 node --check "$VIEW" || fail "view: синтаксис JS"
 node --check "$HOSTLIST" || fail "hostlist: синтаксис JS"
+node --check "$PLUGINS" || fail "plugins: синтаксис JS"
+grep -q "'require view';" "$PLUGINS" || fail "plugins: нет require view"
+grep -q 'Object.setPrototypeOf(PluginsView, view)' "$PLUGINS" || fail "plugins: нет связки прототипа"
+grep -q 'function button(label, fn)' "$PLUGINS" || fail "plugins: нет хелпера button"
 grep -q "'require view';" "$HOSTLIST" || fail "hostlist: нет require view"
 grep -q 'Object.setPrototypeOf(HostListView, view)' "$HOSTLIST" || fail "hostlist: нет связки прототипа"
 grep -q 'function button(label, fn)' "$HOSTLIST" || fail "hostlist: нет хелпера button"
@@ -38,6 +43,7 @@ d = json.load(open(sys.argv[1]))
 assert d["admin/services/hiawan"]["action"]["type"] == "alias"
 assert d["admin/services/hiawan/overview"]["action"]["path"] == "hiawan/app"
 assert d["admin/services/hiawan/hostlist"]["action"]["path"] == "hiawan/hostlist4"
+assert d["admin/services/hiawan/plugins"]["action"]["path"] == "hiawan/plugins"
 PY2
 
 # §5.6 ТЗ: в образе не должно быть luci-app-fptn, /etc/config/fptn,
@@ -75,7 +81,8 @@ called = set(re.findall(r"ctl\('([a-zA-Z0-9_.]+)'", text))
 allowed = {
     "status", "diag", "spec.get", "spec.schema", "spec.validate", "spec.set",
     "apply.dryRun", "apply", "rollback", "get_logs", "events", "warp.up", "warp.down",
-    "spec.apply", "snapshot.list", "snapshot.restore",
+    "spec.apply", "snapshot.list", "snapshot.restore", "explain", "awg.import",
+    "plugin.list", "awg.parse_conf",
     "list.get", "list.save", "list.fetch_url", "list.delete", "targets.list",
 }
 extra = called - allowed

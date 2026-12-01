@@ -101,7 +101,52 @@ pub(crate) fn unregister_list(
     Ok(removed)
 }
 
-/// Доступные цели маршрутизации:只用 проверки наличия файлов (без UCI/сети).
+/// Установлен ли плагин по соглашению `/usr/libexec/hiawan/plugin-<name>`.
+pub(crate) fn plugin_installed(name: &str) -> bool {
+    SystemProbe.path_exists(&format!("/usr/libexec/hiawan/plugin-{name}"))
+}
+
+/// Есть ли в спеке output этого плагина с непустым секретом (или allow для dnsd).
+pub(crate) fn plugin_configured(spec: &serde_json::Value, name: &str) -> bool {
+    let has_output = spec
+        .get("outputs")
+        .and_then(|v| v.as_object())
+        .is_some_and(|outputs| {
+            outputs
+                .values()
+                .any(|o| o.get("plugin").and_then(|p| p.as_str()) == Some(name))
+        });
+    if name == "dnsd" {
+        return spec
+            .get("plugins")
+            .and_then(|p| p.get("allow"))
+            .and_then(|a| a.as_array())
+            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(name)));
+    }
+    if !has_output {
+        return false;
+    }
+    let secret_key = match name {
+        "fptn" => "access_token",
+        "awg" => "private_key",
+        "box" => "credential",
+        _ => return false,
+    };
+    spec.get("outputs")
+        .and_then(|v| v.as_object())
+        .is_some_and(|outputs| {
+            outputs.values().any(|o| {
+                o.get("plugin").and_then(|p| p.as_str()) == Some(name)
+                    && o.get("box")
+                        .and_then(|b| b.get(secret_key))
+                        .or_else(|| o.get(secret_key))
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|v| !v.is_empty())
+            })
+        })
+}
+
+/// Доступные цели маршрутизации: только проверки наличия файлов (без UCI/сети).
 pub(crate) fn detect_targets(
     scfg: &hiawan_steerd::supervisor::SupervisorConfig,
 ) -> serde_json::Value {
@@ -115,21 +160,23 @@ pub(crate) fn detect_targets(
         .unwrap_or(false)
         || probe.path_exists("/etc/hiawan/warp-masque.json");
     let fptn_installed = probe.path_exists("/usr/libexec/hiawan/plugin-fptn");
-    let fptn_configured = spec
-        .get("outputs")
-        .and_then(|o| o.get("fptn"))
-        .and_then(|f| f.get("access_token"))
-        .and_then(|v| v.as_str())
-        .is_some_and(|t| !t.is_empty());
+    let fptn_configured = plugin_configured(&spec, "fptn");
     let zapret2 = probe.path_exists(ZAPRET2_INIT)
         || probe.path_exists(ZAPRET_INIT)
         || probe.path_exists("/usr/bin/nfqws2");
-    serde_json::json!({
+    let mut targets = serde_json::json!({
         "direct": { "installed": true },
         "masque": { "installed": masque },
         "fptn": { "installed": fptn_installed, "configured": fptn_configured },
         "zapret2": { "installed": zapret2 }
-    })
+    });
+    for name in ["dnsd", "box", "awg"] {
+        targets[name] = serde_json::json!({
+            "installed": plugin_installed(name),
+            "configured": plugin_configured(&spec, name)
+        });
+    }
+    targets
 }
 
 /// Привязать список к цели: единственная точка правки spec.json для Host List.
@@ -264,3 +311,7 @@ pub(crate) fn bind_target(
     snapshot_before_apply(&current);
     write_0600(&scfg.spec_path, &text).map_err(|e| format!("spec: запись: {e}"))
 }
+
+#[cfg(test)]
+#[path = "daemon_lists/tests.rs"]
+mod tests;

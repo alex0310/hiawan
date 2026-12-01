@@ -179,6 +179,9 @@ fn check_name(input: &str, name: &str, section: &str) -> Result<(), SpecError> {
 
 /// Ключ WireGuard: 32 байта standard base64 (44 символа, `=` в конце).
 pub fn valid_wg_key(key: &str) -> bool {
+    if crate::secret::is_secret_ref(key) {
+        return true;
+    }
     let b = key.as_bytes();
     if b.len() != 44 || b[43] != b'=' {
         return false;

@@ -42,12 +42,14 @@ pub struct Explanation {
     pub reason: String,
     /// Итоговый route_id из политики/кэша.
     pub route_id: u8,
-    /// Полная метка, которую увидит пакет.
-    pub ctmark: u32,
+    /// Полная метка, которую увидит пакет (`0x%08x`).
+    pub ctmark: String,
     /// Таблица маршрутизации: `None` для прямого выхода.
     pub table: Option<u32>,
     /// Внешняя марка desync (например, 0x40000000 zapret2).
     pub desync_mark: u32,
+    /// Признак внешней desync zapret2 (бит 0x40000000).
+    pub zapret2_desync: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,6 +154,7 @@ pub fn explain_with_hint(
     }
     let parsed = spec::parse_spec(spec_text).map_err(|e| ExplainError::BadSpec(e.to_string()))?;
     let family = family_of(query);
+    let verdict = mark::route_verdict(hint.route_id, hint.desync_mark);
     for rule in &parsed.rules {
         if !family_matches(rule.family.as_ref(), &family) {
             continue;
@@ -181,10 +184,11 @@ pub fn explain_with_hint(
                 list: hit_list,
                 output: rule.out.to_string(),
                 reason: format!("первое совпадение: правило {}", rule.name),
-                route_id: hint.route_id,
-                ctmark: mark::apply_mark(0, hint.route_id, 0, true, false) | hint.desync_mark,
-                table: (hint.route_id != 0).then_some(mark::TUNNEL_TABLE),
+                route_id: verdict.route_id,
+                ctmark: format!("0x{:08x}", verdict.ctmark),
+                table: verdict.table,
                 desync_mark: hint.desync_mark,
+                zapret2_desync: verdict.zapret2_desync,
             });
         }
     }
@@ -193,10 +197,11 @@ pub fn explain_with_hint(
         list: None,
         output: String::from("default"),
         reason: String::from("ни одно правило не совпало; действует выход по умолчанию"),
-        route_id: hint.route_id,
-        ctmark: mark::apply_mark(0, hint.route_id, 0, true, false) | hint.desync_mark,
-        table: (hint.route_id != 0).then_some(mark::TUNNEL_TABLE),
+        route_id: verdict.route_id,
+        ctmark: format!("0x{:08x}", verdict.ctmark),
+        table: verdict.table,
         desync_mark: hint.desync_mark,
+        zapret2_desync: verdict.zapret2_desync,
     })
 }
 

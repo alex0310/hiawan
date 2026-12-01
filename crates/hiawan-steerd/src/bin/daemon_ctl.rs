@@ -273,8 +273,13 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
             Ok(text) => daemon_ops::awg_parse(&text, "awg0"),
             Err(e) => control_ext::render_operation_response(false, &e),
         },
-        ExtendedRequest::AwgImport { name, text, path } => match read_spec_input(text, path) {
-            Ok(text) => daemon_ops::awg_import(ctx, &name, &text),
+        ExtendedRequest::AwgImport {
+            name,
+            text,
+            path,
+            apply,
+        } => match read_spec_input(text, path) {
+            Ok(text) => daemon_ops::awg_import(ctx, &name, &text, apply, now),
             Err(e) => control_ext::render_operation_response(false, &e),
         },
         ExtendedRequest::TargetsList => {
@@ -393,7 +398,9 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                 let merged = daemon_ops::sync_secret_files(
                     &current,
                     &restored,
-                    daemon_ops::FPTN_TOKEN_PATH,
+                    Path::new(&ctx.scfg.spec_path)
+                        .parent()
+                        .unwrap_or_else(|| Path::new("/")),
                 )?;
                 validate_spec(&merged)?;
                 let same = serde_json::from_str::<serde_json::Value>(&current).ok()
@@ -433,7 +440,9 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                 let merged = daemon_ops::sync_secret_files(
                     &current,
                     &restored,
-                    daemon_ops::FPTN_TOKEN_PATH,
+                    Path::new(&ctx.scfg.spec_path)
+                        .parent()
+                        .unwrap_or_else(|| Path::new("/")),
                 )?;
                 validate_spec(&merged)?;
                 let same = serde_json::from_str::<serde_json::Value>(&current).ok()
