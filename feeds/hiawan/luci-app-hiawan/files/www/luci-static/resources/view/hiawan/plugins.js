@@ -14,6 +14,10 @@ var callRollback = rpc.declare({ object: 'hiawan', method: 'rollback', expect: {
 var callAwgPreview = rpc.declare({ object: 'hiawan', method: 'awg_parse_conf', params: [ 'conf' ], expect: { '': {} } });
 var callAwgImport = rpc.declare({ object: 'hiawan', method: 'awg_import', params: [ 'name', 'conf', 'apply' ], expect: { '': {} } });
 
+// Официальный бот FPTN выдаёт access_token (см. README fptn-project/fptn).
+var FPTN_BOT_URL = 'https://t.me/fptn_bot';
+var PROBE_DOMAIN = 'youtube.com';
+
 var PLUGINS = [
 	{ id: 'dnsd', label: 'DNS daemon' },
 	{ id: 'fptn', label: 'FPTN VPN' },
@@ -32,6 +36,19 @@ function button(label, fn) {
 
 var resultPane = null;
 function showResult(v) { if (resultPane) resultPane.textContent = fmt(v); }
+
+function botLink() {
+	return E('a', {
+		'href': FPTN_BOT_URL, 'target': '_blank', 'rel': 'noopener noreferrer'
+	}, '@fptn_bot');
+}
+
+function pluginCell(cell, text, ok) {
+	if (!cell)
+		return;
+	cell.textContent = text;
+	cell.style.color = ok ? '#080' : '#a60';
+}
 
 function specText(spec) { return JSON.stringify(spec, null, 2); }
 
@@ -77,17 +94,22 @@ var PluginsView = view.extend({
 		var table = E('table', { 'class': 'cbi-section-table' });
 		table.appendChild(E('tr', {}, [
 			E('th', {}, 'Plugin'), E('th', {}, 'Installed'),
-			E('th', {}, 'Configured'), E('th', {}, 'Managed'), E('th', {}, 'State')
+			E('th', {}, 'Configured'), E('th', {}, 'Managed'),
+			E('th', {}, 'State'), E('th', {}, 'Connection')
 		]));
+		var verdictCells = {};
 		PLUGINS.forEach(function(p) {
 			var t = targets[p.id] || {};
 			var run = state[p.id] || {};
+			var cell = E('td', {}, '-');
+			verdictCells[p.id] = cell;
 			table.appendChild(E('tr', {}, [
 				E('td', {}, p.label),
 				E('td', {}, t.installed ? 'yes' : 'no'),
 				E('td', {}, t.configured ? 'yes' : 'no'),
 				E('td', {}, run.ready ? 'ready' : (run.state || '-')),
-				E('td', {}, String(run.state || '-'))
+				E('td', {}, String(run.state || '-')),
+				cell
 			]));
 		});
 
@@ -119,8 +141,77 @@ var PluginsView = view.extend({
 			reader.readAsText(f);
 		});
 
-		var query = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': 'youtube.com' });
+		var query = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': PROBE_DOMAIN });
+		var verdictPane = E('div', { 'class': 'hiawan-verdict' }, '—');
 		resultPane = E('pre', { 'class': 'hiawan-output' }, 'Ready');
+
+		function fptnOutputs() {
+			var outs = [];
+			var outputs = spec.outputs || {};
+			Object.keys(outputs).forEach(function(n) {
+				if (outputs[n] && outputs[n].plugin === 'fptn')
+					outs.push(n);
+			});
+			return outs.sort();
+		}
+
+		function fptnVerdict(res) {
+			var outs = fptnOutputs();
+			var configured = !!(targets.fptn && targets.fptn.configured);
+			var run = state.fptn || {};
+			var proc = run.state === 'running' && !!run.ready;
+			var f = data.status.fptn || {};
+			var tunnel = f.phase === 'running' && !!f.tun;
+			var routed = outs.length > 0 && outs.indexOf(res.target_out) >= 0 && res.route_id >= 1;
+			var v = { ok: false, label: 'Not connected', reason: '', needBot: false,
+				details: { configured: configured, process: proc, tunnel: tunnel, routed: routed } };
+			if (!configured || outs.length === 0) {
+				v.reason = 'нет токена — получите его у';
+				v.needBot = true;
+			} else if (!proc) {
+				v.reason = 'плагин fptn не запущен (state: ' + (run.state || '-') + ')';
+			} else if (!tunnel) {
+				v.reason = 'туннель не установлен (phase: ' + (f.phase || '-') + ')';
+			} else if (!routed) {
+				v.reason = 'трафик пока идёт не через FPTN (output: ' +
+					(res.target_out || '-') + ', route_id: ' + res.route_id + ')';
+			} else {
+				v.ok = true;
+				v.label = 'Connected';
+				v.reason = 'трафик идёт через FPTN: ' + res.target_out +
+					' (route_id ' + res.route_id + ', table ' + res.table + ')';
+			}
+			return v;
+		}
+
+		function renderVerdict(v) {
+			while (verdictPane.firstChild)
+				verdictPane.removeChild(verdictPane.firstChild);
+			verdictPane.appendChild(E('span', {
+				'style': 'font-weight:bold;color:' + (v.ok ? '#080' : '#a60')
+			}, v.label + ' — '));
+			verdictPane.appendChild(E('span', {}, v.reason));
+			if (v.needBot) {
+				verdictPane.appendChild(E('span', {}, ' '));
+				verdictPane.appendChild(botLink());
+			}
+			verdictPane.appendChild(E('br'));
+			verdictPane.appendChild(E('span', {}, fmt(v.details)));
+			pluginCell(verdictCells.fptn, v.ok ? 'Connected' : 'No', v.ok);
+		}
+
+		function checkFptn() {
+			var q = query.value.trim() || PROBE_DOMAIN;
+			return callExplain(q).then(function(res) {
+				if (!res || res.ok === false) {
+					renderVerdict({ ok: false, label: 'Error', reason: fmt(res),
+						needBot: false, details: {} });
+					return;
+				}
+				showResult(res);
+				renderVerdict(fptnVerdict(res));
+			});
+		}
 
 		function reload() { return window.location.reload() }
 
@@ -192,8 +283,10 @@ var PluginsView = view.extend({
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, 'FPTN'),
 				'Output: ', fptnName, ' Access token: ', token, ' SNI: ', fptnSni,
+				E('br'), 'Получить токен: ', botLink(),
 				E('br'), E('label', {}, [ fptnRoute, ' route default rule to this output' ]),
-				E('br'), button('Save & Apply', saveFptn)
+				E('br'), button('Save & Apply', saveFptn), button('Check connection', checkFptn),
+				verdictPane
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, 'WireGuard / AmneziaWG'),
@@ -210,6 +303,16 @@ var PluginsView = view.extend({
 			]),
 			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Result'), resultPane ])
 		]);
+		renderVerdict(fptnVerdict({ target_out: '', route_id: 0 }));
+		pluginCell(verdictCells.dnsd,
+			!!(targets.dnsd && targets.dnsd.configured) && state.dnsd && state.dnsd.state === 'running'
+				? 'Connected' : 'No',
+			!!(targets.dnsd && targets.dnsd.configured) && state.dnsd && state.dnsd.state === 'running');
+		pluginCell(verdictCells.awg,
+			!!(targets.awg && targets.awg.configured) ? 'Route only' : 'No',
+			!!(targets.awg && targets.awg.configured));
+		pluginCell(verdictCells.box, 'Read-only', false);
+
 		return root;
 	}
 });
