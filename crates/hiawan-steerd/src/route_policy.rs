@@ -90,7 +90,11 @@ fn build_from_parsed(spec: &Spec, base: &Path) -> BuildResult {
             Some(id) => *id,
             None => continue,
         };
-        let Some(to) = &rule.to else { continue };
+        let Some(to) = &rule.to else {
+            // Правило без `to` означает «всё» — ровно как в explain/compile.
+            default_route = route_id;
+            continue;
+        };
         for item in to.items() {
             if item == "all" {
                 default_route = route_id;
@@ -448,5 +452,25 @@ mod tests {
         assert_eq!(policy.desync_for("youtube.com"), Some(0x4000_0000));
         assert_eq!(policy.route_id_for("youtube.com"), 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod catch_all_tests {
+    use super::*;
+
+    #[test]
+    fn rule_without_to_sets_default_route() {
+        let spec = r#"{"version":2,"lan":{"devices":["br-lan"]},
+          "plugins":{"allow":["fptn"]},
+          "outputs":{"fptn":{"kind":"plugin","plugin":"fptn","access_token":"x"}},
+          "rules":[{"name":"all","out":"fptn"}]}"#;
+        let dir = std::env::temp_dir().join(format!("hiawan-route-all-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let out = build_from_text(spec, &dir);
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        assert_eq!(out.policy.default_route_id(), 2);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
