@@ -37,6 +37,10 @@ pub const HIAWAN_TUNNEL_SOCKET_FWMARK: u32 = 0x0000_8000;
 /// получают route_id из ct mark и уходят в table 101/TUN — потеря управления.
 pub const HIAWAN_LOCAL_OUTPUT_FWMARK: u32 = HIAWAN_FWMARK_KEEP_MASK | HIAWAN_BYPASS_BIT;
 pub const HIAWAN_ROUTE_SHIFT: u32 = 16;
+/// Бит 30 принадлежит zapret2 (`desync_mark`), Hiawan только переносит его.
+pub const ZAPRET2_DESYNC_BIT: u32 = 0x4000_0000;
+/// Таблица маршрутизации туннеля (route_id > 0 → lookup 101).
+pub const TUNNEL_TABLE: u32 = 101;
 
 /// Разбор марки из `external.desync_marks` (`0x40000000` или десятичное).
 pub fn parse_mark(s: &str) -> Option<u32> {

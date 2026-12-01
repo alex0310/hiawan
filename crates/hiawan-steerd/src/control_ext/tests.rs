@@ -155,9 +155,12 @@ fn renders_diag_explain_and_operation() {
 
     let text = r#"{"version":2,"lan":{"devices":["br-lan"]},"outputs":{"direct":{"kind":"direct"}},"rules":[{"name":"all","out":"direct"}]}"#;
     let e = explain::explain(text, "1.1.1.1").unwrap();
-    let out: Value = serde_json::from_str(&render_explain_response(&e)).unwrap();
+    let out: Value = serde_json::from_str(&render_explain_response("1.1.1.1", &e)).unwrap();
     assert_eq!(out["result"]["rule"], "all");
     assert_eq!(out["result"]["output"], "direct");
+    assert_eq!(out["result"]["target_out"], "direct");
+    assert_eq!(out["result"]["query"], "1.1.1.1");
+    assert_eq!(out["result"]["route_id"], 0);
 
     let out: Value = serde_json::from_str(&render_operation_response(true, "ok")).unwrap();
     assert_eq!(out["result"]["ok"], true);

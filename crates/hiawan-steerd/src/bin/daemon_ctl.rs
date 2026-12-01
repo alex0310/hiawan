@@ -2,6 +2,7 @@
 //! сигналы, мутация супервизора. Вся чистая логика — в `control_ext`/`explain`.
 
 mod daemon_lists;
+mod daemon_ops;
 use daemon_lists::{
     bind_target, detect_targets, fetch_url, register_list, unregister_list, write_list_file,
 };
@@ -16,10 +17,8 @@ use hiawan_steerd::control_ext::{
 };
 use hiawan_steerd::supervisor::{PluginSupervisor, SupervisorConfig};
 use hiawan_steerd::warp_runtime::WarpRuntime;
-use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command as Process;
@@ -37,7 +36,7 @@ pub struct ExtContext<'a> {
 
 /// Запись `0600` через tmp+rename: секретная спка не появляется под именем
 /// раньше времени (§13 ТЗ).
-fn write_0600(path: &str, text: &str) -> io::Result<()> {
+pub(crate) fn write_0600(path: &str, text: &str) -> io::Result<()> {
     let tmp = format!("{path}.tmp");
     let _ = fs::remove_file(&tmp);
     {
@@ -111,7 +110,7 @@ fn restore_named(spec_path: &str, name: &str) -> Result<(), String> {
 
 /// Перед каждым apply сохраняем **последнюю применённую** спеку (из памяти
 /// супервизора, а не из уже изменённого файла) — основа для rollback.
-pub fn snapshot_before_apply(last_applied: &str) {
+pub(crate) fn snapshot_before_apply(last_applied: &str) {
     let old = fs::read_to_string(SNAPSHOT_PATH).unwrap_or_default();
     if old != last_applied {
         let _ = write_0600(SNAPSHOT_PATH, last_applied);
@@ -139,7 +138,10 @@ fn event(ring: &mut LogRing, now: u64, text: &str) {
 /// Каталог rpcd/LuCI: только эти временные файлы демон удаляет после чтения.
 const LUCI_TMP_PREFIX: &str = "/run/hiawan/spec.luci.";
 
-fn read_spec_input(text: Option<String>, path: Option<String>) -> Result<String, String> {
+pub(crate) fn read_spec_input(
+    text: Option<String>,
+    path: Option<String>,
+) -> Result<String, String> {
     if let Some(t) = text {
         return Ok(t);
     }
@@ -156,7 +158,7 @@ fn read_spec_input(text: Option<String>, path: Option<String>) -> Result<String,
     Ok(content)
 }
 
-fn validate_spec(text: &str) -> Result<(), String> {
+pub(crate) fn validate_spec(text: &str) -> Result<(), String> {
     hiawan_steerd::plugins::prepare_spec_text(text)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -189,37 +191,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                 degraded: ctx.supervisor.status_degraded(),
             })
         }
-        ExtendedRequest::Explain { query } => {
-            let text = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
-            let mut lists: BTreeMap<String, Vec<String>> = BTreeMap::new();
-            if let Ok(spec) = hiawan_core::spec::parse_spec(&text) {
-                let base = Path::new(&ctx.scfg.spec_path)
-                    .parent()
-                    .unwrap_or_else(|| Path::new("/"));
-                for (name, list) in spec.lists {
-                    let Some(file) = list.domains_file.as_ref().or(list.prefixes_file.as_ref())
-                    else {
-                        continue;
-                    };
-                    if !control_ext::list_path_is_safe(file) {
-                        continue;
-                    }
-                    let Ok(f) = fs::File::open(base.join(file)) else {
-                        continue;
-                    };
-                    let mut buf = Vec::new();
-                    let _ = f.take(1024 * 1024).read_to_end(&mut buf);
-                    lists.insert(
-                        name,
-                        hiawan_core::explain::parse_list_text(&String::from_utf8_lossy(&buf)),
-                    );
-                }
-            }
-            match hiawan_core::explain::explain_with_lists(&text, &query, &lists) {
-                Ok(e) => control_ext::render_explain_response(&e),
-                Err(e) => control_ext::render_operation_response(false, &e.to_string()),
-            }
-        }
+        ExtendedRequest::Explain { query } => daemon_ops::spec_explain(ctx, &query),
         ExtendedRequest::PluginList => {
             let (plugins, _f, _w, _b) = status_views(ctx.supervisor, ctx.warp);
             control_ext::render_plugin_list_response(&plugins)
@@ -297,6 +269,14 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                 Err(_) => control_ext::render_list_get_response(&path, "", 0),
             }
         }
+        ExtendedRequest::AwgParseConf { text, path } => match read_spec_input(text, path) {
+            Ok(text) => daemon_ops::awg_parse(&text, "awg0"),
+            Err(e) => control_ext::render_operation_response(false, &e),
+        },
+        ExtendedRequest::AwgImport { name, text, path } => match read_spec_input(text, path) {
+            Ok(text) => daemon_ops::awg_import(ctx, &name, &text),
+            Err(e) => control_ext::render_operation_response(false, &e),
+        },
         ExtendedRequest::TargetsList => {
             control_ext::render_targets_response(&detect_targets(ctx.scfg))
         }
@@ -409,7 +389,12 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
             let result = (|| -> Result<hiawan_steerd::supervisor::ApplyOutcome, String> {
                 let incoming = read_spec_input(text, path)?;
                 let current = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
-                let merged = control_ext::restore_secrets(&current, &incoming)?;
+                let restored = control_ext::restore_secrets(&current, &incoming)?;
+                let merged = daemon_ops::sync_secret_files(
+                    &current,
+                    &restored,
+                    daemon_ops::FPTN_TOKEN_PATH,
+                )?;
                 validate_spec(&merged)?;
                 let same = serde_json::from_str::<serde_json::Value>(&current).ok()
                     == serde_json::from_str::<serde_json::Value>(&merged).ok();
@@ -444,7 +429,12 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
             let result = (|| -> Result<bool, String> {
                 let incoming = read_spec_input(text, path)?;
                 let current = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
-                let merged = control_ext::restore_secrets(&current, &incoming)?;
+                let restored = control_ext::restore_secrets(&current, &incoming)?;
+                let merged = daemon_ops::sync_secret_files(
+                    &current,
+                    &restored,
+                    daemon_ops::FPTN_TOKEN_PATH,
+                )?;
                 validate_spec(&merged)?;
                 let same = serde_json::from_str::<serde_json::Value>(&current).ok()
                     == serde_json::from_str::<serde_json::Value>(&merged).ok();

@@ -311,3 +311,34 @@ fn malformed_payload_does_not_panic() {
     }
     assert_eq!(e.counters().packet_events, 40);
 }
+
+#[test]
+fn route_hint_uses_dns_cache_and_policy() {
+    let mut e = SteerEngine::new();
+    let ip = IpAddr::V4([203, 0, 113, 5]);
+    let ips = [ip];
+    e.handle(EngineEvent::DnsResolved {
+        domain: "cache.example",
+        ips: &ips,
+        ttl_sec: 300,
+        now_ms: 100_000,
+    });
+    let hint = e.route_hint("203.0.113.5");
+    assert_eq!(hint.cached_domain.as_deref(), Some("cache.example"));
+    assert_eq!(hint.route_id, 1);
+
+    let mut policy = RoutePolicy::new(1);
+    policy.add_domain("youtube.com", 0);
+    policy.add_desync_domain("youtube.com", 0x4000_0000);
+    e.set_policy(policy);
+    let hint = e.route_hint("www.youtube.com");
+    assert_eq!(hint.route_id, 0);
+    assert_eq!(hint.desync_mark, 0x4000_0000);
+    assert!(hint.zapret2_desync());
+    assert!(hint.cached_domain.is_none());
+
+    let hint = e.route_hint("127.0.0.1");
+    assert_eq!(hint.route_id, 0);
+    let hint = e.route_hint("unknown.example");
+    assert_eq!(hint.route_id, 1);
+}

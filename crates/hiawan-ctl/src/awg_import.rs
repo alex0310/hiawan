@@ -7,7 +7,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec::Vec;
-use hiawan_core::awg_conf::{parse, render, AwgConf, ConfError};
+use hiawan_core::awg_conf::{output_section, parse, AwgConf, ConfError};
 use hiawan_core::spec::valid_iface_name;
 use serde_json::{json, Value};
 
@@ -24,15 +24,15 @@ pub fn require_private_mode(mode: u32) -> Result<(), String> {
     Ok(())
 }
 
-fn json_error(e: serde_json::Error) -> String {
-    format!("не удалось собрать секцию: {e}")
-}
-
 /// Готовая секция `outputs.<name>` из текста `.conf`.
 pub fn section(text: &str, iface: &str) -> Result<Value, String> {
     let conf: AwgConf = parse(text).map_err(|e| e.to_string())?;
-    let rendered = render(&conf, iface).map_err(|e: ConfError| e.to_string())?;
-    serde_json::from_str(&rendered).map_err(json_error)
+    output_section(&conf, iface).map_err(|e: ConfError| e.to_string())
+}
+
+#[cfg(test)]
+fn json_error(e: serde_json::Error) -> String {
+    format!("не удалось собрать секцию: {e}")
 }
 
 /// Вставляет секцию в spec, не допуская второго awg-output.

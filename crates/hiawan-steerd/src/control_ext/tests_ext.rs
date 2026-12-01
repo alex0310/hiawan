@@ -1,0 +1,48 @@
+//! Тесты новых RPC: explain/awg (вынесены ради лимита 500 строк).
+
+use super::*;
+
+fn parse(body: &str) -> Option<ExtendedRequest> {
+    let v: Value = serde_json::from_str(body).unwrap();
+    parse_request(&v)
+}
+#[test]
+fn awg_responses_render_structured_config() {
+    let cfg = serde_json::json!({ "plugin": "awg", "private_key": super::REDACTED });
+    let out: Value = serde_json::from_str(&render_awg_parse_response(&cfg)).unwrap();
+    assert_eq!(out["result"]["ok"], true);
+    assert_eq!(out["result"]["config"]["plugin"], "awg");
+
+    let out: Value = serde_json::from_str(&render_awg_import_response("awg0", &cfg)).unwrap();
+    assert_eq!(out["result"]["name"], "awg0");
+    assert_eq!(out["result"]["output"]["private_key"], super::REDACTED);
+}
+
+#[test]
+fn explain_alias_and_awg_methods_are_parsed() {
+    assert_eq!(
+        parse(r#"{"method":"spec.explain","params":{"query":"ya.ru"}}"#),
+        Some(ExtendedRequest::Explain {
+            query: "ya.ru".into()
+        })
+    );
+    assert_eq!(
+        parse(r#"{"method":"awg.parse_conf","params":{"text":"[Interface]"}}"#),
+        Some(ExtendedRequest::AwgParseConf {
+            text: Some("[Interface]".into()),
+            path: None,
+        })
+    );
+    assert_eq!(
+        parse(r#"{"method":"awg.import","params":{"name":"awg0","text":"x"}}"#),
+        Some(ExtendedRequest::AwgImport {
+            name: "awg0".into(),
+            text: Some("x".into()),
+            path: None,
+        })
+    );
+    assert_eq!(
+        parse(r#"{"method":"awg.import","params":{"name":"../bad","text":"x"}}"#),
+        None
+    );
+}

@@ -6,6 +6,7 @@
 //! сам разбор остаётся чистым и офлайн.
 
 use crate::dns_cache::parse_ip;
+use crate::mark;
 use crate::model::Family;
 use crate::route_policy::Cidr;
 use crate::spec;
@@ -14,14 +15,39 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+/// Подсказка из живого состояния демона: маршрут и внешняя марка из
+/// DNS-кэша/политики. `sans-I/O`: ядро получает уже готовые значения.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RouteHint {
+    pub route_id: u8,
+    pub desync_mark: u32,
+    pub cached_domain: Option<String>,
+}
+
+impl RouteHint {
+    pub fn zapret2_desync(&self) -> bool {
+        self.desync_mark & mark::ZAPRET2_DESYNC_BIT != 0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Explanation {
     /// Имя победившего правила; `None` — ни одно правило не совпало.
     pub rule: Option<String>,
+    /// Список доменов/CIDR, который дал совпадение.
+    pub list: Option<String>,
     /// Выход из спеки (`out`) или `default`, если правил не было.
     pub output: String,
     /// Человекочитаемая причина на русском.
     pub reason: String,
+    /// Итоговый route_id из политики/кэша.
+    pub route_id: u8,
+    /// Полная метка, которую увидит пакет.
+    pub ctmark: u32,
+    /// Таблица маршрутизации: `None` для прямого выхода.
+    pub table: Option<u32>,
+    /// Внешняя марка desync (например, 0x40000000 zapret2).
+    pub desync_mark: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +136,16 @@ pub fn explain_with_lists(
     query: &str,
     lists: &BTreeMap<String, Vec<String>>,
 ) -> Result<Explanation, ExplainError> {
+    explain_with_hint(spec_text, query, lists, &RouteHint::default())
+}
+
+/// То же, но с подсказкой из оперативного состояния (политика + DNS-кэш).
+pub fn explain_with_hint(
+    spec_text: &str,
+    query: &str,
+    lists: &BTreeMap<String, Vec<String>>,
+    hint: &RouteHint,
+) -> Result<Explanation, ExplainError> {
     let query = query.trim();
     if query.is_empty() {
         return Err(ExplainError::EmptyQuery);
@@ -120,6 +156,7 @@ pub fn explain_with_lists(
         if !family_matches(rule.family.as_ref(), &family) {
             continue;
         }
+        let mut hit_list: Option<String> = None;
         let hit = match &rule.to {
             None => true,
             Some(to) => to.items().iter().any(|name| {
@@ -127,7 +164,13 @@ pub fn explain_with_lists(
                     return true;
                 }
                 match lists.get(*name) {
-                    Some(entries) => entries.iter().any(|e| entry_matches(e, query)),
+                    Some(entries) => entries.iter().any(|e| {
+                        let matched = entry_matches(e, query);
+                        if matched {
+                            hit_list = Some((*name).to_string());
+                        }
+                        matched
+                    }),
                     None => to_matches(&[*name], query),
                 }
             }),
@@ -135,15 +178,25 @@ pub fn explain_with_lists(
         if hit {
             return Ok(Explanation {
                 rule: Some(rule.name.to_string()),
+                list: hit_list,
                 output: rule.out.to_string(),
                 reason: format!("первое совпадение: правило {}", rule.name),
+                route_id: hint.route_id,
+                ctmark: mark::apply_mark(0, hint.route_id, 0, true, false) | hint.desync_mark,
+                table: (hint.route_id != 0).then_some(mark::TUNNEL_TABLE),
+                desync_mark: hint.desync_mark,
             });
         }
     }
     Ok(Explanation {
         rule: None,
+        list: None,
         output: String::from("default"),
         reason: String::from("ни одно правило не совпало; действует выход по умолчанию"),
+        route_id: hint.route_id,
+        ctmark: mark::apply_mark(0, hint.route_id, 0, true, false) | hint.desync_mark,
+        table: (hint.route_id != 0).then_some(mark::TUNNEL_TABLE),
+        desync_mark: hint.desync_mark,
     })
 }
 

@@ -88,3 +88,34 @@ fn external_lists_and_cidrs_are_matched() {
         ExplainError::EmptyQuery
     );
 }
+
+#[test]
+fn hint_supplies_route_mark_and_matched_list() {
+    let mut lists = alloc::collections::BTreeMap::new();
+    lists.insert(
+        "example".to_string(),
+        parse_list_text("youtube.com\n10.0.0.0/8"),
+    );
+    let hint = super::RouteHint {
+        route_id: 0,
+        desync_mark: 0x4000_0000,
+        cached_domain: None,
+    };
+    let e = explain_with_hint(SPEC, "www.youtube.com", &lists, &hint).unwrap();
+    assert_eq!(e.rule.as_deref(), Some("first"));
+    assert_eq!(e.list.as_deref(), Some("example"));
+    assert_eq!(e.output, "direct");
+    assert_eq!(e.route_id, 0);
+    assert_eq!(e.table, None);
+    assert_eq!(e.desync_mark, 0x4000_0000);
+    assert_ne!(e.ctmark & 0x4000_0000, 0);
+
+    let hint = super::RouteHint {
+        route_id: 1,
+        ..Default::default()
+    };
+    let e = explain_with_hint(SPEC, "other.test", &lists, &hint).unwrap();
+    assert_eq!(e.output, "tun");
+    assert_eq!(e.table, Some(101));
+    assert!(!hint.zapret2_desync());
+}

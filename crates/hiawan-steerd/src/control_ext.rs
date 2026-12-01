@@ -5,11 +5,12 @@
 //! мутация состояния остаются в системной обвязке демона.
 
 mod render_lists;
+mod render_ops;
 pub use render_lists::*;
+pub use render_ops::*;
 
 use crate::catalog::PLUGIN_NAMES;
 use crate::control::PluginStatusView;
-use hiawan_core::explain::Explanation;
 use hiawan_core::hostlist::{self, MAX_LIST_BYTES};
 use hiawan_core::logbuf::{LogLevel, LogRing};
 use serde_json::{json, Value};
@@ -102,6 +103,15 @@ pub enum ExtendedRequest {
     ListFetchUrl {
         url: String,
     },
+    AwgParseConf {
+        text: Option<String>,
+        path: Option<String>,
+    },
+    AwgImport {
+        name: String,
+        text: Option<String>,
+        path: Option<String>,
+    },
 }
 
 fn u64_param(v: &Value, key: &str) -> Option<u64> {
@@ -157,7 +167,7 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
             spec: spec_param(v),
         }),
         "diag" => Some(ExtendedRequest::Diag),
-        "explain" => {
+        "spec.explain" | "explain" => {
             let query = str_param(v, "query")?.trim();
             if query.is_empty() {
                 return None;
@@ -220,6 +230,18 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
             })
         }
         "targets.list" => Some(ExtendedRequest::TargetsList),
+        "awg.parse_conf" => {
+            let (text, path) = spec_input(v)?;
+            Some(ExtendedRequest::AwgParseConf { text, path })
+        }
+        "awg.import" => {
+            let (text, path) = spec_input(v)?;
+            let name = str_param(v, "name").unwrap_or("awg0").to_string();
+            if !hiawan_core::spec::valid_iface_name(&name) {
+                return None;
+            }
+            Some(ExtendedRequest::AwgImport { name, text, path })
+        }
         "list.fetch_url" => {
             let url = str_param(v, "url")?;
             if url.is_empty() || url.len() > 2048 || !url.starts_with("http") {
@@ -270,19 +292,6 @@ pub fn render_diag_response(v: &DiagView<'_>) -> String {
             "genl_ready": v.genl_ready,
             "plugins_managed": v.plugins_managed,
             "degraded": v.degraded,
-        }
-    })
-    .to_string()
-}
-
-pub fn render_explain_response(e: &Explanation) -> String {
-    json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {
-            "rule": e.rule,
-            "output": e.output,
-            "reason": e.reason,
         }
     })
     .to_string()
@@ -470,3 +479,6 @@ pub fn render_spec_schema_response() -> String {
 #[cfg(test)]
 #[path = "control_ext/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "control_ext/tests_ext.rs"]
+mod tests_ext;

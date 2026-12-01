@@ -374,7 +374,8 @@ pub fn parse(text: &str) -> Result<AwgConf, ConfError> {
 }
 
 /// Готовый JSON-объект для `outputs.<name>` спецификации (ключи отсортированы).
-pub fn render(conf: &AwgConf, iface: &str) -> Result<String, ConfError> {
+/// Общая точка для CLI `awg-spec` и RPC `awg.import` — без дублирования полей.
+pub fn output_section(conf: &AwgConf, iface: &str) -> Result<Value, ConfError> {
     if iface.is_empty() || !crate::spec::valid_iface_name(iface) {
         return Err(ConfError::BadValue("iface"));
     }
@@ -442,7 +443,12 @@ pub fn render(conf: &AwgConf, iface: &str) -> Result<String, ConfError> {
             out.insert(key.into(), Value::String(value.clone()));
         }
     }
-    serde_json::to_string(&out).map_err(|_| ConfError::BadValue("render"))
+    Ok(Value::Object(out))
+}
+
+/// Текстовый вариант для CLI; RPC использует `output_section` напрямую.
+pub fn render(conf: &AwgConf, iface: &str) -> Result<String, ConfError> {
+    serde_json::to_string(&output_section(conf, iface)?).map_err(|_| ConfError::BadValue("render"))
 }
 
 #[cfg(test)]

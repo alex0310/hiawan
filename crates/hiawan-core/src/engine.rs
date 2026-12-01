@@ -2,8 +2,9 @@
 //! Ни одного syscalls: на входе события, на выходе команды. Всё виртуальное
 //! время приходит в `now_ms`, поэтому сценарные тесты воспроизводимы на хосте.
 
-use crate::dns_cache::{DnsCache, DnsRecord, IpAddr, ROUTE_ID_WARP};
+use crate::dns_cache::{parse_ip, DnsCache, DnsRecord, IpAddr, ROUTE_ID_WARP};
 use crate::dpi;
+use crate::explain::RouteHint;
 use crate::mark;
 use crate::route_policy::RoutePolicy;
 use alloc::collections::BTreeMap;
@@ -122,6 +123,36 @@ impl SteerEngine {
 
     pub fn counters(&self) -> EngineCounters {
         self.counters
+    }
+
+    /// Подсказка для `explain`: маршрут из DNS-кэша/политики без мутации.
+    pub fn route_hint(&self, query: &str) -> RouteHint {
+        if let Some(ip) = parse_ip(query) {
+            if let Some(entry) = self.cache.lookup(&ip, self.now_ms / 1000) {
+                return RouteHint {
+                    route_id: entry.route_id,
+                    desync_mark: entry.desync_mark,
+                    cached_domain: Some(entry.domain.clone()),
+                };
+            }
+            if let Some(route_id) = self.policy.route_id_for_addr(&ip) {
+                return RouteHint {
+                    route_id,
+                    desync_mark: 0,
+                    cached_domain: None,
+                };
+            }
+            return RouteHint {
+                route_id: self.policy.default_route_id(),
+                desync_mark: 0,
+                cached_domain: None,
+            };
+        }
+        RouteHint {
+            route_id: self.policy.route_id_for(query),
+            desync_mark: self.policy.desync_for(query).unwrap_or(0),
+            cached_domain: None,
+        }
     }
 
     pub fn cache_len(&self) -> usize {
