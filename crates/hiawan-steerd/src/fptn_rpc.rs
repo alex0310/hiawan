@@ -300,6 +300,7 @@ impl FptnRpcClient {
                 "sni": params.sni,
                 "preferred_server": params.preferred_server,
                 "connection_strategy": params.connection_strategy,
+                "bypass_method": params.bypass_method,
                 "tunnel_lifetime": params.tunnel_lifetime,
             }
         });

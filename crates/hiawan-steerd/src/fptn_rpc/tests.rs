@@ -31,7 +31,7 @@ fn start_params() -> FptnStartParams {
         sni: "google.com".into(),
         preferred_server: "Germany-1".into(),
         connection_strategy: "rolling-tunnel".into(),
-        bypass_method: String::new(),
+        bypass_method: "obfuscation".into(),
         tunnel_lifetime: String::new(),
     }
 }
@@ -118,6 +118,7 @@ fn start_stop_status_roundtrip_and_notifications() {
     assert_eq!(v["params"]["fwmark"], 65536);
     assert_eq!(v["params"]["sni"], "google.com");
     assert_eq!(v["params"]["preferred_server"], "Germany-1");
+    assert_eq!(v["params"]["bypass_method"], "obfuscation");
     let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"tun\":\"tun-fptn0\",\"ipv4\":\"10.255.0.2/24\",\"ipv6\":null,\"peer\":\"203.0.113.10:443\",\"dns\":[\"10.255.255.1\"]}}}}\n");
     server.write_all(resp.as_bytes()).unwrap();
     // notifications
