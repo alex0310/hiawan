@@ -30,9 +30,10 @@ fn select_login_target_defaults_to_google_com_sni() {
     let (servers, sni) =
         select_login_target_with_strategy(&cfg, "", "", crate::strategy::Strategy::Rolling, 0)
             .unwrap();
-    // Rolling window — один сервер из токена, и DNS-decoy (никогда IP).
-    assert_eq!(servers.len(), 1);
+    // В гонке участвуют все серверы токена, decoy — DNS-имя (никогда IP).
+    assert_eq!(servers.len(), 2);
     assert_eq!(servers[0].host, "1.2.3.4");
+    assert_eq!(servers[1].host, "5.6.7.8");
     assert_eq!(sni, "google.com");
 }
 

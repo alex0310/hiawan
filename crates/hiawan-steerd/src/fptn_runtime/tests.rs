@@ -87,7 +87,7 @@ fn runtime_connects_sends_start_and_handles_state() {
     let req = recv_line(&mut server);
     let v: serde_json::Value = serde_json::from_str(req.trim()).unwrap();
     assert_eq!(v["method"], "fptn.start");
-    assert_eq!(v["params"]["fwmark"], 65536u32);
+    assert_eq!(v["params"]["fwmark"], 0u32);
     assert_eq!(v["params"]["keepalive_idle"], 5);
     let id = v["id"].as_u64().unwrap();
     let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"tun\":\"tun-fptn0\",\"ipv4\":\"10.255.0.2/24\",\"ipv6\":null,\"peer\":\"1.2.3.4:443\",\"dns\":[\"10.255.255.1\"]}}}}\n");

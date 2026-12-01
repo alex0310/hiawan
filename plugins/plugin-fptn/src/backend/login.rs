@@ -21,10 +21,16 @@ pub(crate) fn select_login_target_with_strategy(
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
         .collect();
-    let candidates = crate::strategy::select(&cfg.selected_servers(&names), strategy, rotation);
+    // Ядро гонки логина должно видеть ВСЕ серверы из токена: стратегийный
+    // window=request только для rotation, а не для ограничения кандидатов.
+    // Иначе rolling смотрит лишь на первый (часто мёртвый) узел, хотя upstream
+    // гоняет половину списка и находит живой.
+    let mut candidates = cfg.selected_servers(&names);
     if candidates.is_empty() {
         return Err("no servers in token".into());
     }
+    let step = rotation.saturating_mul(strategy.window()) % candidates.len();
+    candidates.rotate_left(step);
     let decoy = if sni.is_empty() {
         DEFAULT_DECOY_SNI.to_string()
     } else {
@@ -98,12 +104,25 @@ pub(crate) fn login_race(
     drop(tx);
     let deadline = Instant::now() + timeout + Duration::from_secs(3);
     let mut last_err = "no servers responded".to_string();
+    let mut errors: Vec<String> = Vec::new();
     while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
         match rx.recv_timeout(remaining) {
             Ok((server, Ok(token))) => return Ok((server, token)),
-            Ok((_, Err(e))) => last_err = e,
+            Ok((server, Err(e))) => {
+                let server_name = server.name.clone();
+                let server_host = server.host.clone();
+                let server_port = server.port;
+                if errors.len() < 8 {
+                    errors.push(format!("{server_name}({server_host}:{server_port}): {e}"));
+                }
+                last_err = e;
+            }
             Err(_) => break,
         }
     }
-    Err(format!("login failed on all candidates: {last_err}"))
+    Err(format!(
+        "login failed on all candidates ({}): {} | {last_err}",
+        candidates.len(),
+        errors.join("; ")
+    ))
 }

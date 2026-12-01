@@ -48,14 +48,12 @@ fn build_config() -> Arc<ClientConfig> {
         .signature_verification_algorithms
         .supported_schemes();
     let _: &CryptoProvider = &provider;
-    let mut cfg = ClientConfig::builder_with_provider(provider)
+    let cfg = ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
         .expect("supported TLS version")
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(AcceptAny { schemes }))
         .with_no_client_auth();
-    cfg.resumption = Resumption::in_memory_sessions(4);
-    cfg.max_fragment_size = Some(4096);
     Arc::new(cfg)
 }
 
@@ -481,5 +479,6 @@ mod tests {
         assert!(map_client_conn_error(Err(rustls::Error::General("bad".into()))).is_err());
         assert!(map_client_conn_error(Ok(new_conn())).is_ok());
     }
+
 }
 

@@ -14,8 +14,8 @@ fn select_login_target_honours_connection_strategy() {
     )
     .unwrap();
     assert_eq!(servers.len(), 2);
-    assert_eq!(servers[0].host, "5.6.7.8");
-    assert_eq!(servers[1].host, "1.2.3.4");
+    assert_eq!(servers[0].host, "1.2.3.4");
+    assert_eq!(servers[1].host, "5.6.7.8");
 }
 
 #[test]

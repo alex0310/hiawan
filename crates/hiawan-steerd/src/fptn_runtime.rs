@@ -175,7 +175,10 @@ impl FptnRuntime {
 
     fn send_start(&mut self, log: &mut dyn FnMut(&str)) {
         let Some(cfg) = self.cfg.clone() else { return };
-        let fwmark = cfg.fwmark();
+        // Control-plane сокеты плагина (login/DNS/WS) должны ходить напрямую:
+        // метка туннеля нужна только для data-пакетов через TUN. upstream-клиент
+        // не ставит SO_MARK на эти сокеты; с меткой хендшейк зависает.
+        let fwmark = 0u32;
         let params = FptnStartParams {
             keepalive_idle: cfg.keepalive_idle,
             access_token: cfg.access_token,
