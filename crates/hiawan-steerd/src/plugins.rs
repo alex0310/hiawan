@@ -128,7 +128,7 @@ pub fn prepare_spec_text(text: &str) -> Result<PreparedPlan, ApplyError> {
     let plugin_names = plugin_names_from_plan(&plan);
     let dns_config = extract_dns_config(text);
     let fptn_configs = extract_fptn_configs(&spec);
-    let box_configs = extract_box_configs(&spec, fptn_configs.len().saturating_add(1) as u8);
+    let box_configs = extract_box_configs(&spec, fptn_configs.len().saturating_add(2) as u8);
     let awg_config = extract_awg_config(&spec);
     Ok(PreparedPlan {
         generation: plan.generation,
@@ -183,10 +183,12 @@ pub fn extract_dns_config(text: &str) -> Option<Value> {
 }
 
 /// Извлечь конфиги fptn-плагинов из спеки. route_id назначается детерминированно
-/// по порядку fptn-outputs в BTreeMap (имена отсортированы), начиная с 1.
+/// по порядку fptn-outputs в BTreeMap (имена отсортированы), начиная с 2.
 pub fn extract_fptn_configs(spec: &hiawan_core::model::Spec) -> Vec<FptnPluginConfig> {
     let mut out = Vec::new();
-    let mut next_route_id: u8 = 1;
+    // route_id=1 зарезервирован WARP/MASQUE; туннели плагинов начинают с 2,
+    // иначе их fwmark 0x10000 уходит в таблицу 101 MASQUE ещё до логина.
+    let mut next_route_id: u8 = 2;
     for (name, output) in &spec.outputs {
         if output.kind != hiawan_core::model::OutputKind::Plugin {
             continue;

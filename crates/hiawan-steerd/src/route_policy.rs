@@ -259,8 +259,8 @@ mod tests {
         let out = build_from_text(spec, &dir);
         assert!(out.warnings.is_empty(), "{:?}", out.warnings);
         assert_eq!(out.policy.default_route_id(), 0);
-        assert_eq!(out.policy.route_id_for("ifconfig.me"), 1);
-        assert_eq!(out.policy.route_id_for("www.2ip.ru"), 1);
+        assert_eq!(out.policy.route_id_for("ifconfig.me"), 2);
+        assert_eq!(out.policy.route_id_for("www.2ip.ru"), 2);
         assert_eq!(out.policy.route_id_for("unknown.example"), 0);
         assert_eq!(out.policy.len(), 2);
         let _ = fs::remove_dir_all(dir);
@@ -285,7 +285,7 @@ mod tests {
         let out = build_from_text(spec, &dir);
         assert!(out.warnings.is_empty(), "{:?}", out.warnings);
         assert_eq!(out.policy.default_route_id(), 0);
-        assert_eq!(out.policy.route_id_for("www.split.example"), 1);
+        assert_eq!(out.policy.route_id_for("www.split.example"), 2);
         assert_eq!(out.policy.route_id_for("unknown.example"), 0);
         let _ = fs::remove_dir_all(dir);
     }
@@ -312,10 +312,10 @@ mod tests {
         }"#;
         let out = build_from_text(spec, &dir);
         assert!(out.warnings.is_empty(), "{:?}", out.warnings);
-        assert_eq!(out.policy.default_route_id(), 1);
+        assert_eq!(out.policy.default_route_id(), 2);
         assert_eq!(out.policy.route_id_for("split.example"), 0);
         assert_eq!(out.policy.route_id_for("www.split.example"), 0);
-        assert_eq!(out.policy.route_id_for("unknown.example"), 1);
+        assert_eq!(out.policy.route_id_for("unknown.example"), 2);
         let _ = fs::remove_dir_all(dir);
     }
 

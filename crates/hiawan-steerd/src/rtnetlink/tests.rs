@@ -123,7 +123,7 @@ fn fptn_cfg() -> crate::plugins::FptnPluginConfig {
         keepalive_idle: None,
         access_token: String::new(),
         vpn_dns: Vec::new(),
-        route_id: 1,
+        route_id: 2,
         sni: String::new(),
         preferred_server: String::new(),
         connection_strategy: String::new(),

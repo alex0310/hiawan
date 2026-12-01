@@ -178,10 +178,10 @@ fn extract_dns_config_and_prepare_text() {
     assert_eq!(fc.output_name, "f");
     assert_eq!(fc.access_token, "fptn:abc");
     assert!(fc.vpn_dns.is_empty());
-    assert_eq!(fc.route_id, 1);
-    assert_eq!(fc.fwmark(), 0x0001_0000);
-    assert_eq!(fc.table(), 101);
-    assert_eq!(fc.rule_priority(), 5101);
+    assert_eq!(fc.route_id, 2);
+    assert_eq!(fc.fwmark(), 0x0002_0000);
+    assert_eq!(fc.table(), 102);
+    assert_eq!(fc.rule_priority(), 5102);
 
     let e = prepare_spec_text("not json").unwrap_err();
     assert!(matches!(e, ApplyError::Spec(_)));
@@ -362,10 +362,10 @@ fn extract_fptn_configs_route_ids_and_vpn_dns() {
         cfg.exclude_tunnel_networks,
         vec!["10.0.0.0/8", "192.168.0.0/16"]
     );
-    assert_eq!(cfg.route_id, 1);
-    assert_eq!(cfg.fwmark(), 0x0001_0000);
-    assert_eq!(cfg.table(), 101);
-    assert_eq!(cfg.rule_priority(), 5101);
+    assert_eq!(cfg.route_id, 2);
+    assert_eq!(cfg.fwmark(), 0x0002_0000);
+    assert_eq!(cfg.table(), 102);
+    assert_eq!(cfg.rule_priority(), 5102);
 }
 
 const AWG_KEY: &str = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=";
