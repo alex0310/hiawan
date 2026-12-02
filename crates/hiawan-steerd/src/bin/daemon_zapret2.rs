@@ -4,6 +4,7 @@
 use super::*;
 use hiawan_steerd::control_ext::ExtendedRequest;
 use serde_json::{json, Value};
+use std::path::Path;
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -138,6 +139,7 @@ fn status_value() -> Value {
         .join("\n");
     json!({
         "installed": ver.is_some(),
+        "configured": Path::new("/etc/config/zapret2").exists(),
         "version": ver,
         "service": service_status(),
         "busy": s.busy,
