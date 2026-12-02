@@ -43,7 +43,7 @@
 		"order": 30,
 		"action": {
 			"type": "view",
-			"path": "hiawan/plugins8"
+			"path": "hiawan/plugins9"
 		},
 		"depends": {
 			"acl": [
