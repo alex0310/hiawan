@@ -294,6 +294,9 @@ impl RelayWs for MockWs {
     fn send_ping(&mut self, _data: &[u8]) -> io::Result<()> {
         Ok(())
     }
+    fn send_pong(&mut self, _data: &[u8]) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 fn test_assigned() -> Assigned {
@@ -444,6 +447,7 @@ fn concrete_relay_paths() {
     let _ = RelayWs::next_frame(&mut ws);
     let _ = RelayWs::send_binary(&mut ws, b"x");
     let _ = RelayWs::send_ping(&mut ws, b"x");
+    let _ = RelayWs::send_pong(&mut ws, b"x");
 
     let assigned = test_assigned();
     assert!(handle_ws_frame(&mut tun, Frame::Close, &assigned));
@@ -483,3 +487,12 @@ fn relay_loop_exits_when_stopped() {
 
 #[path = "backend_extra_tests.rs"]
 mod extra_tests;
+
+#[test]
+fn relay_answers_ws_ping_and_closes_on_close() {
+    let a = test_assigned();
+    let mut tun = MockTun::default();
+    let mut ws = MockWs::default();
+    assert!(!handle_ws_frame_pong(&mut tun, &mut ws, Frame::Ping(vec![]), &a).unwrap());
+    assert!(handle_ws_frame_pong(&mut tun, &mut ws, Frame::Close, &a).unwrap());
+}

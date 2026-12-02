@@ -93,6 +93,9 @@ impl RelayWs for FakeWs {
     fn send_ping(&mut self, _data: &[u8]) -> io::Result<()> {
         Ok(())
     }
+    fn send_pong(&mut self, _data: &[u8]) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Clone)]
