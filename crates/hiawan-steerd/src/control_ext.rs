@@ -46,7 +46,6 @@ const SENSITIVE_KEYS: &[&str] = &[
     "token",
     "profile_json",
 ];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtendedRequest {
     ApplyDryRun {
@@ -113,6 +112,8 @@ pub enum ExtendedRequest {
         path: Option<String>,
         apply: bool,
     },
+    Zapret2Install,
+    Zapret2Remove,
 }
 
 fn u64_param(v: &Value, key: &str) -> Option<u64> {
@@ -150,7 +151,6 @@ fn spec_input(v: &Value) -> Option<(Option<String>, Option<String>)> {
     }
     Some((text, path))
 }
-
 /// Путь спеки из ctl: только абсолютный и без `..` (§13 ТЗ).
 pub fn spec_param(v: &Value) -> Option<String> {
     let path = str_param(v, "spec")?;
@@ -159,10 +159,12 @@ pub fn spec_param(v: &Value) -> Option<String> {
     }
     Some(path.to_string())
 }
-
 /// Разбор толькоExtended-методов. Обычные методы остаются в `control`.
 pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
     let method = v.get("method")?.as_str()?;
+    if let Some(req) = parse_ops::parse_zapret2_request(method) {
+        return Some(req);
+    }
     match method {
         "apply.dryRun" => Some(ExtendedRequest::ApplyDryRun {
             spec: spec_param(v),
@@ -287,7 +289,6 @@ pub struct DiagView<'a> {
     pub degraded: bool,
     pub coexistence_conflict: bool,
 }
-
 pub fn render_diag_response(v: &DiagView<'_>) -> String {
     json!({
         "jsonrpc": "2.0",

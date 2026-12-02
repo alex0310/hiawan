@@ -1,6 +1,6 @@
 //! Разбор параметров AWG-RPC: `conf` по ТЗ, `text`/`spec` для совместимости.
 
-use super::{spec_param, text_param_key, MAX_SPEC_TEXT};
+use super::{spec_param, text_param_key, ExtendedRequest, MAX_SPEC_TEXT};
 use serde_json::Value;
 
 /// `.conf` принимается в `conf`, `text` или через tmp-файл в `spec`.
@@ -13,4 +13,14 @@ pub fn awg_input(v: &Value) -> Option<(Option<String>, Option<String>)> {
         return None;
     }
     Some((conf, path))
+}
+
+/// Установка/удаление Zapret2 — только фиксированные методы, без параметров
+/// от клиента (защита от произвольных команд).
+pub fn parse_zapret2_request(method: &str) -> Option<ExtendedRequest> {
+    match method {
+        "zapret2.install" => Some(ExtendedRequest::Zapret2Install),
+        "zapret2.remove" => Some(ExtendedRequest::Zapret2Remove),
+        _ => None,
+    }
 }

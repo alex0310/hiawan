@@ -90,3 +90,15 @@ fn file_ref_secrets_are_redacted_and_restored() {
     let restored = restore_secrets(spec, &masked).unwrap();
     assert!(restored.contains("file:/etc/hiawan/secrets/fptn-f.token"));
 }
+
+#[test]
+fn zapret2_methods_are_parsed_without_parameters() {
+    assert_eq!(
+        parse(r#"{"method":"zapret2.install"}"#),
+        Some(ExtendedRequest::Zapret2Install)
+    );
+    assert_eq!(
+        parse(r#"{"method":"zapret2.remove"}"#),
+        Some(ExtendedRequest::Zapret2Remove)
+    );
+}

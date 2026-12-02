@@ -179,6 +179,12 @@ const methods = {
 	awg_import: {
 		args: { name: 'awg0', conf: '', apply: false },
 		call: function(req) { return awg_call(req.args.name, req.args.conf, req.args.apply); }
+	},
+	zapret2_install: {
+		call: function() { return ctl('zapret2.install'); }
+	},
+	zapret2_remove: {
+		call: function() { return ctl('zapret2.remove'); }
 	}
 };
 

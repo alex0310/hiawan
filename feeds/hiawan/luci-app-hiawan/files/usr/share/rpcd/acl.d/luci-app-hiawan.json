@@ -34,7 +34,9 @@
 					"list_save",
 					"list_fetch_url",
 					"list_delete",
-					"awg_import"
+					"awg_import",
+					"zapret2_install",
+					"zapret2_remove"
 				]
 			}
 		}

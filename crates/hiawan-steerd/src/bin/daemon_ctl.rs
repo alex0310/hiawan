@@ -3,6 +3,7 @@
 
 mod daemon_lists;
 mod daemon_ops;
+mod daemon_zapret2;
 use daemon_lists::{
     bind_target, detect_targets, fetch_url, register_list, unregister_list, write_list_file,
 };
@@ -283,6 +284,9 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
             Ok(text) => daemon_ops::awg_import(ctx, &name, &text, apply, now),
             Err(e) => control_ext::render_operation_response(false, &e),
         },
+        ExtendedRequest::Zapret2Install | ExtendedRequest::Zapret2Remove => {
+            daemon_zapret2::handle(req, ctx, now)
+        }
         ExtendedRequest::TargetsList => {
             control_ext::render_targets_response(&detect_targets(ctx.scfg))
         }
