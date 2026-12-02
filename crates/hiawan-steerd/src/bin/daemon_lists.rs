@@ -94,6 +94,27 @@ pub(crate) fn unregister_list(
         .and_then(|v| v.as_object_mut())
         .map(|m| m.remove(name).is_some())
         .unwrap_or(false);
+    // `bind_target` создаёт правило list-<name> с `to: <name>`. Без его удаления
+    // validate_spec отвергает спеку («список не существует») и удаление
+    // списка навсегда застревает, хотя файл уже удалён.
+    let rule_name = format!("list-{name}");
+    if let Some(rules) = spec
+        .as_object_mut()
+        .and_then(|m| m.get_mut("rules"))
+        .and_then(|v| v.as_array_mut())
+    {
+        rules.retain(|r| {
+            let named = r.get("name").and_then(|v| v.as_str()) == Some(rule_name.as_str());
+            let targeted = match r.get("to") {
+                Some(serde_json::Value::String(to)) => to == name,
+                Some(serde_json::Value::Array(items)) => {
+                    items.iter().any(|v| v.as_str() == Some(name))
+                }
+                _ => false,
+            };
+            !(named || targeted)
+        });
+    }
     let text = serde_json::to_string(&spec).map_err(|e| format!("spec: {e}"))?;
     validate_spec(&text)?;
     snapshot_before_apply(&current);

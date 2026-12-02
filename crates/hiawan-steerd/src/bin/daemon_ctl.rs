@@ -291,8 +291,9 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                     return Err("некорректное имя списка".into());
                 }
                 let file = hostlist::list_path(&name);
-                let file_removed = fs::remove_file(&file).is_ok();
+                // Сначала spec: если валидация не пройдёт, файл останется на месте.
                 let removed = unregister_list(ctx.scfg, &name)?;
+                let file_removed = fs::remove_file(&file).is_ok();
                 let out = apply_spec(
                     ctx.supervisor,
                     ctx.scfg,

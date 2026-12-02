@@ -25,3 +25,40 @@ fn plugin_configured_checks_outputs_and_allow_list() {
 fn plugin_installed_uses_filesystem_convention() {
     assert!(!plugin_installed("definitely-not-a-hiawan-plugin"));
 }
+
+#[test]
+fn unregister_list_removes_its_bound_rule() {
+    let dir = std::env::temp_dir().join(format!("hiawan-unregister-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("spec.json");
+    let spec = r#"{"version":2,"lan":{"devices":["br-lan"]},"lists":{"testa":{"domains_file":"testa.txt"},"testb":{"domains_file":"testb.txt"}},"outputs":{"direct":{"kind":"direct"}},"rules":[{"name":"list-testa","to":"testa","out":"direct"},{"name":"list-testb","to":"testb","out":"direct"},{"name":"all","out":"direct"}]}"#;
+    fs::write(&path, spec).unwrap();
+    let scfg = hiawan_steerd::supervisor::SupervisorConfig {
+        spec_path: path.to_string_lossy().into_owned(),
+        ctl_socket: String::new(),
+        dns_socket: String::new(),
+        allow_unsigned_plugins: false,
+        require_manifests: false,
+        require_manifest_signatures: false,
+        require_index_signatures: false,
+        index_path: "/etc/hiawan/index.json".into(),
+        index_sig_path: "/etc/hiawan/index.json.sig".into(),
+        plugin_base_dir: "/usr/libexec/hiawan".into(),
+        isolation: hiawan_steerd::plugin_isolation::IsolationConfig::default(),
+    };
+    assert!(unregister_list(&scfg, "testa").unwrap());
+    let text = fs::read_to_string(&path).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(v["lists"].get("testa").is_none());
+    assert!(v["lists"].get("testb").is_some());
+    let names: Vec<&str> = v["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    assert!(!names.contains(&"list-testa"));
+    assert!(names.contains(&"list-testb"));
+    let _ = fs::remove_dir_all(&dir);
+}
