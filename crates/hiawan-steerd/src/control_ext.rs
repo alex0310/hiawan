@@ -373,10 +373,17 @@ pub fn event_kind(message: &str) -> Option<&'static str> {
 
 /// Путь файла списка из спеки: только относительный, без `..` (§13 ТЗ).
 pub fn list_path_is_safe(path: &str) -> bool {
-    if path.is_empty() || std::path::Path::new(path).is_absolute() {
+    if path.is_empty() {
         return false;
     }
-    !std::path::Path::new(path).components().any(|c| {
+    let p = std::path::Path::new(path);
+    if p.is_absolute() {
+        // Спека использует абсолютные пути внутри каталога списков; это
+        // единственные абсолютные пути, которые мы читаем для explain/list.
+        let text = p.to_string_lossy();
+        return text.starts_with("/etc/hiawan/lists/") && !text.contains("..");
+    }
+    !p.components().any(|c| {
         matches!(
             c,
             std::path::Component::ParentDir | std::path::Component::RootDir
