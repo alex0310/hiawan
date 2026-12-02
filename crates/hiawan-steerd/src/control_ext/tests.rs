@@ -98,6 +98,7 @@ fn diag_response_exposes_only_whitelisted_fields() {
         genl_ready: true,
         plugins_managed: 0,
         degraded: false,
+        coexistence_conflict: false,
     };
     let text = render_diag_response(&view);
     let obj: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -114,10 +115,12 @@ fn diag_response_exposes_only_whitelisted_fields() {
         "genl_ready",
         "plugins_managed",
         "degraded",
+        "coexistence_conflict",
     ]
     .into_iter()
     .collect();
     assert_eq!(keys, expected);
+    assert_eq!(obj["result"]["coexistence_conflict"], false);
     for forbidden in [
         "passwd",
         "leases",
@@ -149,6 +152,7 @@ fn renders_diag_explain_and_operation() {
         genl_ready: false,
         plugins_managed: 2,
         degraded: false,
+        coexistence_conflict: false,
     };
     let out: Value = serde_json::from_str(&render_diag_response(&diag)).unwrap();
     assert_eq!(out["result"]["plugins_managed"], 2);

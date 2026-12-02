@@ -17,7 +17,7 @@
 		"order": 10,
 		"action": {
 			"type": "view",
-			"path": "hiawan/app"
+			"path": "hiawan/app2"
 		},
 		"depends": {
 			"acl": [

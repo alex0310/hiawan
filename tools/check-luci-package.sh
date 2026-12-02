@@ -8,7 +8,7 @@ ROOT=feeds/hiawan/luci-app-hiawan/files
 UCODE="$ROOT/usr/share/rpcd/ucode/hiawan"
 ACL="$ROOT/usr/share/rpcd/acl.d/luci-app-hiawan.json"
 MENU="$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json"
-VIEW="$ROOT/www/luci-static/resources/view/hiawan/app.js"
+VIEW="$ROOT/www/luci-static/resources/view/hiawan/app2.js"
 HOSTLIST="$ROOT/www/luci-static/resources/view/hiawan/hostlist5.js"
 PLUGINS="$ROOT/www/luci-static/resources/view/hiawan/plugins.js"
 
@@ -42,7 +42,7 @@ python3 - "$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json" <<'PY2' || fail "me
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["admin/services/hiawan"]["action"]["type"] == "alias"
-assert d["admin/services/hiawan/overview"]["action"]["path"] == "hiawan/app"
+assert d["admin/services/hiawan/overview"]["action"]["path"] == "hiawan/app2"
 assert d["admin/services/hiawan/hostlist"]["action"]["path"] == "hiawan/hostlist5"
 assert d["admin/services/hiawan/plugins"]["action"]["path"] == "hiawan/plugins"
 PY2

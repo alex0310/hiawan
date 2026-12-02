@@ -189,6 +189,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                 genl_ready: ctx.genl_ready,
                 plugins_managed: plugins.len(),
                 degraded: ctx.supervisor.status_degraded(),
+                coexistence_conflict: ctx.engine.coexistence_conflict(),
             })
         }
         ExtendedRequest::Explain { query } => daemon_ops::spec_explain(ctx, &query),

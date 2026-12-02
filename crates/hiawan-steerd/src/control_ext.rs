@@ -3,7 +3,6 @@
 //!
 //! Здесь только чистый разбор/рендеринг иbounded-данных: файлы, сигналы и
 //! мутация состояния остаются в системной обвязке демона.
-
 mod parse_ops;
 mod render_lists;
 mod render_ops;
@@ -18,7 +17,6 @@ use hiawan_core::logbuf::{LogLevel, LogRing};
 use serde_json::{json, Value};
 use std::string::{String, ToString};
 use std::vec::Vec;
-
 /// Снимок активной спеки живёт только в tmpfs (§1/§5.5 ТЗ).
 pub const SNAPSHOT_PATH: &str = "/run/hiawan/spec.snapshot.json";
 pub const DEFAULT_EVENT_LIMIT: usize = 32;
@@ -287,6 +285,7 @@ pub struct DiagView<'a> {
     pub genl_ready: bool,
     pub plugins_managed: usize,
     pub degraded: bool,
+    pub coexistence_conflict: bool,
 }
 
 pub fn render_diag_response(v: &DiagView<'_>) -> String {
@@ -300,6 +299,7 @@ pub fn render_diag_response(v: &DiagView<'_>) -> String {
             "genl_ready": v.genl_ready,
             "plugins_managed": v.plugins_managed,
             "degraded": v.degraded,
+            "coexistence_conflict": v.coexistence_conflict,
         }
     })
     .to_string()
