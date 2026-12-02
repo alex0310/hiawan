@@ -110,9 +110,6 @@ impl RelayWs for PipeWs {
     fn send_ping(&mut self, _data: &[u8]) -> std::io::Result<()> {
         Ok(())
     }
-    fn send_pong(&mut self, _data: &[u8]) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 #[test]

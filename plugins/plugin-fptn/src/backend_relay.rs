@@ -40,7 +40,6 @@ trait RelayWs {
     fn next_frame(&mut self) -> std::io::Result<Option<crate::transport::ws::Frame>>;
     fn send_binary(&mut self, data: &[u8]) -> std::io::Result<()>;
     fn send_ping(&mut self, data: &[u8]) -> std::io::Result<()>;
-    fn send_pong(&mut self, data: &[u8]) -> std::io::Result<()>;
 }
 
 impl RelayWs for crate::transport::ws::WsClient {
@@ -67,9 +66,6 @@ impl RelayWs for crate::transport::ws::WsClient {
     }
     fn send_ping(&mut self, data: &[u8]) -> std::io::Result<()> {
         crate::transport::ws::WsClient::send_ping(self, data)
-    }
-    fn send_pong(&mut self, data: &[u8]) -> std::io::Result<()> {
-        crate::transport::ws::WsClient::send_pong(self, data)
     }
 }
 
@@ -170,20 +166,7 @@ fn handle_ws_frame<T: RelayTun>(
     }
 }
 
-/// Same as above, but answers WebSocket pings (upstream `send_pong`).
-fn handle_ws_frame_pong<T: RelayTun, W: RelayWs>(
-    tun: &mut T,
-    ws: &mut W,
-    frame: crate::transport::ws::Frame,
-    assigned: &Assigned,
-) -> std::io::Result<bool> {
-    if let crate::transport::ws::Frame::Ping(p) = &frame {
-        ws.send_pong(p)?;
-    }
-    Ok(handle_ws_frame(tun, frame, assigned))
-}
-
-/// Drain up to 64 packets from TUN into the outgoing batch (unit-test helper).
+/// Read a single packet from a (blocking) TUN fd into the outgoing batch.
 fn drain_tun<T: RelayTun>(
     tun: &mut T,
     batch: &mut Vec<Vec<u8>>,
@@ -191,16 +174,13 @@ fn drain_tun<T: RelayTun>(
     rbuf: &mut [u8],
     assigned: &Assigned,
 ) {
-    for _ in 0..64 {
-        match tun.read_packet(rbuf) {
-            Ok(n) if n > 0 => {
-                let mut buf = spare.pop().unwrap_or_else(|| Vec::with_capacity(2048));
-                buf.clear();
-                buf.extend_from_slice(&rbuf[..n]);
-                rewrite_outgoing(&mut buf, assigned);
-                batch.push(buf);
-            }
-            _ => break,
+    if let Ok(n) = tun.read_packet(rbuf) {
+        if n > 0 {
+            let mut buf = spare.pop().unwrap_or_else(|| Vec::with_capacity(2048));
+            buf.clear();
+            buf.extend_from_slice(&rbuf[..n]);
+            rewrite_outgoing(&mut buf, assigned);
+            batch.push(buf);
         }
     }
 }
@@ -269,10 +249,8 @@ fn relay_loop<T: RelayTun, W: RelayWs>(
                 Ok(Some(frame)) => {
                     let is_pong = matches!(frame, crate::transport::ws::Frame::Pong(_));
                     ka.received(now, is_pong);
-                    match handle_ws_frame_pong(&mut tun, &mut ws, frame, &assigned) {
-                        Ok(true) => close = true,
-                        Ok(false) => {}
-                        Err(_) => close = true,
+                    if handle_ws_frame(&mut tun, frame, &assigned) {
+                        close = true;
                     }
                     if let Ok(mut g) = snap.lock() {
                         g.rx_bytes = g.rx_bytes.saturating_add(1);
