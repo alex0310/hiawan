@@ -6,14 +6,13 @@
 mod parse_ops;
 mod render_lists;
 mod render_ops;
-pub use parse_ops::*;
-pub use render_lists::*;
-pub use render_ops::*;
-
 use crate::catalog::PLUGIN_NAMES;
 use crate::control::PluginStatusView;
 use hiawan_core::hostlist::{self, MAX_LIST_BYTES};
 use hiawan_core::logbuf::{LogLevel, LogRing};
+pub use parse_ops::*;
+pub use render_lists::*;
+pub use render_ops::*;
 use serde_json::{json, Value};
 use std::string::{String, ToString};
 use std::vec::Vec;
@@ -114,6 +113,7 @@ pub enum ExtendedRequest {
     },
     Zapret2Install,
     Zapret2Remove,
+    Zapret2Status,
 }
 
 fn u64_param(v: &Value, key: &str) -> Option<u64> {

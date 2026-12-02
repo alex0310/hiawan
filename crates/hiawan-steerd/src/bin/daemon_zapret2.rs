@@ -1,50 +1,200 @@
-//! Управление Zapret2 из LuCI: только два фиксированных действия, без
-//! пользовательских аргументов (защита от произвольных команд).
+//! Управление Zapret2 из LuCI и наблюдаемый прогресс операций.
+//! Только фиксированные команды, без параметров от клиента.
 
 use super::*;
 use hiawan_steerd::control_ext::ExtendedRequest;
+use serde_json::{json, Value};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const INSTALL_LOG: &str = "/tmp/hiawan-zapret2-install.log";
 const INSTALL_CMD: &str = "wget -qO- https://raw.githubusercontent.com/alex0310/zapret2-openwrt/main/install-zapret2.sh | sh -s -- --yes --no-lang-ru --allow-unsupported --start";
 const REMOVE_CMD: &str =
     "/etc/init.d/zapret2 stop; /etc/init.d/zapret2 disable; apk del zapret2 luci-app-zapret2";
 
-fn run(cmd: &str) -> String {
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct State {
+    busy: bool,
+    op: &'static str,
+    ok: bool,
+    message: String,
+    finished_ms: u64,
+}
+
+fn new_state() -> State {
+    State {
+        busy: false,
+        op: "none",
+        ok: true,
+        message: String::new(),
+        finished_ms: 0,
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn state() -> &'static Mutex<State> {
+    static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(new_state()))
+}
+
+fn started(op: &'static str) {
+    if let Ok(mut s) = state().lock() {
+        *s = State {
+            busy: true,
+            op,
+            ok: true,
+            message: String::new(),
+            finished_ms: 0,
+        };
+    }
+}
+
+fn finished(op: &'static str, ok: bool, message: String) {
+    if let Ok(mut s) = state().lock() {
+        *s = State {
+            busy: false,
+            op,
+            ok,
+            message,
+            finished_ms: now_ms(),
+        };
+    }
+}
+
+fn run(cmd: &str) -> (bool, String) {
     match Command::new("sh").args(["-c", cmd]).output() {
         Ok(out) => {
             let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
             text.push_str(&String::from_utf8_lossy(&out.stderr));
-            if out.status.success() {
-                format!("ok: {text}")
-            } else {
-                format!("failed ({}): {text}", out.status)
-            }
+            (out.status.success(), text)
         }
-        Err(e) => format!("spawn failed: {e}"),
+        Err(e) => (false, format!("spawn failed: {e}")),
     }
 }
 
-/// Обработчик двух RPC-методов. Install идёт в фоне, чтобы не блокировать ctl.
+/// Версия установленного zapret2 из вывода `apk list --installed`.
+pub(crate) fn installed_version(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let name = line.split_whitespace().next().unwrap_or("");
+        let Some(rest) = name.strip_prefix("zapret2-") else {
+            continue;
+        };
+        if rest.is_empty() || !rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        return Some(rest.to_string());
+    }
+    None
+}
+
+fn installed() -> Option<String> {
+    let out = Command::new("apk")
+        .args(["list", "--installed", "-q", "zapret2"])
+        .output();
+    match out {
+        Ok(o) => installed_version(&String::from_utf8_lossy(&o.stdout)),
+        Err(_) => None,
+    }
+}
+
+fn status_value() -> Value {
+    let s = state()
+        .lock()
+        .map(|v| v.clone())
+        .unwrap_or_else(|e| e.into_inner().clone());
+    let ver = installed();
+    let tail = std::fs::read_to_string(INSTALL_LOG)
+        .unwrap_or_default()
+        .lines()
+        .rev()
+        .take(12)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n");
+    json!({
+        "installed": ver.is_some(),
+        "version": ver,
+        "busy": s.busy,
+        "operation": s.op,
+        "ok": s.ok,
+        "message": s.message,
+        "finished_ms": s.finished_ms,
+        "log_tail": tail,
+    })
+}
+
 pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -> String {
     match req {
+        ExtendedRequest::Zapret2Status => {
+            let v = status_value();
+            format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{v}}}")
+        }
         ExtendedRequest::Zapret2Install => {
             event(ctx.ring, now, "zapret2: install started");
+            started("install");
             thread::spawn(|| {
-                let result = run(INSTALL_CMD);
-                let _ = std::fs::write(INSTALL_LOG, result);
+                let (ok, text) = run(INSTALL_CMD);
+                let message = if ok { "installed" } else { "install failed" };
+                let full = format!("{message}\n{text}");
+                let _ = std::fs::write(INSTALL_LOG, full);
+                finished("install", ok, message.to_string());
             });
-            control_ext::render_operation_response(
-                true,
-                "installation started; see /tmp/hiawan-zapret2-install.log",
-            )
+            control_ext::render_operation_response(true, "installation started")
         }
         ExtendedRequest::Zapret2Remove => {
-            let result = run(REMOVE_CMD);
-            let ok = result.starts_with("ok:");
-            control_ext::render_operation_response(ok, &result)
+            event(ctx.ring, now, "zapret2: remove started");
+            started("remove");
+            let (ok, text) = run(REMOVE_CMD);
+            let message = if ok { "removed" } else { "remove failed" };
+            let _ = std::fs::write(INSTALL_LOG, format!("{message}\n{text}"));
+            finished("remove", ok, message.to_string());
+            control_ext::render_operation_response(ok, message)
         }
         _ => control_ext::render_operation_response(false, "unsupported zapret2 operation"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_transitions_are_observable() {
+        started("install");
+        assert!(state().lock().unwrap().busy);
+        finished("install", true, "installed".into());
+        let s = state().lock().unwrap().clone();
+        assert!(!s.busy);
+        assert_eq!(s.op, "install");
+        assert_eq!(s.message, "installed");
+        assert_eq!(new_state().op, "none");
+    }
+
+    #[test]
+    fn installed_version_parses_apk_output() {
+        assert_eq!(
+            installed_version("zapret2-1.0.1-r1\nluci-app-zapret2-1.0.1-r1"),
+            Some("1.0.1-r1".into())
+        );
+        assert_eq!(installed_version("busybox-1.36"), None);
+        assert_eq!(installed_version("zapret2-bad"), None);
+    }
+
+    #[test]
+    fn helpers_do_not_panic() {
+        assert!(run("true").0);
+        let _ = installed();
+        let v = status_value();
+        assert!(v.get("busy").is_some());
     }
 }

@@ -17,7 +17,8 @@
 					"targets_list",
 					"explain",
 					"plugin_list",
-					"awg_parse_conf"
+					"awg_parse_conf",
+					"zapret2_status"
 				]
 			}
 		},

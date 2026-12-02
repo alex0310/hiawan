@@ -101,4 +101,8 @@ fn zapret2_methods_are_parsed_without_parameters() {
         parse(r#"{"method":"zapret2.remove"}"#),
         Some(ExtendedRequest::Zapret2Remove)
     );
+    assert_eq!(
+        parse(r#"{"method":"zapret2.status"}"#),
+        Some(ExtendedRequest::Zapret2Status)
+    );
 }

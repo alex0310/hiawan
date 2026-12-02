@@ -185,6 +185,9 @@ const methods = {
 	},
 	zapret2_remove: {
 		call: function() { return ctl('zapret2.remove'); }
+	},
+	zapret2_status: {
+		call: function() { return ctl('zapret2.status'); }
 	}
 };
 
