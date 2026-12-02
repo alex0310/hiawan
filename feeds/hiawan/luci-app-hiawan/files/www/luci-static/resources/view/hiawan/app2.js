@@ -12,8 +12,6 @@ var callDryRun = rpc.declare({ object: 'hiawan', method: 'apply_dry_run', expect
 var callApply = rpc.declare({ object: 'hiawan', method: 'apply', expect: { '': {} } });
 var callRollback = rpc.declare({ object: 'hiawan', method: 'rollback', expect: { '': {} } });
 var callEvents = rpc.declare({ object: 'hiawan', method: 'events', expect: { '': {} } });
-var callTunnelUp = rpc.declare({ object: 'hiawan', method: 'tunnel_up', expect: { '': {} } });
-var callTunnelDown = rpc.declare({ object: 'hiawan', method: 'tunnel_down', expect: { '': {} } });
 
 function fmt(v) { return JSON.stringify(v, null, 2) || String(v); }
 
@@ -60,13 +58,6 @@ const HiawanView = view.extend({
 			coexistWarn,
 			E('p', {}, 'JSON-only control plane: spec.json is the single source of truth. Secret values are shown as ***REDACTED*** and preserved on save.'),
 			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Status'), status ]),
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, 'Tunnel'),
-				E('div', { 'class': 'cbi-section-actions' }, [
-					button('Up', function() { return callTunnelUp(); }),
-					button('Down', function() { return callTunnelDown(); })
-				])
-			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, 'Spec (JSON)'), ta,
 				E('div', { 'class': 'cbi-section-actions' }, [
