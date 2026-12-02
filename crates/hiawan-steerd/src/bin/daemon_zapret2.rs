@@ -96,13 +96,28 @@ pub(crate) fn installed_version(output: &str) -> Option<String> {
 }
 
 fn installed() -> Option<String> {
-    let out = Command::new("apk")
-        .args(["list", "--installed", "-q", "zapret2"])
-        .output();
-    match out {
-        Ok(o) => installed_version(&String::from_utf8_lossy(&o.stdout)),
-        Err(_) => None,
+    let present = Command::new("apk")
+        .args(["info", "-e", "zapret2"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !present {
+        return None;
     }
+    let out = Command::new("apk").args(["info", "zapret2"]).output();
+    match out {
+        Ok(o) => installed_version(&String::from_utf8_lossy(&o.stdout))
+            .or_else(|| Some("unknown".to_string())),
+        Err(_) => Some("unknown".to_string()),
+    }
+}
+
+fn service_status() -> String {
+    Command::new("/etc/init.d/zapret2")
+        .arg("status")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_else(|_| "not installed".to_string())
 }
 
 fn status_value() -> Value {
@@ -124,6 +139,7 @@ fn status_value() -> Value {
     json!({
         "installed": ver.is_some(),
         "version": ver,
+        "service": service_status(),
         "busy": s.busy,
         "operation": s.op,
         "ok": s.ok,
