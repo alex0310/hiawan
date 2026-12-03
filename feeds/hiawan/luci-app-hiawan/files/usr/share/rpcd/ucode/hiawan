@@ -188,6 +188,9 @@ const methods = {
 	},
 	zapret2_status: {
 		call: function() { return ctl('zapret2.status'); }
+	},
+	warp_profile_create: {
+		call: function() { return ctl('warp.profile_create'); }
 	}
 };
 

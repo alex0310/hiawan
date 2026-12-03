@@ -22,6 +22,7 @@ pub fn parse_zapret2_request(method: &str) -> Option<ExtendedRequest> {
         "zapret2.install" => Some(ExtendedRequest::Zapret2Install),
         "zapret2.remove" => Some(ExtendedRequest::Zapret2Remove),
         "zapret2.status" => Some(ExtendedRequest::Zapret2Status),
+        "warp.profile_create" => Some(ExtendedRequest::WarpProfileCreate),
         _ => None,
     }
 }

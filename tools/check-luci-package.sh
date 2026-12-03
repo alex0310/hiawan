@@ -10,7 +10,7 @@ ACL="$ROOT/usr/share/rpcd/acl.d/luci-app-hiawan.json"
 MENU="$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json"
 VIEW="$ROOT/www/luci-static/resources/view/hiawan/app3.js"
 HOSTLIST="$ROOT/www/luci-static/resources/view/hiawan/hostlist9.js"
-PLUGINS="$ROOT/www/luci-static/resources/view/hiawan/plugins20.js"
+PLUGINS="$ROOT/www/luci-static/resources/view/hiawan/plugins21.js"
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
@@ -44,7 +44,7 @@ d = json.load(open(sys.argv[1]))
 assert d["admin/services/hiawan"]["action"]["type"] == "alias"
 assert d["admin/services/hiawan/overview"]["action"]["path"] == "hiawan/app3"
 assert d["admin/services/hiawan/hostlist"]["action"]["path"] == "hiawan/hostlist9"
-assert d["admin/services/hiawan/plugins"]["action"]["path"] == "hiawan/plugins20"
+assert d["admin/services/hiawan/plugins"]["action"]["path"] == "hiawan/plugins21"
 PY2
 
 # §5.6 ТЗ: в образе не должно быть luci-app-fptn, /etc/config/fptn,
@@ -83,7 +83,7 @@ allowed = {
     "status", "diag", "spec.get", "spec.schema", "spec.validate", "spec.set",
     "apply.dryRun", "apply", "rollback", "get_logs", "events", "warp.up", "warp.down",
     "spec.apply", "snapshot.list", "snapshot.restore", "explain", "awg.import",
-    "plugin.list", "awg.parse_conf", "zapret2.install", "zapret2.remove", "zapret2.status",
+    "plugin.list", "awg.parse_conf", "zapret2.install", "zapret2.remove", "zapret2.status", "warp.profile_create",
     "list.get", "list.save", "list.fetch_url", "list.delete", "targets.list",
 }
 extra = called - allowed

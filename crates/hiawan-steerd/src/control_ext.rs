@@ -114,8 +114,8 @@ pub enum ExtendedRequest {
     Zapret2Install,
     Zapret2Remove,
     Zapret2Status,
+    WarpProfileCreate,
 }
-
 fn u64_param(v: &Value, key: &str) -> Option<u64> {
     let params = v.get("params")?;
     let value = params.get(key)?;

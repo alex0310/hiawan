@@ -131,3 +131,11 @@ fn list_save_accepts_warp_target() {
         })
     );
 }
+
+#[test]
+fn warp_profile_create_is_parsed() {
+    assert_eq!(
+        parse(r#"{"method":"warp.profile_create"}"#),
+        Some(ExtendedRequest::WarpProfileCreate)
+    );
+}

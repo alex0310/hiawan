@@ -37,7 +37,8 @@
 					"list_delete",
 					"awg_import",
 					"zapret2_install",
-					"zapret2_remove"
+					"zapret2_remove",
+					"warp_profile_create"
 				]
 			}
 		}
