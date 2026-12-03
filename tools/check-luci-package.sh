@@ -10,7 +10,7 @@ ACL="$ROOT/usr/share/rpcd/acl.d/luci-app-hiawan.json"
 MENU="$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json"
 VIEW="$ROOT/www/luci-static/resources/view/hiawan/app3.js"
 HOSTLIST="$ROOT/www/luci-static/resources/view/hiawan/hostlist9.js"
-PLUGINS="$ROOT/www/luci-static/resources/view/hiawan/plugins18.js"
+PLUGINS="$ROOT/www/luci-static/resources/view/hiawan/plugins19.js"
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
@@ -44,7 +44,7 @@ d = json.load(open(sys.argv[1]))
 assert d["admin/services/hiawan"]["action"]["type"] == "alias"
 assert d["admin/services/hiawan/overview"]["action"]["path"] == "hiawan/app3"
 assert d["admin/services/hiawan/hostlist"]["action"]["path"] == "hiawan/hostlist9"
-assert d["admin/services/hiawan/plugins"]["action"]["path"] == "hiawan/plugins18"
+assert d["admin/services/hiawan/plugins"]["action"]["path"] == "hiawan/plugins19"
 PY2
 
 # §5.6 ТЗ: в образе не должно быть luci-app-fptn, /etc/config/fptn,
