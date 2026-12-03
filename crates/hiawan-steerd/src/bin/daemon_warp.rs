@@ -1,15 +1,15 @@
-//! Создание шаблона приватного профиля WARP/MASQUE из LuCI.
-//! Секреты не принимаются и не логируются — только путь из spec.json.
+//! Создание приватного профиля WARP/MASQUE через реальный enroll.
+//! Секреты не принимаются от клиента и не логируются — только путь из spec.json.
 
 use super::*;
 use hiawan_steerd::control_ext::ExtendedRequest;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 const DEFAULT_PROFILE: &str = "/etc/hiawan/warp-masque.json";
 
-/// Путь профиля берётся из spec.masque.config; пустое значение → дефолт.
+/// Путь профиля берётся из spec.masque.config; пустое/небезопасное → дефолт.
 pub(crate) fn profile_path(spec_text: &str) -> String {
     let v: serde_json::Value = serde_json::from_str(spec_text).unwrap_or_default();
     v.get("masque")
@@ -20,19 +20,15 @@ pub(crate) fn profile_path(spec_text: &str) -> String {
         .to_string()
 }
 
-fn template() -> String {
-    format!(
-        "{}\n",
-        serde_json::json!({
-            "device_id": "",
-            "access_token": "",
-            "client_key_b64": "",
-            "server_spki_b64": "",
-            "ipv4": "",
-            "ipv6": "",
-            "endpoint_host": ""
-        })
-    )
+fn run(cmd: &str) -> (bool, String) {
+    match Command::new("sh").args(["-c", cmd]).output() {
+        Ok(out) => {
+            let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+            text.push_str(&String::from_utf8_lossy(&out.stderr));
+            (out.status.success(), text)
+        }
+        Err(e) => (false, format!("spawn failed: {e}")),
+    }
 }
 
 pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -> String {
@@ -43,35 +39,38 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             if Path::new(&path).exists() {
                 return control_ext::render_operation_response(false, "профиль уже существует");
             }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                match OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
-                    .open(&path)
-                    .and_then(|mut f| f.write_all(template().as_bytes()))
-                {
-                    Ok(()) => {
-                        event(ctx.ring, now, &format!("warp: создан профиль {path}"));
-                        control_ext::render_operation_response(
-                            true,
-                            &format!(
-                                "создан {path}; заполните access_token/device_id и нажмите Up"
-                            ),
-                        )
-                    }
-                    Err(e) => {
-                        control_ext::render_operation_response(false, &format!("profile: {e}"))
-                    }
-                }
+            // 1) WARP-регистрация: генерирует ключ, получает device_id/токен/IP.
+            let register = format!("/usr/bin/hiawan-ctl warp register --profile {path} --apply");
+            let (ok, text) = run(&register);
+            if !ok {
+                event(ctx.ring, now, "warp: register failed");
+                return control_ext::render_operation_response(
+                    false,
+                    &format!(
+                        "warp register failed: {}",
+                        text.lines().last().unwrap_or("")
+                    ),
+                );
             }
-            #[cfg(not(unix))]
-            {
-                let _ = now;
-                control_ext::render_operation_response(false, "unsupported platform")
+            // 2) MASQUE-enroll: P-256 + endpoint + daemon config, профиль 0600.
+            let enroll =
+                format!("/usr/bin/hiawan-ctl warp masque register --config {path} --apply");
+            let (ok, text) = run(&enroll);
+            if !ok {
+                event(ctx.ring, now, "warp: masque enroll failed");
+                return control_ext::render_operation_response(
+                    false,
+                    &format!(
+                        "masque enroll failed: {}",
+                        text.lines().last().unwrap_or("")
+                    ),
+                );
             }
+            event(ctx.ring, now, &format!("warp: профиль создан {path}"));
+            control_ext::render_operation_response(
+                true,
+                &format!("профиль создан: {path} (ключи и адреса получены через enroll)"),
+            )
         }
         _ => control_ext::render_operation_response(false, "unsupported warp operation"),
     }
@@ -96,9 +95,8 @@ mod tests {
     }
 
     #[test]
-    fn template_is_json_with_empty_secrets() {
-        let t: serde_json::Value = serde_json::from_str(&template()).unwrap();
-        assert_eq!(t["access_token"], "");
-        assert_eq!(t["client_key_b64"], "");
+    fn run_reports_exit_status() {
+        assert!(run("true").0);
+        assert!(!run("false").0);
     }
 }
