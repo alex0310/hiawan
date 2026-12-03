@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const INSTALL_LOG: &str = "/tmp/hiawan-zapret2-install.log";
-const INSTALL_CMD: &str = "wget -qO- https://raw.githubusercontent.com/alex0310/zapret2-openwrt/main/install-zapret2.sh | sh -s -- --yes --no-lang-ru --allow-unsupported --start";
+const INSTALL_CMD: &str = "curl -fsSL https://raw.githubusercontent.com/alex0310/zapret2-openwrt/main/install-zapret2.sh | sh -s -- --yes --no-lang-ru --allow-unsupported --start";
 const REMOVE_CMD: &str =
     "/etc/init.d/zapret2 stop; /etc/init.d/zapret2 disable; apk del zapret2 luci-app-zapret2";
 
