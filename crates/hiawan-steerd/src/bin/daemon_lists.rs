@@ -212,6 +212,7 @@ pub(crate) fn bind_target(
     let zapret2_ok = probe.path_exists(ZAPRET2_INIT)
         || probe.path_exists(ZAPRET_INIT)
         || probe.path_exists("/usr/bin/nfqws2");
+    let target = if target == "warp" { "masque" } else { target };
     if target == "fptn" && !fptn_ok {
         return Err("plugin-fptn не установлен".into());
     }
