@@ -8,7 +8,7 @@ use daemon_lists::{
     bind_target, detect_targets, fetch_url, register_list, unregister_list, write_list_file,
 };
 
-use super::{apply_spec, log_info, metrics_body, refresh_warp, status_views};
+use super::{apply_spec, log_info, log_warp_error, metrics_body, refresh_warp, status_views};
 use hiawan_core::engine::SteerEngine;
 use hiawan_core::hostlist::{self, MAX_LIST_BYTES};
 use hiawan_core::logbuf::LogRing;
@@ -236,6 +236,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                     event(ctx.ring, now, "spec.reloaded: rollback");
                     let out = apply_spec(ctx.supervisor, ctx.scfg, ctx.ring, ctx.engine, now, None);
                     refresh_warp(ctx.scfg, ctx.warp, now);
+                    log_warp_error(ctx.ring, ctx.warp, now);
                     control_ext::render_operation_response(
                         out.ok,
                         &format!("snapshot restore: {}", out.message),
@@ -249,6 +250,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                 event(ctx.ring, now, "spec.reloaded: rollback");
                 let out = apply_spec(ctx.supervisor, ctx.scfg, ctx.ring, ctx.engine, now, None);
                 refresh_warp(ctx.scfg, ctx.warp, now);
+                log_warp_error(ctx.ring, ctx.warp, now);
                 control_ext::render_operation_response(
                     out.ok,
                     &format!("snapshot restore: {}", out.message),
@@ -308,6 +310,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                     Some(&ctx.scfg.spec_path),
                 );
                 refresh_warp(ctx.scfg, ctx.warp, now);
+                log_warp_error(ctx.ring, ctx.warp, now);
                 if !out.ok {
                     return Err(format!("apply: {}", out.message));
                 }
@@ -364,6 +367,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                         Some(&ctx.scfg.spec_path),
                     );
                     refresh_warp(ctx.scfg, ctx.warp, now);
+                    log_warp_error(ctx.ring, ctx.warp, now);
                     generation = out.generation.or(generation);
                     if !out.ok {
                         return Err(format!("apply: {}", out.message));
@@ -425,6 +429,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                     Some(&ctx.scfg.spec_path),
                 );
                 refresh_warp(ctx.scfg, ctx.warp, now);
+                log_warp_error(ctx.ring, ctx.warp, now);
                 Ok(out)
             })();
             match result {

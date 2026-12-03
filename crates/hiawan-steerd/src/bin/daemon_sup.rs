@@ -7,7 +7,7 @@ mod daemon_ctl;
 mod daemon_nft;
 #[path = "daemon_status.rs"]
 mod daemon_status;
-pub(super) use daemon_status::{refresh_warp, status_views, warp_command};
+pub(super) use daemon_status::{log_warp_error, refresh_warp, status_views, warp_command};
 
 use hiawan_core::logbuf::{LogLevel, LogRing};
 use hiawan_steerd::coexistence;

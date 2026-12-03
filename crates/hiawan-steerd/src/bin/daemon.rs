@@ -300,6 +300,7 @@ pub fn run() -> i32 {
         None,
     );
     daemon_sup::refresh_warp(&scfg, &mut warp, now_ms());
+    daemon_sup::log_warp_error(&mut ring, &warp, now_ms());
 
     let mut events = [MaybeUninit::<libc::epoll_event>::uninit(); MAX_EVENTS];
     let mut running = true;
@@ -413,6 +414,7 @@ pub fn run() -> i32 {
                             None,
                         );
                         daemon_sup::refresh_warp(&scfg, &mut warp, now_ms());
+                        daemon_sup::log_warp_error(&mut ring, &warp, now_ms());
                     } else if sig == libc::SIGTERM || sig == libc::SIGINT {
                         log(&mut ring, LogLevel::Info, "SIGTERM/SIGINT: выход");
                         running = false;

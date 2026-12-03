@@ -1,5 +1,6 @@
 //! Снимки состояния processes/WARP для ctl и метрик (одна ответственность).
 
+use hiawan_core::logbuf::{LogLevel, LogRing};
 use hiawan_steerd::control::{FptnStatusView, PluginStatusView, RssBudgetView, WarpStatusView};
 use hiawan_steerd::fptn_runtime::FptnPhase;
 use hiawan_steerd::plugins::{plugin_ready_path, read_vmrss_kb, PluginState};
@@ -118,6 +119,22 @@ pub(crate) fn warp_command(
     }
 }
 
+/// Ошибка WARP должна попадать в общий журнал — иначе UI показывает
+/// `state=error`, но во вкладке Log пусто и причину не увидеть.
+pub(crate) fn log_warp_error(ring: &mut LogRing, warp: &WarpRuntime, now_ms: u64) {
+    if warp.state != "error" || warp.error.is_empty() {
+        return;
+    }
+    let message = format!("warp: {}", warp.error);
+    if ring
+        .get_logs(LogLevel::Warn, 1)
+        .first()
+        .is_some_and(|e| e.message == message)
+    {
+        return;
+    }
+    let _ = ring.push(LogLevel::Warn, now_ms, message.as_bytes());
+}
 /// Перечитать секцию transports и привести туннель в соответствие со спекой.
 /// Плохая спека оставляет туннель в покое (честный `no-op`).
 pub(crate) fn refresh_warp(scfg: &SupervisorConfig, warp: &mut WarpRuntime, now_ms: u64) {

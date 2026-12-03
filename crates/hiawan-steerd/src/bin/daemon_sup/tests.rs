@@ -220,3 +220,17 @@ fn warp_command_reports_missing_profile_without_spawning_ctl() {
     assert_eq!(warp.state, "error");
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn warp_error_is_logged_once() {
+    use hiawan_core::logbuf::{LogLevel, LogRing};
+
+    let mut ring = LogRing::new(1024).unwrap();
+    let mut warp = hiawan_steerd::warp_runtime::WarpRuntime::default();
+    warp.mark_error("профиль WARP не найден", 1);
+    log_warp_error(&mut ring, &warp, 5);
+    log_warp_error(&mut ring, &warp, 6);
+    let logs = ring.get_logs(LogLevel::Warn, 10);
+    assert_eq!(logs.len(), 1);
+    assert!(logs[0].message.contains("профиль WARP не найден"));
+}
