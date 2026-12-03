@@ -36,11 +36,16 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
         ExtendedRequest::WarpProfileCreate => {
             let spec_text = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
             let path = profile_path(&spec_text);
+            // `warp masque register` читает WARP-профиль из --profile и пишет
+            // MASQUE-профиль в --config. Старый/пустой профиль мешает enroll —
+            // убираем его перед созданием нового.
+            let warp_profile = "/etc/hiawan/warp.json";
             if Path::new(&path).exists() {
-                return control_ext::render_operation_response(false, "профиль уже существует");
+                let _ = fs::remove_file(&path);
             }
             // 1) WARP-регистрация: генерирует ключ, получает device_id/токен/IP.
-            let register = format!("/usr/bin/hiawan-ctl warp register --profile {path} --apply");
+            let register =
+                format!("/usr/bin/hiawan-ctl warp register --profile {warp_profile} --apply");
             let (ok, text) = run(&register);
             if !ok {
                 event(ctx.ring, now, "warp: register failed");
@@ -67,9 +72,12 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
                 );
             }
             event(ctx.ring, now, &format!("warp: профиль создан {path}"));
+            // Сразу поднимаем туннель, чтобы кнопка Down стала активной без
+            // дополнительного apply и не оставалось ошибочное состояние.
+            let _ = super::warp_command(ctx.scfg, ctx.warp, true, now);
             control_ext::render_operation_response(
                 true,
-                &format!("профиль создан: {path} (ключи и адреса получены через enroll)"),
+                &format!("профиль создан: {path}; туннель {}", ctx.warp.state),
             )
         }
         _ => control_ext::render_operation_response(false, "unsupported warp operation"),

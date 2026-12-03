@@ -9,7 +9,9 @@ use daemon_lists::{
     bind_target, detect_targets, fetch_url, register_list, unregister_list, write_list_file,
 };
 
-use super::{apply_spec, log_info, log_warp_error, metrics_body, refresh_warp, status_views};
+use super::{
+    apply_spec, log_info, log_warp_error, metrics_body, refresh_warp, status_views, warp_command,
+};
 use hiawan_core::engine::SteerEngine;
 use hiawan_core::hostlist::{self, MAX_LIST_BYTES};
 use hiawan_core::logbuf::LogRing;
