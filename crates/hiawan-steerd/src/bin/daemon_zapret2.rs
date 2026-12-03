@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const INSTALL_LOG: &str = "/tmp/hiawan-zapret2-install.log";
-const INSTALL_CMD: &str = "curl -fsSL https://raw.githubusercontent.com/alex0310/zapret2-openwrt/main/install-zapret2.sh | sh -s -- --yes --no-lang-ru --allow-unsupported --start";
+const INSTALL_CMD: &str = "curl -fsSL -o /tmp/hiawan-install-zapret2.sh https://raw.githubusercontent.com/alex0310/zapret2-openwrt/main/install-zapret2.sh && sh /tmp/hiawan-install-zapret2.sh --yes --no-lang-ru --allow-unsupported --start";
 const REMOVE_CMD: &str =
     "/etc/init.d/zapret2 stop; /etc/init.d/zapret2 disable; apk del zapret2 luci-app-zapret2";
 
@@ -68,6 +68,24 @@ fn finished(op: &'static str, ok: bool, message: String) {
             finished_ms: now_ms(),
         };
     }
+}
+
+/// Установщик и bootstrap должны использовать curl: на OpenWrt `wget`
+/// это `uclient-fetch`, который не может открыть HTTPS к github.com.
+fn ensure_curl() -> (bool, String) {
+    let present = Command::new("sh")
+        .args(["-c", "command -v curl >/dev/null 2>&1"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if present {
+        return (true, String::new());
+    }
+    let (ok, text) = run("apk add --no-cache curl");
+    if !ok {
+        return (false, format!("curl install failed\n{text}"));
+    }
+    (true, format!("curl installed\n{text}"))
 }
 
 fn run(cmd: &str) -> (bool, String) {
@@ -161,9 +179,20 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             event(ctx.ring, now, "zapret2: install started");
             started("install");
             thread::spawn(|| {
-                let (ok, text) = run(INSTALL_CMD);
+                let (curl_ok, curl_text) = ensure_curl();
+                let (mut ok, text) = if curl_ok {
+                    run(INSTALL_CMD)
+                } else {
+                    (false, curl_text.clone())
+                };
+                // Установщик может вернуть ненулевой код из-за проверки сервиса,
+                // хотя пакеты установлены и демон запущен — верим фактическому
+                // состоянию, а не коду возврата скрипта.
+                if !ok && installed().is_some() && service_status() == "running" {
+                    ok = true;
+                }
                 let message = if ok { "installed" } else { "install failed" };
-                let full = format!("{message}\n{text}");
+                let full = format!("{message}\n{curl_text}{text}");
                 let _ = std::fs::write(INSTALL_LOG, full);
                 finished("install", ok, message.to_string());
             });
