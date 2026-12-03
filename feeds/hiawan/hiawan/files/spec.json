@@ -1,7 +1,57 @@
 {
   "version": 2,
-  "lan": { "devices": ["br-lan"] },
-  "outputs": { "direct": { "kind": "direct" } },
-  "rules": [ { "name": "all", "out": "direct" } ],
-  "masque": { "enabled": false, "config": "/etc/hiawan/warp-masque.json" }
+  "lan": {
+    "devices": [
+      "br-lan"
+    ]
+  },
+  "outputs": {
+    "direct": {
+      "kind": "direct"
+    },
+    "dnsd": {
+      "kind": "plugin",
+      "plugin": "dnsd"
+    }
+  },
+  "rules": [
+    {
+      "name": "all",
+      "out": "direct"
+    }
+  ],
+  "masque": {
+    "enabled": false,
+    "config": "/etc/hiawan/warp-masque.json"
+  },
+  "dns": {
+    "cache": true,
+    "fakeip": "198.18.0.0/15",
+    "servers": [
+      {
+        "address": "https://dns.magicdns.ru/dns-query",
+        "protocol": "doh"
+      },
+      {
+        "address": "https://xbox-dns.ru/dns-query",
+        "protocol": "doh"
+      },
+      {
+        "address": "https://cf.dns-ai.ru/dns-query",
+        "protocol": "doh"
+      },
+      {
+        "address": "https://5u35p8m9i7.cloudflare-gateway.com/dns-query",
+        "protocol": "doh"
+      },
+      {
+        "address": "dns.google"
+      }
+    ]
+  },
+  "plugins": {
+    "allow": [
+      "dnsd"
+    ]
+  }
 }
