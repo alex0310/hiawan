@@ -8,9 +8,9 @@ ROOT=feeds/hiawan/luci-app-hiawan/files
 UCODE="$ROOT/usr/share/rpcd/ucode/hiawan"
 ACL="$ROOT/usr/share/rpcd/acl.d/luci-app-hiawan.json"
 MENU="$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json"
-VIEW="$ROOT/www/luci-static/resources/view/hiawan/app2.js"
-HOSTLIST="$ROOT/www/luci-static/resources/view/hiawan/hostlist8.js"
-PLUGINS="$ROOT/www/luci-static/resources/view/hiawan/plugins17.js"
+VIEW="$ROOT/www/luci-static/resources/view/hiawan/app3.js"
+HOSTLIST="$ROOT/www/luci-static/resources/view/hiawan/hostlist9.js"
+PLUGINS="$ROOT/www/luci-static/resources/view/hiawan/plugins18.js"
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
@@ -42,9 +42,9 @@ python3 - "$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json" <<'PY2' || fail "me
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["admin/services/hiawan"]["action"]["type"] == "alias"
-assert d["admin/services/hiawan/overview"]["action"]["path"] == "hiawan/app2"
-assert d["admin/services/hiawan/hostlist"]["action"]["path"] == "hiawan/hostlist8"
-assert d["admin/services/hiawan/plugins"]["action"]["path"] == "hiawan/plugins17"
+assert d["admin/services/hiawan/overview"]["action"]["path"] == "hiawan/app3"
+assert d["admin/services/hiawan/hostlist"]["action"]["path"] == "hiawan/hostlist9"
+assert d["admin/services/hiawan/plugins"]["action"]["path"] == "hiawan/plugins18"
 PY2
 
 # §5.6 ТЗ: в образе не должно быть luci-app-fptn, /etc/config/fptn,

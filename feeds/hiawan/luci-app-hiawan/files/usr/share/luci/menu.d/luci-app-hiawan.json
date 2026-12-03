@@ -17,7 +17,7 @@
 		"order": 10,
 		"action": {
 			"type": "view",
-			"path": "hiawan/app2"
+			"path": "hiawan/app3"
 		},
 		"depends": {
 			"acl": [
@@ -30,7 +30,7 @@
 		"order": 20,
 		"action": {
 			"type": "view",
-			"path": "hiawan/hostlist8"
+			"path": "hiawan/hostlist9"
 		},
 		"depends": {
 			"acl": [
@@ -43,7 +43,7 @@
 		"order": 30,
 		"action": {
 			"type": "view",
-			"path": "hiawan/plugins17"
+			"path": "hiawan/plugins18"
 		},
 		"depends": {
 			"acl": [
