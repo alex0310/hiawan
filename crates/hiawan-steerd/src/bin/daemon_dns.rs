@@ -5,7 +5,9 @@ use super::*;
 use hiawan_steerd::control_ext::ExtendedRequest;
 use serde_json::json;
 use std::fs;
+use std::net::{ToSocketAddrs, UdpSocket};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 const QUERY_PATH: &str = "/run/hiawan/dns-test-query.bin";
 const RESP_PATH: &str = "/run/hiawan/dns-test-resp.bin";
@@ -29,6 +31,26 @@ pub(crate) fn parse_probe(text: &str) -> Option<(u64, u16)> {
     Some(((secs * 1000.0) as u64, code))
 }
 
+/// `dns.google`, `8.8.8.8`, `1.1.1.1:53`, `udp://host:5353` → (host, port).
+pub(crate) fn parse_udp_target(s: &str) -> Option<(String, u16)> {
+    let s = s.trim();
+    let s = s.strip_prefix("udp://").unwrap_or(s);
+    if s.is_empty() || s.contains('/') {
+        return None;
+    }
+    if let Some((host, port)) = s.rsplit_once(':') {
+        if !host.contains(':') || host.starts_with('[') {
+            let host = host.trim_start_matches('[').trim_end_matches(']');
+            if let Ok(port) = port.parse::<u16>() {
+                if !host.is_empty() {
+                    return Some((host.to_string(), port));
+                }
+            }
+        }
+    }
+    Some((s.to_string(), 53))
+}
+
 pub(crate) fn handle(req: ExtendedRequest, _ctx: &mut ExtContext<'_>, _now: u64) -> String {
     let index = match req {
         ExtendedRequest::DnsTest { index } => index,
@@ -48,7 +70,35 @@ pub(crate) fn handle(req: ExtendedRequest, _ctx: &mut ExtContext<'_>, _now: u64)
             .and_then(|a| a.as_str())
             .ok_or("нет address")?;
         if !address.starts_with("https://") {
-            return Err("тест поддерживает только DoH (https://)".into());
+            // Обычный UDP DNS: `dns.google`, `8.8.8.8`, `1.1.1.1:53`.
+            let (host, port) = parse_udp_target(address).ok_or("некорректный адрес DNS")?;
+            let addr = (host.as_str(), port)
+                .to_socket_addrs()
+                .map_err(|e| format!("резолвинг: {e}"))?
+                .next()
+                .ok_or("DNS-имя не резолвится")?;
+            let sock = UdpSocket::bind("0.0.0.0:0").map_err(|e| format!("socket: {e}"))?;
+            sock.set_read_timeout(Some(Duration::from_secs(5)))
+                .map_err(|e| format!("timeout: {e}"))?;
+            let start = Instant::now();
+            sock.send_to(&query_bytes(), addr)
+                .map_err(|e| format!("send: {e}"))?;
+            let mut buf = [0u8; 512];
+            let (n, _) = sock
+                .recv_from(&mut buf)
+                .map_err(|_| "нет ответа (timeout)".to_string())?;
+            let rtt = start.elapsed().as_millis() as u64;
+            if n < 12 || buf[0] != 0x12 || buf[1] != 0x34 {
+                return Err("некорректный DNS-ответ".into());
+            }
+            if buf[2] & 0x80 == 0 {
+                return Err("это не ответ".into());
+            }
+            let rcode = buf[3] & 0x0f;
+            if rcode != 0 {
+                return Err(format!("rcode {rcode}"));
+            }
+            return Ok((rtt, 0));
         }
         fs::write(QUERY_PATH, query_bytes()).map_err(|e| format!("query: {e}"))?;
         let cmd = format!(
@@ -85,6 +135,22 @@ mod tests {
         assert_eq!(&q[..12], &[0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0]);
         assert_eq!(q[12], 7);
         assert_eq!(q.len(), 12 + 1 + 7 + 1 + 3 + 1 + 4);
+    }
+
+    #[test]
+    fn udp_target_parses_host_and_port() {
+        assert_eq!(
+            parse_udp_target("dns.google"),
+            Some(("dns.google".into(), 53))
+        );
+        assert_eq!(parse_udp_target("8.8.8.8"), Some(("8.8.8.8".into(), 53)));
+        assert_eq!(
+            parse_udp_target("1.1.1.1:5353"),
+            Some(("1.1.1.1".into(), 5353))
+        );
+        assert_eq!(parse_udp_target("udp://[::1]:53"), Some(("::1".into(), 53)));
+        assert_eq!(parse_udp_target("https://dns.google/dns-query"), None);
+        assert_eq!(parse_udp_target(""), None);
     }
 
     #[test]
