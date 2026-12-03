@@ -200,3 +200,23 @@ fn degraded_apply_still_installs_route_policy() {
     assert_eq!(route, Some(1));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn warp_command_reports_missing_profile_without_spawning_ctl() {
+    let dir = std::env::temp_dir().join(format!("hiawan-warp-missing-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let profile = dir.join("absent-warp.json");
+    let spec = format!(
+        r#"{{"version":2,"lan":{{"devices":["br-lan"]}},"masque":{{"enabled":true,"config":"{}"}},"outputs":{{"d":{{"kind":"direct"}}}},"rules":[]}}"#,
+        profile.display()
+    );
+    let (scfg, _) = tmp_scfg("missing-profile", &spec);
+    // tmp_scfg пишет spec в свой каталог; путь профиля намеренно не существует.
+    let mut warp = hiawan_steerd::warp_runtime::WarpRuntime::default();
+    let reply = warp_command(&scfg, &mut warp, true, 9);
+    assert!(reply.contains("\"ok\":false"));
+    assert!(warp.error.contains("профиль WARP не найден"));
+    assert_eq!(warp.state, "error");
+    let _ = fs::remove_dir_all(dir);
+}

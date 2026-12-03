@@ -208,7 +208,6 @@ pub(crate) fn bind_target(
 ) -> Result<(), String> {
     let probe = SystemProbe;
     let fptn_ok = probe.path_exists("/usr/libexec/hiawan/plugin-fptn");
-    let masque_ok = probe.path_exists("/etc/hiawan/warp-masque.json");
     let zapret2_ok = probe.path_exists(ZAPRET2_INIT)
         || probe.path_exists(ZAPRET_INIT)
         || probe.path_exists("/usr/bin/nfqws2");
@@ -216,9 +215,9 @@ pub(crate) fn bind_target(
     if target == "fptn" && !fptn_ok {
         return Err("plugin-fptn не установлен".into());
     }
-    if target == "masque" && !masque_ok {
-        return Err("нет /etc/hiawan/warp-masque.json".into());
-    }
+    // MARQUE/WARP: привязка списка это политика маршрутизации, а не состояние
+    // туннеля. Приватный профиль (/etc/hiawan/warp*.json) может быть создан
+    // позже; требовать его здесь значит блокировать сохранение правила.
     if target == "zapret2" && !zapret2_ok {
         return Err("zapret2 не установлен".into());
     }

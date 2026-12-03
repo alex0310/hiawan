@@ -106,3 +106,28 @@ fn zapret2_methods_are_parsed_without_parameters() {
         Some(ExtendedRequest::Zapret2Status)
     );
 }
+
+#[test]
+fn list_save_accepts_warp_target() {
+    let v = parse(
+        r#"{"method":"list.save","params":{"name":"domains","spec":"/tmp/l.txt","apply":true,"target_out":"warp"}}"#,
+    );
+    match v {
+        Some(ExtendedRequest::ListSave { target_out, .. }) => {
+            assert_eq!(target_out.as_deref(), Some("warp"));
+        }
+        _ => panic!("warp target must be accepted"),
+    }
+    assert_eq!(
+        parse(
+            r#"{"method":"list.save","params":{"name":"domains","spec":"/tmp/l.txt","target_out":"evil"}}"#
+        ),
+        Some(ExtendedRequest::ListSave {
+            name: "domains".into(),
+            content: None,
+            path: Some("/tmp/l.txt".into()),
+            apply: false,
+            target_out: None,
+        })
+    );
+}

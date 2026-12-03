@@ -84,6 +84,10 @@ pub(crate) fn warp_command(
         warp.mark_error("masque/warp не включён в spec.json", now_ms);
         return control::render_warp_response(false, &warp.state, &warp.error);
     }
+    if up && !std::path::Path::new(&warp.config).exists() {
+        warp.mark_error(&format!("профиль WARP не найден: {}", warp.config), now_ms);
+        return control::render_warp_response(false, &warp.state, &warp.error);
+    }
     let args = warp.command_args(up);
     let outcome = Process::new("/usr/bin/hiawan-ctl")
         .args(&args)

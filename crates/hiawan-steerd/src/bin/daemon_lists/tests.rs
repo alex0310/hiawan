@@ -62,3 +62,39 @@ fn unregister_list_removes_its_bound_rule() {
     assert!(names.contains(&"list-testb"));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn bind_target_accepts_warp_without_private_profile() {
+    let dir = std::env::temp_dir().join(format!("hiawan-bind-warp-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("spec.json");
+    let spec = r#"{"version":2,"lan":{"devices":["br-lan"]},"lists":{"domains":{"domains_file":"domains.txt"}},"masque":{"enabled":false,"config":"/etc/hiawan/warp-masque.json"},"outputs":{"direct":{"kind":"direct"}},"rules":[{"name":"all","out":"direct"}]}"#;
+    fs::write(&path, spec).unwrap();
+    let scfg = hiawan_steerd::supervisor::SupervisorConfig {
+        spec_path: path.to_string_lossy().into_owned(),
+        ctl_socket: String::new(),
+        dns_socket: String::new(),
+        allow_unsigned_plugins: false,
+        require_manifests: false,
+        require_manifest_signatures: false,
+        require_index_signatures: false,
+        index_path: "/etc/hiawan/index.json".into(),
+        index_sig_path: "/etc/hiawan/index.json.sig".into(),
+        plugin_base_dir: "/usr/libexec/hiawan".into(),
+        isolation: hiawan_steerd::plugin_isolation::IsolationConfig::default(),
+    };
+    assert!(bind_target(&scfg, "domains", "warp").is_ok());
+    let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["masque"]["enabled"], true);
+    assert_eq!(v["outputs"]["masque"]["kind"], "interface");
+    let rules = v["rules"].as_array().unwrap();
+    let rule = rules
+        .iter()
+        .find(|r| r["name"] == "list-domains")
+        .expect("list rule");
+    assert_eq!(rule["out"], "masque");
+    assert_eq!(rule["to"], "domains");
+    assert_eq!(rules.last().unwrap()["name"], "all");
+    let _ = fs::remove_dir_all(dir);
+}
