@@ -26,3 +26,12 @@ pub fn parse_zapret2_request(method: &str) -> Option<ExtendedRequest> {
         _ => None,
     }
 }
+
+/// Тест DNS-сервера по индексу из spec.dns.servers (без произвольных URL).
+pub fn parse_dns_request(method: &str, v: &Value) -> Option<ExtendedRequest> {
+    if method != "dns.test" {
+        return None;
+    }
+    let index = v.get("params")?.get("index")?.as_u64()? as usize;
+    Some(ExtendedRequest::DnsTest { index })
+}

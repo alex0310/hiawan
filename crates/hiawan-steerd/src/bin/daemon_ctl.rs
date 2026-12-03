@@ -1,6 +1,7 @@
 //! Обработка расширенных ctl-методов §6 ТЗ. Системная обвязка: файлы в tmpfs,
 //! сигналы, мутация супервизора. Вся чистая логика — в `control_ext`/`explain`.
 
+mod daemon_dns;
 mod daemon_lists;
 mod daemon_ops;
 mod daemon_warp;
@@ -289,6 +290,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
             Ok(text) => daemon_ops::awg_import(ctx, &name, &text, apply, now),
             Err(e) => control_ext::render_operation_response(false, &e),
         },
+        ExtendedRequest::DnsTest { .. } => daemon_dns::handle(req, ctx, now),
         ExtendedRequest::WarpProfileCreate => daemon_warp::handle(req, ctx, now),
         ExtendedRequest::Zapret2Status
         | ExtendedRequest::Zapret2Install

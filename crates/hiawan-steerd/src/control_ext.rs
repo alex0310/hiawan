@@ -115,26 +115,26 @@ pub enum ExtendedRequest {
     Zapret2Remove,
     Zapret2Status,
     WarpProfileCreate,
+    DnsTest {
+        index: usize,
+    },
 }
 fn u64_param(v: &Value, key: &str) -> Option<u64> {
     let params = v.get("params")?;
     let value = params.get(key)?;
     value.as_u64()
 }
-
 fn bool_param(v: &Value, key: &str) -> bool {
     v.get("params")
         .and_then(|p| p.get(key))
         .and_then(|x| x.as_bool())
         .unwrap_or(false)
 }
-
 fn str_param<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     let params = v.get("params")?;
     let value = params.get(key)?;
     value.as_str()
 }
-
 pub(crate) fn text_param_key(v: &Value, key: &str) -> Option<String> {
     let text = str_param(v, key)?;
     if text.is_empty() || text.len() > MAX_SPEC_TEXT {
@@ -142,7 +142,6 @@ pub(crate) fn text_param_key(v: &Value, key: &str) -> Option<String> {
     }
     Some(text.to_string())
 }
-
 fn spec_input(v: &Value) -> Option<(Option<String>, Option<String>)> {
     let text = text_param_key(v, "text");
     let path = spec_param(v);
@@ -163,6 +162,9 @@ pub fn spec_param(v: &Value) -> Option<String> {
 pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
     let method = v.get("method")?.as_str()?;
     if let Some(req) = parse_ops::parse_zapret2_request(method) {
+        return Some(req);
+    }
+    if let Some(req) = parse_ops::parse_dns_request(method, v) {
         return Some(req);
     }
     match method {
@@ -278,7 +280,6 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
         _ => None,
     }
 }
-
 /// Диагностика работает без сети и без обращения к плагинам (§6 ТЗ).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiagView<'a> {
@@ -305,7 +306,6 @@ pub fn render_diag_response(v: &DiagView<'_>) -> String {
     })
     .to_string()
 }
-
 pub fn render_plugin_list_response(plugins: &[PluginStatusView]) -> String {
     let items: Vec<Value> = plugins
         .iter()

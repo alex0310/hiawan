@@ -191,6 +191,10 @@ const methods = {
 	},
 	warp_profile_create: {
 		call: function() { return ctl('warp.profile_create'); }
+	},
+	dns_test: {
+		args: { index: 0 },
+		call: function(req) { return ctl('dns.test', { index: req.args.index }); }
 	}
 };
 

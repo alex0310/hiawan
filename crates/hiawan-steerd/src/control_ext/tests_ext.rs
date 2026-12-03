@@ -139,3 +139,16 @@ fn warp_profile_create_is_parsed() {
         Some(ExtendedRequest::WarpProfileCreate)
     );
 }
+
+#[test]
+fn dns_test_parses_index_only() {
+    let v = parse(r#"{"method":"dns.test","params":{"index":2}}"#);
+    match v {
+        Some(ExtendedRequest::DnsTest { index }) => assert_eq!(index, 2),
+        _ => panic!("dns.test index must be parsed"),
+    }
+    assert_eq!(
+        parse(r#"{"method":"dns.test","params":{"address":"http://evil"}}"#),
+        None
+    );
+}
