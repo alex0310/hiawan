@@ -3,7 +3,7 @@
 use hiawan_plugin_sdk::json::{self, JVal};
 use std::fmt;
 use std::fs;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,17 +129,18 @@ fn parse_upstream_obj(item: &JVal) -> Option<Upstream> {
         _ => 53,
     };
     let addr = parse_socket_addr(address, port.unwrap_or(default_port))?;
+    let default_host = host_from_authority(address).unwrap_or_else(|| addr.ip().to_string());
     match proto {
         "udp" => Some(Upstream::Udp(addr)),
         "dot" | "tls" => Some(Upstream::Dot {
             addr,
-            sni: sni.unwrap_or_else(|| addr.ip().to_string()),
+            sni: sni.unwrap_or(default_host),
         }),
         "doh" | "https" => Some(Upstream::Doh {
             addr,
-            host: sni.clone().unwrap_or_else(|| addr.ip().to_string()),
+            host: sni.clone().unwrap_or_else(|| default_host.clone()),
             path: path.unwrap_or_else(|| "/dns-query".to_string()),
-            sni: sni.unwrap_or_else(|| addr.ip().to_string()),
+            sni: sni.unwrap_or(default_host),
         }),
         _ => None,
     }
@@ -163,7 +164,7 @@ fn parse_dot(rest: &str) -> Option<Upstream> {
     let (addr_s, sni) = split_hash(rest);
     let addr = parse_socket_addr(addr_s, 853)?;
     let sni = if sni.is_empty() {
-        addr.ip().to_string()
+        host_from_authority(addr_s).unwrap_or_else(|| addr.ip().to_string())
     } else {
         sni.to_string()
     };
@@ -178,7 +179,7 @@ fn parse_doh(rest: &str) -> Option<Upstream> {
     };
     let addr = parse_socket_addr(authority, 443)?;
     let host = if sni.is_empty() {
-        addr.ip().to_string()
+        host_from_authority(authority).unwrap_or_else(|| addr.ip().to_string())
     } else {
         sni.to_string()
     };
@@ -191,6 +192,29 @@ fn parse_doh(rest: &str) -> Option<Upstream> {
     })
 }
 
+fn host_from_authority(s: &str) -> Option<String> {
+    if let Ok(a) = s.parse::<SocketAddr>() {
+        return Some(a.ip().to_string());
+    }
+    if let Ok(ip) = s.parse::<IpAddr>() {
+        return Some(ip.to_string());
+    }
+    if let Some((host, port)) = s.rsplit_once(':') {
+        if !host.contains(':') || host.starts_with('[') {
+            let h = host.trim_start_matches('[').trim_end_matches(']');
+            if port.parse::<u16>().is_ok() {
+                return Some(h.to_string());
+            }
+        }
+    }
+    if s.parse::<IpAddr>().is_ok() {
+        return Some(s.to_string());
+    }
+    if !s.is_empty() {
+        return Some(s.to_string());
+    }
+    None
+}
 fn split_hash(s: &str) -> (&str, &str) {
     match s.rsplit_once('#') {
         Some((a, b)) => (a, b),
@@ -208,9 +232,21 @@ pub fn parse_socket_addr(s: &str, default_port: u16) -> Option<SocketAddr> {
     if let Some((host, port)) = s.rsplit_once(':') {
         if !host.contains(':') || host.starts_with('[') {
             let host = host.trim_start_matches('[').trim_end_matches(']');
-            if let (Ok(ip), Ok(p)) = (host.parse::<IpAddr>(), port.parse::<u16>()) {
-                return Some(SocketAddr::new(ip, p));
+            if let Ok(p) = port.parse::<u16>() {
+                if let Ok(ip) = host.parse::<IpAddr>() {
+                    return Some(SocketAddr::new(ip, p));
+                }
+                if let Ok(mut addrs) = (host, p).to_socket_addrs() {
+                    if let Some(a) = addrs.next() {
+                        return Some(a);
+                    }
+                }
             }
+        }
+    }
+    if let Ok(mut addrs) = (s, default_port).to_socket_addrs() {
+        if let Some(a) = addrs.next() {
+            return Some(a);
         }
     }
     None
@@ -392,6 +428,27 @@ mod tests {
             sni: "x".into(),
         };
         assert_eq!(doh.addr().port(), 443);
+    }
+
+    #[test]
+    fn hostname_upstream_resolves_and_preserves_sni() {
+        let cfg = parse_config(r#"{"servers":["https://localhost:8443/dns-query#example.com"]}"#)
+            .unwrap();
+        match &cfg.upstreams[0] {
+            Upstream::Doh {
+                host, sni, path, ..
+            } => {
+                assert_eq!(host, "example.com");
+                assert_eq!(sni, "example.com");
+                assert_eq!(path, "/dns-query");
+            }
+            _ => panic!("doh"),
+        }
+        let cfg = parse_config(r#"{"servers":["tls://localhost:853#dns.example"]}"#).unwrap();
+        match &cfg.upstreams[0] {
+            Upstream::Dot { sni, .. } => assert_eq!(sni, "dns.example"),
+            _ => panic!("dot"),
+        }
     }
 
     #[test]
