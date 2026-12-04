@@ -52,8 +52,8 @@ pub(crate) fn parse_udp_target(s: &str) -> Option<(String, u16)> {
 }
 
 pub(crate) fn handle(req: ExtendedRequest, _ctx: &mut ExtContext<'_>, _now: u64) -> String {
-    let index = match req {
-        ExtendedRequest::DnsTest { index } => index,
+    let (index, address_override) = match req {
+        ExtendedRequest::DnsTest { index, address } => (index, address),
         _ => return control_ext::render_operation_response(false, "unsupported dns operation"),
     };
     let result = (|| -> Result<(u64, u16), String> {
@@ -65,10 +65,13 @@ pub(crate) fn handle(req: ExtendedRequest, _ctx: &mut ExtContext<'_>, _now: u64)
             .and_then(|s| s.as_array())
             .ok_or("нет dns.servers")?;
         let server = servers.get(index).ok_or("нет сервера с таким индексом")?;
-        let address = server
-            .get("address")
-            .and_then(|a| a.as_str())
-            .ok_or("нет address")?;
+        let disk_address = server.get("address").and_then(|a| a.as_str()).unwrap_or("");
+        //LuCI может тестировать ещё не сохранённую строку — берём адрес,
+        // который пришёл из UI; индекс используется только как fallback.
+        let address = address_override.as_deref().unwrap_or(disk_address);
+        if address.is_empty() {
+            return Err("нет address".into());
+        }
         if !address.starts_with("https://") {
             // Обычный UDP DNS: `dns.google`, `8.8.8.8`, `1.1.1.1:53`.
             let (host, port) = parse_udp_target(address).ok_or("некорректный адрес DNS")?;
@@ -101,11 +104,28 @@ pub(crate) fn handle(req: ExtendedRequest, _ctx: &mut ExtContext<'_>, _now: u64)
             return Ok((rtt, 0));
         }
         fs::write(QUERY_PATH, query_bytes()).map_err(|e| format!("query: {e}"))?;
-        let cmd = format!(
-            "curl -sS --max-time 10 -A 'hiawan-dns-test/1.0' -o {RESP_PATH} -w '%{{time_total}} %{{http_code}}' -H 'content-type: application/dns-message' --data-binary @{QUERY_PATH} '{address}'"
-        );
-        let out = Command::new("sh")
-            .args(["-c", &cmd])
+        let args: Vec<String> = [
+            "-sS",
+            "--max-time",
+            "10",
+            "-A",
+            "hiawan-dns-test/1.0",
+            "-o",
+            RESP_PATH,
+            "-w",
+            "%{time_total} %{http_code}",
+            "-H",
+            "content-type: application/dns-message",
+            "-H",
+            "accept: application/dns-message",
+            "--data-binary",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .chain([format!("@{QUERY_PATH}"), address.to_string()])
+        .collect();
+        let out = Command::new("curl")
+            .args(&args)
             .output()
             .map_err(|e| format!("curl: {e}"))?;
         let text = String::from_utf8_lossy(&out.stdout);

@@ -117,6 +117,7 @@ pub enum ExtendedRequest {
     WarpProfileCreate,
     DnsTest {
         index: usize,
+        address: Option<String>,
     },
 }
 fn u64_param(v: &Value, key: &str) -> Option<u64> {
@@ -322,7 +323,6 @@ pub fn render_plugin_list_response(plugins: &[PluginStatusView]) -> String {
         .collect();
     json!({"jsonrpc":"2.0","id":1,"result":{"plugins":items}}).to_string()
 }
-
 /// Универсальный ответ для операций с побочным эффектом.
 pub fn render_operation_response(ok: bool, message: &str) -> String {
     json!({"jsonrpc":"2.0","id":1,"result":{"ok":ok,"message":message}}).to_string()

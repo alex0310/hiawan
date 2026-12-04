@@ -32,6 +32,12 @@ pub fn parse_dns_request(method: &str, v: &Value) -> Option<ExtendedRequest> {
     if method != "dns.test" {
         return None;
     }
-    let index = v.get("params")?.get("index")?.as_u64()? as usize;
-    Some(ExtendedRequest::DnsTest { index })
+    let params = v.get("params")?;
+    let index = params.get("index")?.as_u64()? as usize;
+    let address = params
+        .get("address")
+        .and_then(|a| a.as_str())
+        .filter(|a| !a.is_empty() && a.len() <= 512)
+        .map(|a| a.to_string());
+    Some(ExtendedRequest::DnsTest { index, address })
 }

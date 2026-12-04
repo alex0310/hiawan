@@ -144,8 +144,20 @@ fn warp_profile_create_is_parsed() {
 fn dns_test_parses_index_only() {
     let v = parse(r#"{"method":"dns.test","params":{"index":2}}"#);
     match v {
-        Some(ExtendedRequest::DnsTest { index }) => assert_eq!(index, 2),
+        Some(ExtendedRequest::DnsTest { index, address }) => {
+            assert_eq!(index, 2);
+            assert_eq!(address.as_deref(), None);
+        }
         _ => panic!("dns.test index must be parsed"),
+    }
+    match parse(
+        r#"{"method":"dns.test","params":{"index":1,"address":"https://dns.google/dns-query"}}"#,
+    ) {
+        Some(ExtendedRequest::DnsTest { index, address }) => {
+            assert_eq!(index, 1);
+            assert_eq!(address.as_deref(), Some("https://dns.google/dns-query"));
+        }
+        _ => panic!("address must be accepted"),
     }
     assert_eq!(
         parse(r#"{"method":"dns.test","params":{"address":"http://evil"}}"#),
