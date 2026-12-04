@@ -164,3 +164,26 @@ fn dns_test_parses_index_only() {
         None
     );
 }
+
+#[test]
+fn zapret2_list_methods_are_parsed() {
+    assert_eq!(
+        parse(r#"{"method":"zapret2.list_files"}"#),
+        Some(ExtendedRequest::Zapret2ListFiles)
+    );
+    assert_eq!(
+        parse(r#"{"method":"zapret2.list_get","params":{"name":"zapret_hosts_youtube.txt"}}"#),
+        Some(ExtendedRequest::Zapret2ListGet {
+            name: "zapret_hosts_youtube.txt".into()
+        })
+    );
+    assert_eq!(
+        parse(
+            r#"{"method":"zapret2.list_save","params":{"name":"zapret_hosts_youtube.txt","text":"youtube.com"}}"#
+        ),
+        Some(ExtendedRequest::Zapret2ListSave {
+            name: "zapret_hosts_youtube.txt".into(),
+            text: "youtube.com".into()
+        })
+    );
+}

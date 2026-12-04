@@ -4,7 +4,7 @@
 use super::*;
 use hiawan_steerd::control_ext::ExtendedRequest;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -169,8 +169,77 @@ fn status_value() -> Value {
     })
 }
 
+const ZAPRET_LIST_DIR: &str = "/opt/zapret2/ipset";
+const MAX_ZAPRET_LIST_BYTES: usize = 512 * 1024;
+
+/// Только файлы `/opt/zapret2/ipset/zapret_hosts_*.txt` — без путей от клиента.
+pub(crate) fn zapret_list_path(name: &str) -> Option<PathBuf> {
+    if name.is_empty()
+        || name.len() > 128
+        || name.contains('/')
+        || name.contains("..")
+        || name.contains('\0')
+        || !name.starts_with("zapret_hosts_")
+        || !name.ends_with(".txt")
+    {
+        return None;
+    }
+    Some(Path::new(ZAPRET_LIST_DIR).join(name))
+}
+
+fn wrap(value: Value) -> String {
+    format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{value}}}")
+}
+
+pub(crate) fn list_files() -> String {
+    let mut names = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(ZAPRET_LIST_DIR) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if zapret_list_path(&name).is_some() && entry.path().is_file() {
+                names.push(name);
+            }
+        }
+    }
+    names.sort();
+    wrap(json!({ "ok": true, "files": names }))
+}
+
+pub(crate) fn list_get(name: &str) -> String {
+    let Some(path) = zapret_list_path(name) else {
+        return wrap(json!({ "ok": false, "error": "некорректное имя списка" }));
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(content) => wrap(json!({ "ok": true, "name": name, "content": content })),
+        Err(e) => wrap(json!({ "ok": false, "error": format!("read: {e}") })),
+    }
+}
+
+pub(crate) fn list_save(name: &str, text: &str) -> String {
+    let Some(path) = zapret_list_path(name) else {
+        return wrap(json!({ "ok": false, "error": "некорректное имя списка" }));
+    };
+    if text.len() > MAX_ZAPRET_LIST_BYTES {
+        return wrap(json!({ "ok": false, "error": "слишком большой список" }));
+    }
+    match std::fs::write(&path, text) {
+        Ok(()) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644));
+            }
+            wrap(json!({ "ok": true, "name": name }))
+        }
+        Err(e) => wrap(json!({ "ok": false, "error": format!("write: {e}") })),
+    }
+}
+
 pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -> String {
     match req {
+        ExtendedRequest::Zapret2ListFiles => list_files(),
+        ExtendedRequest::Zapret2ListGet { name } => list_get(&name),
+        ExtendedRequest::Zapret2ListSave { name, text } => list_save(&name, &text),
         ExtendedRequest::Zapret2Status => {
             let v = status_value();
             format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{v}}}")
@@ -214,6 +283,16 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zapret_list_path_rejects_unsafe_names() {
+        assert!(zapret_list_path("zapret_hosts_youtube.txt").is_some());
+        assert!(zapret_list_path("zapret_hosts_user_exclude.txt").is_some());
+        assert!(zapret_list_path("../zapret_hosts_x.txt").is_none());
+        assert!(zapret_list_path("youtube.txt").is_none());
+        assert!(zapret_list_path("/etc/passwd").is_none());
+        assert!(zapret_list_path("zapret_hosts_x.txt/evil").is_none());
+    }
 
     #[test]
     fn state_transitions_are_observable() {

@@ -195,6 +195,17 @@ const methods = {
 	dns_test: {
 		args: { address: '', index: 0 },
 		call: function(req) { return ctl('dns.test', { address: req.args.address, index: req.args.index }); }
+	},
+	zapret2_list_files: {
+		call: function() { return ctl('zapret2.list_files'); }
+	},
+	zapret2_list_get: {
+		args: { name: '' },
+		call: function(req) { return ctl('zapret2.list_get', { name: req.args.name }); }
+	},
+	zapret2_list_save: {
+		args: { name: '', text: '' },
+		call: function(req) { return ctl('zapret2.list_save', { name: req.args.name, text: req.args.text }); }
 	}
 };
 

@@ -294,7 +294,10 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
         ExtendedRequest::WarpProfileCreate => daemon_warp::handle(req, ctx, now),
         ExtendedRequest::Zapret2Status
         | ExtendedRequest::Zapret2Install
-        | ExtendedRequest::Zapret2Remove => daemon_zapret2::handle(req, ctx, now),
+        | ExtendedRequest::Zapret2Remove
+        | ExtendedRequest::Zapret2ListFiles
+        | ExtendedRequest::Zapret2ListGet { .. }
+        | ExtendedRequest::Zapret2ListSave { .. } => daemon_zapret2::handle(req, ctx, now),
         ExtendedRequest::TargetsList => {
             control_ext::render_targets_response(&detect_targets(ctx.scfg))
         }

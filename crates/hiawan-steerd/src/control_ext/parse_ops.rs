@@ -17,12 +17,20 @@ pub fn awg_input(v: &Value) -> Option<(Option<String>, Option<String>)> {
 
 /// Установка/удаление Zapret2 — только фиксированные методы, без параметров
 /// от клиента (защита от произвольных команд).
-pub fn parse_zapret2_request(method: &str) -> Option<ExtendedRequest> {
+pub fn parse_zapret2_request(method: &str, v: &Value) -> Option<ExtendedRequest> {
     match method {
         "zapret2.install" => Some(ExtendedRequest::Zapret2Install),
         "zapret2.remove" => Some(ExtendedRequest::Zapret2Remove),
         "zapret2.status" => Some(ExtendedRequest::Zapret2Status),
         "warp.profile_create" => Some(ExtendedRequest::WarpProfileCreate),
+        "zapret2.list_files" => Some(ExtendedRequest::Zapret2ListFiles),
+        "zapret2.list_get" => Some(ExtendedRequest::Zapret2ListGet {
+            name: v.get("params")?.get("name")?.as_str()?.to_string(),
+        }),
+        "zapret2.list_save" => Some(ExtendedRequest::Zapret2ListSave {
+            name: v.get("params")?.get("name")?.as_str()?.to_string(),
+            text: v.get("params")?.get("text")?.as_str()?.to_string(),
+        }),
         _ => None,
     }
 }

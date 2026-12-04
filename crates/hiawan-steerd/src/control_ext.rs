@@ -119,6 +119,14 @@ pub enum ExtendedRequest {
         index: usize,
         address: Option<String>,
     },
+    Zapret2ListFiles,
+    Zapret2ListGet {
+        name: String,
+    },
+    Zapret2ListSave {
+        name: String,
+        text: String,
+    },
 }
 fn u64_param(v: &Value, key: &str) -> Option<u64> {
     let params = v.get("params")?;
@@ -162,7 +170,7 @@ pub fn spec_param(v: &Value) -> Option<String> {
 /// Разбор толькоExtended-методов. Обычные методы остаются в `control`.
 pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
     let method = v.get("method")?.as_str()?;
-    if let Some(req) = parse_ops::parse_zapret2_request(method) {
+    if let Some(req) = parse_ops::parse_zapret2_request(method, v) {
         return Some(req);
     }
     if let Some(req) = parse_ops::parse_dns_request(method, v) {
@@ -327,7 +335,6 @@ pub fn render_plugin_list_response(plugins: &[PluginStatusView]) -> String {
 pub fn render_operation_response(ok: bool, message: &str) -> String {
     json!({"jsonrpc":"2.0","id":1,"result":{"ok":ok,"message":message}}).to_string()
 }
-
 /// `apply.dryRun`: план не применяется, все поля — из prepared-спеки.
 pub fn render_dry_run_response(
     ok: bool,
@@ -342,13 +349,11 @@ pub fn render_dry_run_response(
     })
     .to_string()
 }
-
 /// События — это те же записи ring-журнала с префиксом `event:`; Network/диск
 /// не используются.
 pub fn render_events_response(events: &[String]) -> String {
     json!({"jsonrpc":"2.0","id":1,"result":{"events":events}}).to_string()
 }
-
 pub fn ring_events(ring: &LogRing, limit: usize) -> Vec<String> {
     ring.get_logs(LogLevel::Debug, limit)
         .into_iter()
@@ -356,7 +361,6 @@ pub fn ring_events(ring: &LogRing, limit: usize) -> Vec<String> {
         .map(|e| e.message)
         .collect()
 }
-
 /// Идентификатор события из текста журнала (для метрик/логов).
 pub fn event_kind(message: &str) -> Option<&'static str> {
     for kind in [
@@ -371,7 +375,6 @@ pub fn event_kind(message: &str) -> Option<&'static str> {
     }
     None
 }
-
 /// Путь файла списка из спеки: только относительный, без `..` (§13 ТЗ).
 pub fn list_path_is_safe(path: &str) -> bool {
     if path.is_empty() {
@@ -391,16 +394,13 @@ pub fn list_path_is_safe(path: &str) -> bool {
         )
     })
 }
-
 pub fn snapshot_path() -> &'static str {
     SNAPSHOT_PATH
 }
-
 /// Оба маркера означают «оставить текущий секрет».
 pub fn is_redacted(s: &str) -> bool {
     s == REDACTED || s == LEGACY_REDACTED
 }
-
 /// Имя снапшота: только безопасные символы, без `..` и разделителей пути.
 pub fn snapshot_name_is_safe(name: &str) -> bool {
     !name.is_empty()
@@ -410,7 +410,6 @@ pub fn snapshot_name_is_safe(name: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
 }
-
 /// Рекурсивно заменяет значения чувствительных ключей маркером.
 fn redact_value(v: &mut Value) {
     match v {
@@ -431,7 +430,6 @@ fn redact_value(v: &mut Value) {
         _ => {}
     }
 }
-
 pub fn redact_spec(text: &str) -> Result<String, String> {
     let mut v: Value = match serde_json::from_str(text) {
         Ok(v) => v,
@@ -443,7 +441,6 @@ pub fn redact_spec(text: &str) -> Result<String, String> {
         Err(e) => Err(format!("render: {e}")),
     }
 }
-
 /// Восстановить секреты из старой спки там, где клиент оставил `<redacted>`.
 fn restore_secrets_in(old: &Value, new: &mut Value) {
     match (old, new) {
@@ -470,7 +467,6 @@ fn restore_secrets_in(old: &Value, new: &mut Value) {
         _ => {}
     }
 }
-
 pub fn restore_secrets(old: &str, new: &str) -> Result<String, String> {
     let ov: Value = serde_json::from_str(old).unwrap_or(Value::Null);
     let mut nv: Value = match serde_json::from_str(new) {
@@ -483,7 +479,6 @@ pub fn restore_secrets(old: &str, new: &str) -> Result<String, String> {
         Err(e) => Err(format!("render: {e}")),
     }
 }
-
 pub fn render_spec_schema_response() -> String {
     json!({
         "jsonrpc":"2.0","id":1,
@@ -491,7 +486,6 @@ pub fn render_spec_schema_response() -> String {
     })
     .to_string()
 }
-
 #[cfg(test)]
 #[path = "control_ext/tests.rs"]
 mod tests;

@@ -19,7 +19,9 @@
 					"plugin_list",
 					"awg_parse_conf",
 					"zapret2_status",
-					"dns_test"
+					"dns_test",
+					"zapret2_list_files",
+					"zapret2_list_get"
 				]
 			}
 		},
@@ -39,7 +41,8 @@
 					"awg_import",
 					"zapret2_install",
 					"zapret2_remove",
-					"warp_profile_create"
+					"warp_profile_create",
+					"zapret2_list_save"
 				]
 			}
 		}
