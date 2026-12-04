@@ -115,6 +115,7 @@ pub(crate) fn handle(req: ExtendedRequest, _ctx: &mut ExtContext<'_>, _now: u64)
         }
         if code != 200 || fs::metadata(RESP_PATH).map(|m| m.len()).unwrap_or(0) == 0 {
             let reason = match code {
+                400 => "сервер отклонил запрос (400) — возможна блокировка IP",
                 404 => "неверный DNS-путь (404)",
                 429 => "лимит запросов сервера (429)",
                 403 => "доступ запрещён (403)",
