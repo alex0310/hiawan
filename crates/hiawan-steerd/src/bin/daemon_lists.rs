@@ -3,6 +3,26 @@
 use super::*;
 use hiawan_steerd::coexistence::{Probe, SystemProbe, ZAPRET2_INIT, ZAPRET_INIT};
 
+/// Путь файла списка из спеки. Для импортированных Zapret2-списков
+/// `domains_file` указывает в /opt/zapret2/ipset — читать/писать надо именно
+/// туда, а не в /etc/hiawan/lists/<name>.txt.
+pub(crate) fn resolve_list_file(scfg: &SupervisorConfig, name: &str) -> String {
+    let text = fs::read_to_string(&scfg.spec_path).unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    let file = v
+        .get("lists")
+        .and_then(|l| l.get(name))
+        .and_then(|e| e.get("domains_file"))
+        .and_then(|s| s.as_str())
+        .unwrap_or("");
+    let allowed = file.starts_with("/etc/hiawan/lists/") || file.starts_with("/opt/zapret2/ipset/");
+    if allowed && !file.contains("..") && !file.is_empty() {
+        file.to_string()
+    } else {
+        hostlist::list_path(name)
+    }
+}
+
 /// Атомарная запись списка доменов: `0644`, tmp + fsync + rename.
 pub(crate) fn write_list_file(path: &str, content: &str) -> io::Result<()> {
     if let Some(parent) = Path::new(path).parent() {

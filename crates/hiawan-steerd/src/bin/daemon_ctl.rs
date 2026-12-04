@@ -267,7 +267,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
             control_ext::render_operation_response(rc == 0, "shutdown requested")
         }
         ExtendedRequest::ListGet { name } => {
-            let path = hostlist::list_path(&name);
+            let path = daemon_lists::resolve_list_file(ctx.scfg, &name);
             match fs::read_to_string(&path) {
                 Ok(text) => control_ext::render_list_get_response(
                     &path,
@@ -362,7 +362,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                 if content.len() > MAX_LIST_BYTES || hostlist::too_many_lines(&content) {
                     return Err("превышение лимита списка (512 КБ / 5000 строк)".into());
                 }
-                let path = hostlist::list_path(&name);
+                let path = daemon_lists::resolve_list_file(ctx.scfg, &name);
                 write_list_file(&path, &content).map_err(|e| format!("list: {e}"))?;
                 let registered = register_list(ctx.scfg, &name, &path)?;
                 if let Some(target) = &target_out {

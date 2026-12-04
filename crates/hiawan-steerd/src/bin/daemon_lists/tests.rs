@@ -98,3 +98,37 @@ fn bind_target_accepts_warp_without_private_profile() {
     assert_eq!(rules.last().unwrap()["name"], "all");
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn resolve_list_file_uses_spec_domains_file() {
+    let dir = std::env::temp_dir().join(format!("hiawan-resolve-list-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("spec.json");
+    fs::write(
+        &path,
+        r#"{"version":2,"lists":{"ext":{"domains_file":"/opt/zapret2/ipset/zapret_hosts_youtube.txt"},"local":{"domains_file":"local.txt"}}}"#,
+    ).unwrap();
+    let scfg = hiawan_steerd::supervisor::SupervisorConfig {
+        spec_path: path.to_string_lossy().into_owned(),
+        ctl_socket: String::new(),
+        dns_socket: String::new(),
+        allow_unsigned_plugins: false,
+        require_manifests: false,
+        require_manifest_signatures: false,
+        require_index_signatures: false,
+        index_path: "/etc/hiawan/index.json".into(),
+        index_sig_path: "/etc/hiawan/index.json.sig".into(),
+        plugin_base_dir: "/usr/libexec/hiawan".into(),
+        isolation: hiawan_steerd::plugin_isolation::IsolationConfig::default(),
+    };
+    assert_eq!(
+        resolve_list_file(&scfg, "ext"),
+        "/opt/zapret2/ipset/zapret_hosts_youtube.txt"
+    );
+    assert_eq!(
+        resolve_list_file(&scfg, "local"),
+        "/etc/hiawan/lists/local.txt"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
