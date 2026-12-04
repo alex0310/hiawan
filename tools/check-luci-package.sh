@@ -9,7 +9,7 @@ UCODE="$ROOT/usr/share/rpcd/ucode/hiawan"
 ACL="$ROOT/usr/share/rpcd/acl.d/luci-app-hiawan.json"
 MENU="$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json"
 VIEW="$ROOT/www/luci-static/resources/view/hiawan/app4.js"
-HOSTLIST="$ROOT/www/luci-static/resources/view/hiawan/hostlist16.js"
+HOSTLIST="$ROOT/www/luci-static/resources/view/hiawan/hostlist18.js"
 PLUGINS="$ROOT/www/luci-static/resources/view/hiawan/plugins28.js"
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
@@ -43,7 +43,7 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["admin/services/hiawan"]["action"]["type"] == "alias"
 assert d["admin/services/hiawan/overview"]["action"]["path"] == "hiawan/app4"
-assert d["admin/services/hiawan/hostlist"]["action"]["path"] == "hiawan/hostlist16"
+assert d["admin/services/hiawan/hostlist"]["action"]["path"] == "hiawan/hostlist18"
 assert d["admin/services/hiawan/plugins"]["action"]["path"] == "hiawan/plugins28"
 PY2
 
