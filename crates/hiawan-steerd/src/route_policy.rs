@@ -2,16 +2,20 @@
 //! Читает файлы списков доменов, но не меняет состояние: результат применяется
 //! в `SteerEngine` только после успешного `apply` спеки.
 
+#[path = "route_policy_domains.rs"]
+mod route_policy_domains;
 use crate::plugins::extract_fptn_configs;
 use crate::rtnetlink::{parse_ipv4, parse_ipv6};
 use hiawan_core::dns_cache::ROUTE_ID_WARP;
 use hiawan_core::model::{OutputKind, Spec};
 use hiawan_core::route_policy::{Cidr, RoutePolicy};
 use hiawan_core::spec::parse_spec;
+pub use route_policy_domains::parse_domains;
+use route_policy_domains::{list_domains, resolve_path};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::string::{String, ToString};
+use std::path::Path;
+use std::string::String;
 use std::vec::Vec;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,7 +113,8 @@ fn build_from_parsed(spec: &Spec, base: &Path) -> BuildResult {
             let path = resolve_path(base, file);
             match fs::read_to_string(&path) {
                 Ok(text) => {
-                    for domain in parse_domains(&text) {
+                    let label = format!("список '{item}'");
+                    for domain in list_domains(&text, &label, &mut warnings) {
                         if desync_mark != 0 && routes.get(&rule.out).copied() == Some(0u8) {
                             desync_domains.push(domain.clone());
                         }
@@ -158,7 +163,8 @@ fn apply_split_tunnel(
             let path = resolve_path(base, &cfg.split_tunnel_domains_file);
             match fs::read_to_string(&path) {
                 Ok(text) => {
-                    let domains = parse_domains(&text);
+                    let label = format!("fptn '{}': split-tunnel", cfg.output_name);
+                    let domains = list_domains(&text, &label, warnings);
                     if domains.is_empty() {
                         warnings.push(format!(
                             "fptn '{}': пустой список доменов {}",
@@ -206,34 +212,36 @@ fn parse_cidr(s: &str) -> Result<Cidr, crate::rtnetlink::RtError> {
     }
 }
 
-fn resolve_path(base: &Path, file: &str) -> PathBuf {
-    let p = Path::new(file);
-    if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        base.join(p)
-    }
-}
-
-/// Строки файла списка: комментарии и пустые строки отбрасываются.
-pub fn parse_domains(text: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.starts_with('#'))
-        .map(ToString::to_string)
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use hiawan_core::dns_cache::IpAddr;
+    use std::path::PathBuf;
 
     fn temp_dir(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("hiawan-route-policy-{name}"));
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn bang_entries_warn_and_are_not_added() {
+        let dir = temp_dir("bang");
+        fs::write(dir.join("list.txt"), "!excluded.com\nyoutube.com\n").unwrap();
+        let spec = r#"{
+          "version":2,"lan":{"devices":["br-lan"]},
+          "lists":{"l":{"domains_file":"list.txt"}},
+          "outputs":{"direct":{"kind":"direct"}},
+          "rules":[{"name":"list-l","to":"l","out":"direct"}]
+        }"#;
+        let built = build_from_text(spec, &dir);
+        assert!(built.warnings.iter().any(|w| w.contains("!excluded.com")));
+        assert_eq!(
+            built.policy.route_id_for("excluded.com"),
+            built.policy.default_route_id()
+        );
+        assert_eq!(built.policy.route_id_for("youtube.com"), 0);
     }
 
     #[test]
