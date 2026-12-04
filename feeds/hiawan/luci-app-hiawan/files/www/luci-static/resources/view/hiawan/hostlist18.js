@@ -258,20 +258,34 @@ var HostListView = view.extend({
 					});
 					ta.value = mergeInto(ta.value, domains, mode.value);
 					updateCounter();
+					if (added > 0) {
+						return Promise.resolve(saveApply()).then(function() {
+							show({
+								ok: true,
+								resolved_url: res.resolved_url,
+								domain_count: domains.length,
+								added: added,
+								duplicates_in_source: dupInSource.length,
+								duplicates_in_file: dupInFile.length,
+								duplicate_examples: dupInFile.concat(dupInSource).slice(0, 10),
+								mode: mode.value,
+								file: targetPath,
+								message: 'добавлено ' + added + ' доменов; дубликатов в файле: ' + dupInFile.length +
+									', в источнике: ' + dupInSource.length
+								});
+						});
+					}
 					show({
-						ok: added > 0,
+						ok: false,
 						resolved_url: res.resolved_url,
 						domain_count: domains.length,
-						added: added,
+						added: 0,
 						duplicates_in_source: dupInSource.length,
 						duplicates_in_file: dupInFile.length,
 						duplicate_examples: dupInFile.concat(dupInSource).slice(0, 10),
 						mode: mode.value,
 						file: targetPath,
-						message: added > 0
-							? 'добавлено ' + added + ' доменов; дубликатов в файле: ' + dupInFile.length +
-								', в источнике: ' + dupInSource.length
-							: 'все домены — дубликаты, файл не изменён'
+						message: 'все домены — дубликаты, файл не изменён'
 					});
 				});
 			});
@@ -487,7 +501,8 @@ var HostListView = view.extend({
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, 'List'), select, button('+ New List', newList), button('Del List', deleteList),
 				E('br'), E('div', { 'class': 'hiawan-card' }, [ counter, ' | rule: ', ruleInfo ]),
-				E('br'), 'Route to: ', targetSelect,
+			E('br'), button('Save & Apply', saveApply),
+			E('br'), 'Route to: ', targetSelect,
 				E('div', { 'class': 'cbi-value-description' }, 'Активный сервер/цель применяется после Save & Apply.')
 			]),
 			E('div', { 'class': 'cbi-section' }, [
