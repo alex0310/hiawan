@@ -3,10 +3,13 @@
 
 #[path = "daemon_ctl.rs"]
 mod daemon_ctl;
+#[path = "daemon_exclude.rs"]
+mod daemon_exclude;
 #[path = "daemon_nft.rs"]
 mod daemon_nft;
 #[path = "daemon_status.rs"]
 mod daemon_status;
+pub(super) use daemon_exclude::ensure_zapret_exclusion;
 pub(super) use daemon_status::{log_warp_error, refresh_warp, status_views, warp_command};
 
 use hiawan_core::logbuf::{LogLevel, LogRing};
@@ -357,6 +360,9 @@ pub fn handle_ctl(ctx: &mut CtlContext<'_>) {
                 })
             }
             Ok(ControlRequest::Apply { spec }) => {
+                if let Err(e) = ensure_zapret_exclusion(scfg) {
+                    log_warn(ring, super::now_ms(), &format!("zapret exclude: {e}"));
+                }
                 let out = apply_spec(
                     supervisor,
                     scfg,

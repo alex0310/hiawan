@@ -291,6 +291,9 @@ pub fn run() -> i32 {
     let mut engine = SteerEngine::new();
     let mut warp = WarpRuntime::default();
     let mut last_rss_check_ms = now_ms();
+    if let Err(e) = daemon_sup::ensure_zapret_exclusion(&scfg) {
+        eprintln!("hiawan-steerd: zapret exclude: {e}");
+    }
     let _ = daemon_sup::apply_spec(
         &mut supervisor,
         &scfg,
