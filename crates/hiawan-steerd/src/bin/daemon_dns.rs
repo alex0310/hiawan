@@ -102,7 +102,7 @@ pub(crate) fn handle(req: ExtendedRequest, _ctx: &mut ExtContext<'_>, _now: u64)
         }
         fs::write(QUERY_PATH, query_bytes()).map_err(|e| format!("query: {e}"))?;
         let cmd = format!(
-            "curl -sS --max-time 10 -o {RESP_PATH} -w '%{{time_total}} %{{http_code}}' -H 'content-type: application/dns-message' --data-binary @{QUERY_PATH} '{address}'"
+            "curl -sS --max-time 10 -A 'hiawan-dns-test/1.0' -o {RESP_PATH} -w '%{{time_total}} %{{http_code}}' -H 'content-type: application/dns-message' --data-binary @{QUERY_PATH} '{address}'"
         );
         let out = Command::new("sh")
             .args(["-c", &cmd])
@@ -114,7 +114,13 @@ pub(crate) fn handle(req: ExtendedRequest, _ctx: &mut ExtContext<'_>, _now: u64)
             return Err("нет ответа (timeout)".into());
         }
         if code != 200 || fs::metadata(RESP_PATH).map(|m| m.len()).unwrap_or(0) == 0 {
-            return Err(format!("HTTP {code}"));
+            let reason = match code {
+                404 => "неверный DNS-путь (404)",
+                429 => "лимит запросов сервера (429)",
+                403 => "доступ запрещён (403)",
+                other => return Err(format!("HTTP {other}")),
+            };
+            return Err(reason.into());
         }
         Ok((rtt, code))
     })();
