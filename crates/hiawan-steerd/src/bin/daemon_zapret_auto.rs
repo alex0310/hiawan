@@ -19,6 +19,10 @@ fn valid_name(s: &str) -> bool {
 
 /// `zapret_hosts_youtube.txt` → `zapret_auto_youtube`.
 pub(crate) fn auto_name(file: &str) -> Option<String> {
+    // user_exclude уже добавляется по умолчанию как `zapret_user_exclude`.
+    if file == "zapret_hosts_user_exclude.txt" {
+        return None;
+    }
     let stem = file.strip_prefix("zapret_hosts_")?.strip_suffix(".txt")?;
     let name = format!("{PREFIX}{stem}");
     valid_name(&name).then_some(name)
@@ -125,8 +129,23 @@ pub(crate) fn import_all(mut spec: Value) -> Result<(Value, Vec<String>, bool), 
         }
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
+    let stale: Vec<String> = spec
+        .get("lists")
+        .and_then(|l| l.as_object())
+        .map(|o| {
+            o.keys()
+                .filter(|k| k.starts_with(PREFIX) && !files.iter().any(|(n, _)| n == *k))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    if !stale.is_empty() {
+        let (s, _) = remove_names(spec, &stale);
+        spec = s;
+    }
+    let stale_changed = !stale.is_empty();
     let obj = spec.as_object_mut().ok_or("spec: не объект")?;
-    let mut changed = ensure_common(obj);
+    let mut changed = ensure_common(obj) || stale_changed;
     let lists = obj
         .entry("lists")
         .or_insert_with(|| json!({}))
@@ -266,10 +285,7 @@ mod tests {
             auto_name("zapret_hosts_youtube.txt").as_deref(),
             Some("zapret_auto_youtube")
         );
-        assert_eq!(
-            auto_name("zapret_hosts_user_exclude.txt").as_deref(),
-            Some("zapret_auto_user_exclude")
-        );
+        assert_eq!(auto_name("zapret_hosts_user_exclude.txt"), None);
         assert_eq!(auto_name("other.txt"), None);
         assert_eq!(auto_name("zapret_ipset_x.txt"), None);
     }
