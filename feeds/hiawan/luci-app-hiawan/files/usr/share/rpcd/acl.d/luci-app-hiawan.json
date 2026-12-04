@@ -21,7 +21,8 @@
 					"zapret2_status",
 					"dns_test",
 					"zapret2_list_files",
-					"zapret2_list_get"
+					"zapret2_list_get",
+					"zapret2_autolists_get"
 				]
 			}
 		},
@@ -42,7 +43,9 @@
 					"zapret2_install",
 					"zapret2_remove",
 					"warp_profile_create",
-					"zapret2_list_save"
+					"zapret2_list_save",
+					"zapret2_autolists_set",
+					"zapret2_autolists_remove"
 				]
 			}
 		}

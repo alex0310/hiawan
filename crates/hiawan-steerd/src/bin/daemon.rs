@@ -294,6 +294,9 @@ pub fn run() -> i32 {
     if let Err(e) = daemon_sup::ensure_zapret_exclusion(&scfg) {
         eprintln!("hiawan-steerd: zapret exclude: {e}");
     }
+    if let Err(e) = daemon_sup::apply_zapret_autolists(&scfg) {
+        eprintln!("hiawan-steerd: zapret auto lists: {e}");
+    }
     let _ = daemon_sup::apply_spec(
         &mut supervisor,
         &scfg,

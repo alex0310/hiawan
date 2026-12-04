@@ -3,13 +3,14 @@
 //!
 //! Здесь только чистый разбор/рендеринг иbounded-данных: файлы, сигналы и
 //! мутация состояния остаются в системной обвязке демона.
+mod events;
 mod parse_ops;
 mod render_lists;
 mod render_ops;
 use crate::catalog::PLUGIN_NAMES;
 use crate::control::PluginStatusView;
+pub use events::*;
 use hiawan_core::hostlist::{self, MAX_LIST_BYTES};
-use hiawan_core::logbuf::{LogLevel, LogRing};
 pub use parse_ops::*;
 pub use render_lists::*;
 pub use render_ops::*;
@@ -126,6 +127,13 @@ pub enum ExtendedRequest {
     Zapret2ListSave {
         name: String,
         text: String,
+    },
+    ZapretAutoGet,
+    ZapretAutoSet {
+        enabled: bool,
+    },
+    ZapretAutoRemove {
+        name: String,
     },
 }
 fn u64_param(v: &Value, key: &str) -> Option<u64> {
@@ -353,27 +361,6 @@ pub fn render_dry_run_response(
 /// не используются.
 pub fn render_events_response(events: &[String]) -> String {
     json!({"jsonrpc":"2.0","id":1,"result":{"events":events}}).to_string()
-}
-pub fn ring_events(ring: &LogRing, limit: usize) -> Vec<String> {
-    ring.get_logs(LogLevel::Debug, limit)
-        .into_iter()
-        .filter(|e| e.message.starts_with(EVENT_PREFIX))
-        .map(|e| e.message)
-        .collect()
-}
-/// Идентификатор события из текста журнала (для метрик/логов).
-pub fn event_kind(message: &str) -> Option<&'static str> {
-    for kind in [
-        "plugin.unavail",
-        "apply.failed",
-        "output.down",
-        "spec.reloaded",
-    ] {
-        if message.starts_with(&format!("{EVENT_PREFIX}{kind}")) {
-            return Some(kind);
-        }
-    }
-    None
 }
 /// Путь файла списка из спеки: только относительный, без `..` (§13 ТЗ).
 pub fn list_path_is_safe(path: &str) -> bool {

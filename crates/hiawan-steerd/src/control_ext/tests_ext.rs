@@ -187,3 +187,21 @@ fn zapret2_list_methods_are_parsed() {
         })
     );
 }
+
+#[test]
+fn zapret_autolists_methods_are_parsed() {
+    assert_eq!(
+        parse(r#"{"method":"zapret2.autolists_get"}"#),
+        Some(ExtendedRequest::ZapretAutoGet)
+    );
+    assert_eq!(
+        parse(r#"{"method":"zapret2.autolists_set","params":{"enabled":true}}"#),
+        Some(ExtendedRequest::ZapretAutoSet { enabled: true })
+    );
+    assert_eq!(
+        parse(r#"{"method":"zapret2.autolists_remove","params":{"name":"zapret_auto_youtube"}}"#),
+        Some(ExtendedRequest::ZapretAutoRemove {
+            name: "zapret_auto_youtube".into()
+        })
+    );
+}

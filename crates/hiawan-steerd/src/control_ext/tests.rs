@@ -1,6 +1,6 @@
 use super::*;
 use hiawan_core::explain;
-use hiawan_core::logbuf::LogLevel;
+use hiawan_core::logbuf::{LogLevel, LogRing};
 use std::collections::BTreeSet;
 
 fn ring_with_events() -> LogRing {

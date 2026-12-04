@@ -23,6 +23,13 @@ pub fn parse_zapret2_request(method: &str, v: &Value) -> Option<ExtendedRequest>
         "zapret2.remove" => Some(ExtendedRequest::Zapret2Remove),
         "zapret2.status" => Some(ExtendedRequest::Zapret2Status),
         "warp.profile_create" => Some(ExtendedRequest::WarpProfileCreate),
+        "zapret2.autolists_get" => Some(ExtendedRequest::ZapretAutoGet),
+        "zapret2.autolists_set" => Some(ExtendedRequest::ZapretAutoSet {
+            enabled: v.get("params")?.get("enabled")?.as_bool()?,
+        }),
+        "zapret2.autolists_remove" => Some(ExtendedRequest::ZapretAutoRemove {
+            name: v.get("params")?.get("name")?.as_str()?.to_string(),
+        }),
         "zapret2.list_files" => Some(ExtendedRequest::Zapret2ListFiles),
         "zapret2.list_get" => Some(ExtendedRequest::Zapret2ListGet {
             name: v.get("params")?.get("name")?.as_str()?.to_string(),

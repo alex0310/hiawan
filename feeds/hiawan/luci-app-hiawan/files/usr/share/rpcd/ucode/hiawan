@@ -206,6 +206,17 @@ const methods = {
 	zapret2_list_save: {
 		args: { name: '', text: '' },
 		call: function(req) { return ctl('zapret2.list_save', { name: req.args.name, text: req.args.text }); }
+	},
+	zapret2_autolists_get: {
+		call: function() { return ctl('zapret2.autolists_get'); }
+	},
+	zapret2_autolists_set: {
+		args: { enabled: false },
+		call: function(req) { return ctl('zapret2.autolists_set', { enabled: !!req.args.enabled }); }
+	},
+	zapret2_autolists_remove: {
+		args: { name: '' },
+		call: function(req) { return ctl('zapret2.autolists_remove', { name: req.args.name }); }
 	}
 };
 

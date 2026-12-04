@@ -9,8 +9,12 @@ mod daemon_exclude;
 mod daemon_nft;
 #[path = "daemon_status.rs"]
 mod daemon_status;
+#[path = "daemon_zapret_auto.rs"]
+mod daemon_zapret_auto;
 pub(super) use daemon_exclude::ensure_zapret_exclusion;
 pub(super) use daemon_status::{log_warp_error, refresh_warp, status_views, warp_command};
+pub(super) use daemon_zapret_auto::apply_if_enabled as apply_zapret_autolists;
+pub(super) use daemon_zapret_auto::handle as handle_zapret_auto;
 
 use hiawan_core::logbuf::{LogLevel, LogRing};
 use hiawan_steerd::coexistence;
