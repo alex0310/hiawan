@@ -266,6 +266,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
             let rc = unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
             control_ext::render_operation_response(rc == 0, "shutdown requested")
         }
+        ExtendedRequest::ListExists { name } => daemon_lists::list_exists(ctx.scfg, &name),
         ExtendedRequest::ListGet { name } => {
             let path = daemon_lists::resolve_list_file(ctx.scfg, &name);
             match fs::read_to_string(&path) {

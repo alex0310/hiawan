@@ -87,6 +87,10 @@ const methods = {
 		args: { name: '' },
 		call: function(req) { return ctl('list.get', { name: req.args.name }); }
 	},
+	list_exists: {
+		args: { name: '' },
+		call: function(req) { return ctl('list.exists', { name: req.args.name }); }
+	},
 	list_save: {
 		args: { name: '', text: '', apply: false, target_out: '' },
 		call: function(req) {

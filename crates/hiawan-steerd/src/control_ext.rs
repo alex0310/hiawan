@@ -88,6 +88,9 @@ pub enum ExtendedRequest {
     ListGet {
         name: String,
     },
+    ListExists {
+        name: String,
+    },
     ListSave {
         name: String,
         content: Option<String>,
@@ -219,6 +222,12 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
         "list.get" => {
             let name = str_param(v, "name")?;
             hostlist::valid_list_name(name).then(|| ExtendedRequest::ListGet {
+                name: name.to_string(),
+            })
+        }
+        "list.exists" => {
+            let name = str_param(v, "name")?;
+            hostlist::valid_list_name(name).then(|| ExtendedRequest::ListExists {
                 name: name.to_string(),
             })
         }

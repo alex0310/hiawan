@@ -205,3 +205,17 @@ fn zapret_autolists_methods_are_parsed() {
         })
     );
 }
+
+#[test]
+fn list_exists_is_parsed_with_valid_name() {
+    assert_eq!(
+        parse(r#"{"method":"list.exists","params":{"name":"youtube"}}"#),
+        Some(ExtendedRequest::ListExists {
+            name: "youtube".into()
+        })
+    );
+    assert_eq!(
+        parse(r#"{"method":"list.exists","params":{"name":"../evil"}}"#),
+        None
+    );
+}

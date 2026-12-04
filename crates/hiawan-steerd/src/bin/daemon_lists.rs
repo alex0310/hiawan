@@ -2,6 +2,19 @@
 
 use super::*;
 use hiawan_steerd::coexistence::{Probe, SystemProbe, ZAPRET2_INIT, ZAPRET_INIT};
+use serde_json::json;
+
+/// Проверка наличия файла списка на роутере (для Import from web).
+pub(crate) fn list_exists(scfg: &SupervisorConfig, name: &str) -> String {
+    let path = resolve_list_file(scfg, name);
+    let exists = Path::new(&path).exists();
+    json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": { "ok": true, "exists": exists, "path": path }
+    })
+    .to_string()
+}
 
 /// Путь файла списка из спеки. Для импортированных Zapret2-списков
 /// `domains_file` указывает в /opt/zapret2/ipset — читать/писать надо именно
