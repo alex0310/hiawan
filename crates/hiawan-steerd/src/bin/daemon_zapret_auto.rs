@@ -9,7 +9,6 @@ use std::fs;
 const FLAG_PATH: &str = "/etc/hiawan/zapret-autolists.enabled";
 const LIST_DIR: &str = "/opt/zapret2/ipset";
 const PREFIX: &str = "zapret_auto_";
-const EXCLUDE_LIST: &str = "zapret_user_exclude";
 
 fn valid_name(s: &str) -> bool {
     !s.is_empty()
@@ -160,12 +159,13 @@ fn remove_names(mut spec: Value, targets: &[String]) -> (Value, bool) {
         rules.retain(|r| {
             let name = r.get("name").and_then(|v| v.as_str()).unwrap_or("");
             let to = r.get("to").and_then(|v| v.as_str()).unwrap_or("");
-            let keep = !name.starts_with("list-zapret_auto_")
-                || targets.iter().any(|t| name == format!("list-{t}"));
-            if !keep {
+            let drop = targets
+                .iter()
+                .any(|t| name == format!("list-{t}") || name == t.as_str() || to == t);
+            if drop {
                 changed = true;
             }
-            keep || to == EXCLUDE_LIST
+            !drop
         });
     }
     (spec, changed)
@@ -291,6 +291,11 @@ mod tests {
             .unwrap()
             .keys()
             .any(|k| k.starts_with(PREFIX)));
+        assert!(!removed["rules"].as_array().unwrap().iter().any(|r| r
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .starts_with("list-zapret_auto_")));
         assert!(changed || names.is_empty());
     }
 }
