@@ -52,6 +52,17 @@ pub fn render_ruleset() -> String {
     rules::render_nftables(&rules::DEFAULT_NFT)
 }
 
+/// Ruleset с маршрутом по умолчанию из спеки: Step 3a отправляет первый
+/// пакет потока в туннель `route_id`, а не всегда в WARP (route 1).
+/// Иначе при `all -> fptn` трафик уходит в WARP, а без его правила — в WAN.
+pub fn render_ruleset_for(route_id: u8) -> String {
+    let cfg = rules::NftConfig {
+        default_route_id: route_id,
+        ..rules::DEFAULT_NFT
+    };
+    rules::render_nftables(&cfg)
+}
+
 #[cfg(test)]
 #[path = "nft_sync/tests.rs"]
 mod tests;

@@ -34,8 +34,9 @@ fn run_nft(args: &[&str], text: &str) -> Result<(), String> {
 }
 
 /// Валидация + атомарная замена таблицы. Ошибка не проглатывается.
-pub(crate) fn apply_ruleset() -> Result<(), String> {
-    let text = hiawan_steerd::nft_sync::render_ruleset();
+/// `route_id` — маршрут по умолчанию из политики спеки (Step 3a).
+pub(crate) fn apply_ruleset(route_id: u8) -> Result<(), String> {
+    let text = hiawan_steerd::nft_sync::render_ruleset_for(route_id);
     run_nft(&["-c", "-f", "-"], &text)?;
     run_nft(&["-f", "-"], &text)
 }

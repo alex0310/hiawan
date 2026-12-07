@@ -66,3 +66,28 @@ fn ruleset_comes_from_single_source() {
     assert!(text.contains("add table inet hiawan"));
     assert!(text.contains("flush table inet hiawan"));
 }
+
+#[test]
+fn ruleset_default_route_follows_spec_policy() {
+    // Step 3a должен вести в туннель спеки, а не всегда в WARP.
+    let fptn = render_ruleset_for(2);
+    assert!(fptn.contains("# Step 3a"), "{fptn}");
+    assert!(
+        fptn.contains("meta mark set meta mark | 0x00020000"),
+        "{fptn}"
+    );
+    let step3a = fptn
+        .split("# Step 3a")
+        .nth(1)
+        .and_then(|rest| rest.lines().nth(1))
+        .unwrap_or("");
+    assert!(!step3a.contains("0x00010000"), "{step3a}");
+    // route_id 0 (direct) не добавляет Step 3a вовсе.
+    let direct = render_ruleset_for(0);
+    assert!(!direct.contains("# Step 3a"), "{direct}");
+    // Без аргумента поведение прежнее (WARP).
+    assert_eq!(
+        render_ruleset(),
+        render_ruleset_for(hiawan_core::dns_cache::ROUTE_ID_WARP)
+    );
+}

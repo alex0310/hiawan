@@ -122,7 +122,7 @@ pub fn apply_spec(
         sup.last_applied_spec = Some(spec_text.clone());
         if let Ok(prepared) = hiawan_steerd::plugins::prepare_spec_text(&spec_text) {
             if hiawan_steerd::nft_sync::needs_update(sup.last_nft_fingerprint, &prepared.plan) {
-                match daemon_nft::apply_ruleset() {
+                match daemon_nft::apply_ruleset(built.policy.default_route_id()) {
                     Ok(()) => {
                         sup.last_nft_fingerprint =
                             Some(hiawan_steerd::nft_sync::fingerprint(&prepared.plan));
