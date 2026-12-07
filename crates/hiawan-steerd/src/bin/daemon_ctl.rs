@@ -2,6 +2,8 @@
 //! сигналы, мутация супервизора. Вся чистая логика — в `control_ext`/`explain`.
 
 mod daemon_dns;
+#[path = "daemon_fptn.rs"]
+mod daemon_fptn;
 mod daemon_lists;
 mod daemon_ops;
 #[path = "daemon_snapshots.rs"]
@@ -229,6 +231,9 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
         ExtendedRequest::WarpProfileCreate | ExtendedRequest::WarpProfileDelete => {
             daemon_warp::handle(req, ctx, now)
         }
+        ExtendedRequest::FptnUp
+        | ExtendedRequest::FptnDown
+        | ExtendedRequest::FptnTokenDelete { .. } => daemon_fptn::handle(req, ctx, now),
         ExtendedRequest::Zapret2Status
         | ExtendedRequest::Zapret2Install
         | ExtendedRequest::Zapret2Remove

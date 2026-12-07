@@ -1,6 +1,6 @@
 //! Разбор параметров AWG-RPC: `conf` по ТЗ, `text`/`spec` для совместимости.
 
-use super::{spec_param, text_param_key, ExtendedRequest, MAX_SPEC_TEXT};
+use super::{spec_param, str_param, text_param_key, ExtendedRequest, MAX_SPEC_TEXT};
 use serde_json::Value;
 
 /// `.conf` принимается в `conf`, `text` или через tmp-файл в `spec`.
@@ -13,6 +13,22 @@ pub fn awg_input(v: &Value) -> Option<(Option<String>, Option<String>)> {
         return None;
     }
     Some((conf, path))
+}
+
+/// FPTN-администрирование из LuCI: фиксированные методы, имя выхода
+/// проверяется как имя списка (без `/` и `..`).
+pub fn parse_fptn_request(method: &str, v: &Value) -> Option<ExtendedRequest> {
+    match method {
+        "fptn.up" => Some(ExtendedRequest::FptnUp),
+        "fptn.down" => Some(ExtendedRequest::FptnDown),
+        "fptn.token_delete" => {
+            let name = str_param(v, "name")?;
+            hiawan_core::hostlist::valid_list_name(name).then(|| ExtendedRequest::FptnTokenDelete {
+                name: name.to_string(),
+            })
+        }
+        _ => None,
+    }
 }
 
 /// Установка/удаление Zapret2 — только фиксированные методы, без параметров

@@ -45,6 +45,9 @@
 					"zapret2_remove",
 					"warp_profile_create",
 					"warp_profile_delete",
+					"fptn_up",
+					"fptn_down",
+					"fptn_token_delete",
 					"zapret2_list_save",
 					"zapret2_autolists_set",
 					"zapret2_autolists_remove"

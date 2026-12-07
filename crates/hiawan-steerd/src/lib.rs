@@ -27,6 +27,8 @@ pub mod dns_setup;
 pub mod entry;
 pub mod error;
 #[cfg(any(test, feature = "std-io"))]
+pub mod fptn_admin;
+#[cfg(any(test, feature = "std-io"))]
 pub mod fptn_rpc;
 #[cfg(any(test, feature = "std-io"))]
 pub mod fptn_runtime;

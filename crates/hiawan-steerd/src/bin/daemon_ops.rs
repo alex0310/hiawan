@@ -28,7 +28,7 @@ pub(crate) fn secret_file_path(base: &Path, name: &str) -> Result<String, String
 }
 
 /// Каталог спеки — база для каталога `secrets`.
-fn spec_base(spec_path: &str) -> &Path {
+pub(crate) fn spec_base(spec_path: &str) -> &Path {
     Path::new(spec_path)
         .parent()
         .unwrap_or_else(|| Path::new("/"))

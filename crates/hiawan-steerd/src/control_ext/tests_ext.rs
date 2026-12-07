@@ -145,6 +145,30 @@ fn warp_profile_create_is_parsed() {
 }
 
 #[test]
+fn fptn_admin_methods_are_parsed() {
+    assert_eq!(
+        parse(r#"{"method":"fptn.up"}"#),
+        Some(ExtendedRequest::FptnUp)
+    );
+    assert_eq!(
+        parse(r#"{"method":"fptn.down"}"#),
+        Some(ExtendedRequest::FptnDown)
+    );
+    assert_eq!(
+        parse(r#"{"method":"fptn.token_delete","params":{"name":"fptn0"}}"#),
+        Some(ExtendedRequest::FptnTokenDelete {
+            name: "fptn0".into()
+        })
+    );
+    // Имя выхода с путём и неизвестный fptn-метод отвергаются.
+    assert_eq!(
+        parse(r#"{"method":"fptn.token_delete","params":{"name":"../x"}}"#),
+        None
+    );
+    assert_eq!(parse(r#"{"method":"fptn.unknown"}"#), None);
+}
+
+#[test]
 fn dns_test_parses_index_only() {
     let v = parse(r#"{"method":"dns.test","params":{"index":2}}"#);
     match v {

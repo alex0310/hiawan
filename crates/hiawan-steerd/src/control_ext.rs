@@ -120,6 +120,11 @@ pub enum ExtendedRequest {
     Zapret2Status,
     WarpProfileCreate,
     WarpProfileDelete,
+    FptnUp,
+    FptnDown,
+    FptnTokenDelete {
+        name: String,
+    },
     DnsTest {
         index: usize,
         address: Option<String>,
@@ -202,6 +207,7 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
                 query: query.to_string(),
             })
         }
+        m if m.starts_with("fptn.") => parse_fptn_request(m, v),
         "plugin.list" => Some(ExtendedRequest::PluginList),
         "plugin.remove" => {
             let name = str_param(v, "name")?;

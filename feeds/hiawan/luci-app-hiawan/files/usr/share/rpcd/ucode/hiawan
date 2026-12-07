@@ -199,6 +199,16 @@ const methods = {
 	warp_profile_delete: {
 		call: function() { return ctl('warp.profile_delete'); }
 	},
+	fptn_up: {
+		call: function() { return ctl('fptn.up'); }
+	},
+	fptn_down: {
+		call: function() { return ctl('fptn.down'); }
+	},
+	fptn_token_delete: {
+		args: { name: 'fptn0' },
+		call: function(req) { return ctl('fptn.token_delete', { name: req.args.name }); }
+	},
 	dns_test: {
 		args: { address: '', index: 0 },
 		call: function(req) { return ctl('dns.test', { address: req.args.address, index: req.args.index }); }
