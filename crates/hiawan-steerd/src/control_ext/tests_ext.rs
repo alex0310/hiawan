@@ -138,6 +138,10 @@ fn warp_profile_create_is_parsed() {
         parse(r#"{"method":"warp.profile_create"}"#),
         Some(ExtendedRequest::WarpProfileCreate)
     );
+    assert_eq!(
+        parse(r#"{"method":"warp.profile_delete"}"#),
+        Some(ExtendedRequest::WarpProfileDelete)
+    );
 }
 
 #[test]

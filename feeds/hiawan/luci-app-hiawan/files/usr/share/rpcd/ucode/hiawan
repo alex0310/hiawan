@@ -196,6 +196,9 @@ const methods = {
 	warp_profile_create: {
 		call: function() { return ctl('warp.profile_create'); }
 	},
+	warp_profile_delete: {
+		call: function() { return ctl('warp.profile_delete'); }
+	},
 	dns_test: {
 		args: { address: '', index: 0 },
 		call: function(req) { return ctl('dns.test', { address: req.args.address, index: req.args.index }); }

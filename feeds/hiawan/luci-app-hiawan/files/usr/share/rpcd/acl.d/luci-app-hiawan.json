@@ -44,6 +44,7 @@
 					"zapret2_install",
 					"zapret2_remove",
 					"warp_profile_create",
+					"warp_profile_delete",
 					"zapret2_list_save",
 					"zapret2_autolists_set",
 					"zapret2_autolists_remove"

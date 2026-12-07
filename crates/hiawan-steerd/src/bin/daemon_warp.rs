@@ -80,6 +80,54 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
                 &format!("профиль создан: {path}; туннель {}", ctx.warp.state),
             )
         }
+        ExtendedRequest::WarpProfileDelete => {
+            let spec_text = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
+            let path = profile_path(&spec_text);
+            // Сначала опускаем туннель: иначе он останется `up` с мёртвым профилем.
+            let _ = super::warp_command(ctx.scfg, ctx.warp, false, now);
+            // Удаляем оба профиля: WARP (для enroll) и MASQUE (рабочий конфиг).
+            let warp_profile = "/etc/hiawan/warp.json";
+            let mut paths = vec![warp_profile.to_string()];
+            if path != warp_profile {
+                paths.push(path);
+            }
+            let mut removed = Vec::new();
+            let mut errors = Vec::new();
+            for p in paths {
+                if Path::new(&p).exists() {
+                    match fs::remove_file(&p) {
+                        Ok(()) => removed.push(p),
+                        Err(e) => errors.push(format!("{p}: {e}")),
+                    }
+                }
+            }
+            // Выключаем masque: иначе следующий apply поднимет туннель без профиля.
+            let mut spec: serde_json::Value = serde_json::from_str(&spec_text).unwrap_or_default();
+            if let Some(m) = spec.get_mut("masque").and_then(|m| m.as_object_mut()) {
+                m.insert("enabled".into(), serde_json::Value::Bool(false));
+                match serde_json::to_string(&spec) {
+                    Ok(text) => {
+                        if let Err(e) = super::write_0600(&ctx.scfg.spec_path, &text) {
+                            errors.push(format!("spec: {e}"));
+                        }
+                    }
+                    Err(e) => errors.push(format!("spec: {e}")),
+                }
+            }
+            if !errors.is_empty() {
+                event(ctx.ring, now, "warp: не удалось удалить профиль");
+                return control_ext::render_operation_response(false, &errors.join("; "));
+            }
+            event(ctx.ring, now, "warp: профиль удалён");
+            control_ext::render_operation_response(
+                true,
+                &if removed.is_empty() {
+                    "профиль не найден".to_string()
+                } else {
+                    format!("профиль удалён: {}", removed.join(", "))
+                },
+            )
+        }
         _ => control_ext::render_operation_response(false, "unsupported warp operation"),
     }
 }

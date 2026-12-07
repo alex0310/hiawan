@@ -119,6 +119,7 @@ pub enum ExtendedRequest {
     Zapret2Remove,
     Zapret2Status,
     WarpProfileCreate,
+    WarpProfileDelete,
     DnsTest {
         index: usize,
         address: Option<String>,
