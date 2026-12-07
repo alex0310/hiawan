@@ -71,6 +71,19 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
                     ),
                 );
             }
+            // Delete выключает masque в spec — включаем его обратно, иначе
+            // warp_command(true) упадёт с «не включён в spec.json».
+            match hiawan_steerd::warp_profile_state::set_masque(&spec_text, true, &path) {
+                Ok(text) => {
+                    if let Err(e) = super::write_0600(&ctx.scfg.spec_path, &text) {
+                        return control_ext::render_operation_response(
+                            false,
+                            &format!("spec: {e}"),
+                        );
+                    }
+                }
+                Err(e) => return control_ext::render_operation_response(false, &e),
+            }
             event(ctx.ring, now, &format!("warp: профиль создан {path}"));
             // Сразу поднимаем туннель, чтобы кнопка Down стала активной без
             // дополнительного apply и не оставалось ошибочное состояние.
@@ -89,7 +102,7 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             let warp_profile = "/etc/hiawan/warp.json";
             let mut paths = vec![warp_profile.to_string()];
             if path != warp_profile {
-                paths.push(path);
+                paths.push(path.clone());
             }
             let mut removed = Vec::new();
             let mut errors = Vec::new();
@@ -102,17 +115,13 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
                 }
             }
             // Выключаем masque: иначе следующий apply поднимет туннель без профиля.
-            let mut spec: serde_json::Value = serde_json::from_str(&spec_text).unwrap_or_default();
-            if let Some(m) = spec.get_mut("masque").and_then(|m| m.as_object_mut()) {
-                m.insert("enabled".into(), serde_json::Value::Bool(false));
-                match serde_json::to_string(&spec) {
-                    Ok(text) => {
-                        if let Err(e) = super::write_0600(&ctx.scfg.spec_path, &text) {
-                            errors.push(format!("spec: {e}"));
-                        }
+            match hiawan_steerd::warp_profile_state::set_masque(&spec_text, false, &path) {
+                Ok(text) => {
+                    if let Err(e) = super::write_0600(&ctx.scfg.spec_path, &text) {
+                        errors.push(format!("spec: {e}"));
                     }
-                    Err(e) => errors.push(format!("spec: {e}")),
                 }
+                Err(e) => errors.push(e),
             }
             if !errors.is_empty() {
                 event(ctx.ring, now, "warp: не удалось удалить профиль");
