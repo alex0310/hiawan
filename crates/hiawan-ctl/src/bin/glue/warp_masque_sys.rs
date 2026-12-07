@@ -146,7 +146,7 @@ fn register(opts: &MasqueOptions<'_>) -> i32 {
         Ok(p) => p,
         Err(e) => return fail(&format!("MASQUE enroll: {e}")),
     };
-    let cfg = masque_route::build_daemon_config(&profile, opts.port.unwrap_or(443));
+    let cfg = masque_route::build_daemon_config(&profile, opts.port.unwrap_or(500));
     let cfg_path = masque_route::daemon_config_path(opts.config);
     if let Err(e) = masque::save_masque_profile(opts.config, &profile) {
         return fail(&e.to_string());

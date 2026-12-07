@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 pub const MASQUE_IFACE: &str = "hiawan-masque0";
 /// MTU туннеля (как в steer, WB_MQ_MTU).
 pub const MASQUE_MTU: u32 = 1280;
-/// SNI и authority (steer/wbmq.c: MQ_SNI, MQ_AUTH).
-pub const MASQUE_SNI: &str = "consumer-masque.cloudflareclient.com";
+/// SNI и authority. `consumer-masque.cloudflareclient.com` не проходил на
+/// части сетей; рабочий SNI подобран warpscout-сканером и проверен probe.
+pub const MASQUE_SNI: &str = "www.apple.com";
 pub const MASQUE_AUTHORITY: &str = "cloudflareaccess.com";
 /// ALPN и протокол CONNECT-IP.
 pub const MASQUE_ALPN: &str = "h3";
@@ -50,7 +51,8 @@ impl Default for MasqueConfig {
         MasqueConfig {
             dev: MASQUE_IFACE.into(),
             host: String::new(),
-            port: 443,
+            // 500 — рабочий порт точки Cloudflare (443 срывается на части сетей).
+            port: 500,
             fwmark: 0,
             client_key_b64: String::new(),
             server_spki_b64: String::new(),
@@ -89,7 +91,7 @@ mod tests {
     fn defaults_match_steer_constants() {
         let c = MasqueConfig::default();
         assert_eq!(c.dev, MASQUE_IFACE);
-        assert_eq!(c.sni, "consumer-masque.cloudflareclient.com");
+        assert_eq!(c.sni, "www.apple.com");
         assert_eq!(c.authority, "cloudflareaccess.com");
         assert_eq!(MASQUE_PORTS.first(), Some(&443));
         assert_eq!(MASQUE_MTU, 1280);
