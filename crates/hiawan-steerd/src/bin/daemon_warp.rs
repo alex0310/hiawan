@@ -88,6 +88,42 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             // Сразу поднимаем туннель, чтобы кнопка Down стала активной без
             // дополнительного apply и не оставалось ошибочное состояние.
             let _ = super::warp_command(ctx.scfg, ctx.warp, true, now);
+            // `up` сообщает только об успехе команды, а не о QUIC-handshake.
+            // Проба отличает рабочий туннель от «up» с нулевыми счётчиками.
+            let probe = format!(
+                "/usr/bin/hiawan-ctl warp masque probe --config {path} --timeout 10 --apply"
+            );
+            let (probe_ok, probe_text) = run(&probe);
+            if !probe_ok {
+                let detail = probe_text
+                    .lines()
+                    .last()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("QUIC-рукопожатие не удалось");
+                // Откат: снимаем PBR и выключаем masque, иначе весь помеченный
+                // трафик уходит в неработающий туннель и интернет пропадает.
+                let _ = super::warp_command(ctx.scfg, ctx.warp, false, now);
+                if let Ok(text) =
+                    hiawan_steerd::warp_profile_state::set_masque(&spec_text, false, &path)
+                {
+                    let _ = super::write_0600(&ctx.scfg.spec_path, &text);
+                }
+                event(
+                    ctx.ring,
+                    now,
+                    "warp: QUIC не установился, fail-open через WAN",
+                );
+                return format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}}",
+                    serde_json::json!({
+                        "ok": true,
+                        "message": format!("профиль создан: {path}, MASQUE не подключился"),
+                        "warning": format!(
+                            "{detail}. PBR снят, интернет идёт через WAN; проверьте UDP/443 и эндпоинт."
+                        )
+                    })
+                );
+            }
             control_ext::render_operation_response(
                 true,
                 &format!("профиль создан: {path}; туннель {}", ctx.warp.state),
