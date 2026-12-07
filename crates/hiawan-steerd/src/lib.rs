@@ -70,6 +70,8 @@ pub mod timer;
 pub mod verifier;
 #[cfg(any(test, feature = "std-io"))]
 pub mod warp_runtime;
+#[cfg(any(test, feature = "std-io"))]
+pub mod zapret_hostlist;
 
 extern crate alloc;
 

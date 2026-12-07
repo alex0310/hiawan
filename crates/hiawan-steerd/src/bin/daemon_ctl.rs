@@ -4,11 +4,15 @@
 mod daemon_dns;
 mod daemon_lists;
 mod daemon_ops;
+#[path = "daemon_snapshots.rs"]
+mod daemon_snapshots;
 mod daemon_warp;
 mod daemon_zapret2;
 use daemon_lists::{
     bind_target, detect_targets, fetch_url, register_list, unregister_list, write_list_file,
 };
+pub(crate) use daemon_snapshots::snapshot_before_apply;
+use daemon_snapshots::{restore_named, restore_snapshot, snapshot_entries, write_named_snapshot};
 
 use super::{
     apply_spec, log_info, log_warp_error, metrics_body, refresh_warp, status_views, warp_command,
@@ -22,6 +26,7 @@ use hiawan_steerd::control_ext::{
 };
 use hiawan_steerd::supervisor::{PluginSupervisor, SupervisorConfig};
 use hiawan_steerd::warp_runtime::WarpRuntime;
+use hiawan_steerd::zapret_hostlist;
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -56,80 +61,6 @@ pub(crate) fn write_0600(path: &str, text: &str) -> io::Result<()> {
         f.sync_all()?; // fsync до rename: спка не потеряется при обрыве питания
     }
     fs::rename(&tmp, path)
-}
-
-/// Имя постоянной точки отката: монотонное по времени.
-fn new_snapshot_name() -> String {
-    let ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
-    format!("snapshot-{ms}.json")
-}
-
-fn snapshot_entries() -> Result<Vec<String>, String> {
-    let rd = fs::read_dir(SNAPSHOT_DIR).map_err(|e| format!("snapshots: {e}"))?;
-    let mut names = Vec::new();
-    for entry in rd.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if snapshot_name_is_safe(&name) {
-            names.push(name);
-        }
-    }
-    names.sort();
-    Ok(names)
-}
-
-/// Сохранить постоянный снимок и ограничить их число (§13: диск роутера).
-fn write_named_snapshot(text: &str) -> Result<String, String> {
-    fs::create_dir_all(SNAPSHOT_DIR).map_err(|e| format!("snapshots: {e}"))?;
-    fs::set_permissions(SNAPSHOT_DIR, fs::Permissions::from_mode(0o700))
-        .map_err(|e| format!("snapshots: chmod: {e}"))?;
-    // Повторный снимок того же содержимого не создаём (apply делает snapshot
-    // и сам, и через вызов spec.apply — иначе копии размножаются).
-    if let Ok(names) = snapshot_entries() {
-        if let Some(last) = names.last() {
-            if fs::read_to_string(format!("{SNAPSHOT_DIR}/{last}")).unwrap_or_default() == text {
-                return Ok(last.clone());
-            }
-        }
-    }
-    let name = new_snapshot_name();
-    write_0600(&format!("{SNAPSHOT_DIR}/{name}"), text).map_err(|e| format!("snapshots: {e}"))?;
-    let mut names = snapshot_entries()?;
-    while names.len() > MAX_SNAPSHOTS {
-        let oldest = names.remove(0);
-        let _ = fs::remove_file(format!("{SNAPSHOT_DIR}/{oldest}"));
-    }
-    Ok(name)
-}
-
-fn restore_named(spec_path: &str, name: &str) -> Result<(), String> {
-    if !snapshot_name_is_safe(name) {
-        return Err("некорректное имя снимка".into());
-    }
-    let text = fs::read_to_string(format!("{SNAPSHOT_DIR}/{name}"))
-        .map_err(|e| format!("снимок {name}: {e}"))?;
-    write_0600(spec_path, &text).map_err(|e| format!("запись спки: {e}"))
-}
-
-/// Перед каждым apply сохраняем **последнюю применённую** спеку (из памяти
-/// супервизора, а не из уже изменённого файла) — основа для rollback.
-pub(crate) fn snapshot_before_apply(last_applied: &str) {
-    let old = fs::read_to_string(SNAPSHOT_PATH).unwrap_or_default();
-    if old != last_applied {
-        let _ = write_0600(SNAPSHOT_PATH, last_applied);
-    }
-    let _ = write_named_snapshot(last_applied);
-}
-
-fn restore_snapshot(spec_path: &str) -> Result<(), String> {
-    let text = fs::read_to_string(SNAPSHOT_PATH).map_err(|e| format!("снимок: {e}"))?;
-    let current = fs::read_to_string(spec_path).unwrap_or_default();
-    if current != text {
-        write_0600(spec_path, &text).map_err(|e| format!("запись спки: {e}"))?;
-    }
-    Ok(())
 }
 
 fn event(ring: &mut LogRing, now: u64, text: &str) {
@@ -314,6 +245,12 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                 // Сначала spec: если валидация не пройдёт, файл останется на месте.
                 let removed = unregister_list(ctx.scfg, &name)?;
                 let file_removed = fs::remove_file(&file).is_ok();
+                // Файл Zapret2, созданный hiawan, убираем вместе со списком.
+                let _ = zapret_hostlist::remove_hostlist_at(
+                    Path::new(zapret_hostlist::ZAPRET_LIST_DIR),
+                    Path::new(zapret_hostlist::MANIFEST_PATH),
+                    &name,
+                );
                 let out = apply_spec(
                     ctx.supervisor,
                     ctx.scfg,
@@ -366,8 +303,35 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                 let path = daemon_lists::resolve_list_file(ctx.scfg, &name);
                 write_list_file(&path, &content).map_err(|e| format!("list: {e}"))?;
                 let registered = register_list(ctx.scfg, &name, &path)?;
+                // Список для Zapret2 должен лежать и в его каталоге: Zapret2
+                // читает только /opt/zapret2/ipset и не знает про /etc/hiawan.
+                let mut warning: Option<String> = None;
                 if let Some(target) = &target_out {
                     bind_target(ctx.scfg, &name, target)?;
+                    if target == "zapret2" {
+                        if !zapret_hostlist::is_zapret_native(&path) {
+                            let file = zapret_hostlist::write_hostlist_at(
+                                Path::new(zapret_hostlist::ZAPRET_LIST_DIR),
+                                Path::new(zapret_hostlist::MANIFEST_PATH),
+                                &name,
+                                &content,
+                            )
+                            .map_err(|e| format!("zapret2: {e}"))?;
+                            warning = Some(format!(
+                                "Файл {} создан, но Zapret2 его пока не читает: добавьте \
+                                 список в Zapret2 → Lists, включите его в стратегию и нажмите \
+                                 Reload Lists (или перезапустите zapret2).",
+                                file.display()
+                            ));
+                        }
+                    } else {
+                        // Цель сменилась — сгенерированный файл больше не нужен.
+                        let _ = zapret_hostlist::remove_hostlist_at(
+                            Path::new(zapret_hostlist::ZAPRET_LIST_DIR),
+                            Path::new(zapret_hostlist::MANIFEST_PATH),
+                            &name,
+                        );
+                    }
                 }
                 let mut generation = ctx.supervisor.generation;
                 if apply {
@@ -389,7 +353,8 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
                 Ok(serde_json::json!({
                     "ok": true, "name": name, "path": path,
                     "registered": registered, "generation": generation,
-                    "domain_count": hostlist::domain_count(&content)
+                    "domain_count": hostlist::domain_count(&content),
+                    "warning": warning
                 }))
             })();
             match result {

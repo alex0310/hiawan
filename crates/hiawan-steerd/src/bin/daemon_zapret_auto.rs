@@ -3,8 +3,11 @@
 
 use super::*;
 use hiawan_steerd::control_ext::ExtendedRequest;
+use hiawan_steerd::zapret_hostlist;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::fs;
+use std::path::Path;
 
 const FLAG_PATH: &str = "/etc/hiawan/zapret-autolists.enabled";
 const LIST_DIR: &str = "/opt/zapret2/ipset";
@@ -118,27 +121,41 @@ fn insert_rule(spec: &mut Value, name: &str, list: &str) {
 pub(crate) fn import_all(mut spec: Value) -> Result<(Value, Vec<String>, bool), String> {
     let mut names = Vec::new();
     let mut files = Vec::new();
+    // Файлы, созданные hiawan для своих списков: импортировать их как
+    // пользовательские (`zapret_auto_*`) нельзя — получился бы дубль.
+    let owned = zapret_hostlist::manifest_filenames(Path::new(zapret_hostlist::MANIFEST_PATH));
+    // Все файлы, которые автоимпорт вообще распознаёт: по ним считаем, что
+    // ключ в spec устарел (файл исчез), а что — просто не импортируется.
+    let mut present = BTreeSet::new();
     if let Ok(rd) = fs::read_dir(LIST_DIR) {
         for entry in rd.flatten() {
             let file = entry.file_name().to_string_lossy().into_owned();
+            if !entry.path().is_file() {
+                continue;
+            }
+            if auto_name(&file).is_some() {
+                present.insert(file.clone());
+            }
+            if owned.contains(&file) {
+                continue;
+            }
             if let Some(name) = auto_name(&file) {
-                if entry.path().is_file() {
-                    files.push((name, entry.path()));
-                }
+                files.push((name, entry.path()));
             }
         }
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
-    let stale: Vec<String> = spec
+    let keys: Vec<&str> = spec
         .get("lists")
         .and_then(|l| l.as_object())
         .map(|o| {
             o.keys()
-                .filter(|k| k.starts_with(PREFIX) && !files.iter().any(|(n, _)| n == *k))
-                .cloned()
+                .filter(|k| k.starts_with(PREFIX))
+                .map(String::as_str)
                 .collect()
         })
         .unwrap_or_default();
+    let stale = zapret_hostlist::stale_auto_keys(keys, &present);
     if !stale.is_empty() {
         let (s, _) = remove_names(spec, &stale);
         spec = s;
