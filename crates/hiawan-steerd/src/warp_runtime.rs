@@ -90,9 +90,11 @@ impl WarpRuntime {
                 .iter()
                 .map(|s| (*s).to_string())
                 .collect();
-            if up {
-                args.push("--apply".to_string());
-            }
+            // `--apply` нужен и для down: без него hiawan-ctl только печатает
+            // команды очистки, оставляя ip rule/таблицу 101 и процесс masque.
+            // После удаления профиля такой «висячий» PBR отправляет трафик
+            // в мёртвый туннель — интернет пропадает.
+            args.push("--apply".to_string());
             args
         } else {
             ["warp", action, "--profile", &self.config, "--apply"]
@@ -144,9 +146,17 @@ mod tests {
                 "--apply"
             ]
         );
+        // down тоже выполняется: иначе остаются ip rule 101 и masque-процесс.
         assert_eq!(
             r.command_args(false),
-            vec!["warp", "masque", "down", "--config", "/run/hiawan/mq.json"]
+            vec![
+                "warp",
+                "masque",
+                "down",
+                "--config",
+                "/run/hiawan/mq.json",
+                "--apply"
+            ]
         );
     }
 
