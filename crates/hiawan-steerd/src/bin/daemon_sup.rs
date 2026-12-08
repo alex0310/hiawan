@@ -186,6 +186,7 @@ pub fn apply_spec(
             let _ = ring.push(LogLevel::Info, now_ms, b"event:spec.reloaded: applied");
             log_info(ring, now_ms, &format!("apply: {}", out.message));
         }
+        super::daemon_dns_switch::sync(sup, ring, now_ms);
     }
     out
 }
@@ -227,6 +228,7 @@ pub fn handle_tick(
         sup.check_total_budget(&mut sink);
         *last_rss_check_ms = now_ms;
     }
+    super::daemon_dns_switch::sync(sup, ring, now_ms);
 }
 
 /// Вычислить задержку до следующего пробуждения таймера (мс).

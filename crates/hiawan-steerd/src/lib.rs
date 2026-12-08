@@ -24,6 +24,8 @@ pub mod control_ext;
 pub mod dns_ipc;
 #[cfg(any(test, feature = "std-io"))]
 pub mod dns_setup;
+#[cfg(any(test, feature = "std-io"))]
+pub mod dns_switch;
 pub mod entry;
 pub mod error;
 #[cfg(any(test, feature = "std-io"))]

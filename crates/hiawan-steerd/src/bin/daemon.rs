@@ -3,6 +3,8 @@
 //! плагинов. Ни одного бизнес-решения: события идут в `hiawan_core::engine`,
 //! ответы — из `control`/`metrics`, логи — в `LogRing`.
 
+#[path = "daemon_dns_switch.rs"]
+mod daemon_dns_switch;
 #[path = "daemon_events.rs"]
 mod daemon_events;
 #[path = "daemon_sup.rs"]
