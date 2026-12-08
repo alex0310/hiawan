@@ -63,6 +63,15 @@ pub fn render_ruleset_for(route_id: u8) -> String {
     rules::render_nftables(&cfg)
 }
 
+/// Ruleset с пер-маршрутными nft-наборами DNS fast-path.
+pub fn render_ruleset_for_routes(route_ids: &[u8]) -> String {
+    let cfg = rules::NftConfig {
+        default_route_id: route_ids.first().copied().unwrap_or(0),
+        ..rules::DEFAULT_NFT
+    };
+    rules::render_nftables_with_route_sets(&cfg, route_ids)
+}
+
 #[cfg(test)]
 #[path = "nft_sync/tests.rs"]
 mod tests;

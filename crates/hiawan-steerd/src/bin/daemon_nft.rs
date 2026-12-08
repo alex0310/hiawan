@@ -2,6 +2,7 @@
 //! Перед применением обязательна валидация `nft -c -f -` (dry-run).
 //! Модуль живёт только в нетестовом бинаре; чистая логика — в `nft_sync`.
 
+use super::log_info;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -34,9 +35,19 @@ fn run_nft(args: &[&str], text: &str) -> Result<(), String> {
 }
 
 /// Валидация + атомарная замена таблицы. Ошибка не проглатывается.
-/// `route_id` — маршрут по умолчанию из политики спеки (Step 3a).
-pub(crate) fn apply_ruleset(route_id: u8) -> Result<(), String> {
-    let text = hiawan_steerd::nft_sync::render_ruleset_for(route_id);
+/// `route_ids` — все маршруты из политики спеки (наборы DNS fast-path и Step 3a).
+pub(crate) fn apply_ruleset(
+    route_ids: &[u8],
+    domain_count: usize,
+    ring: &mut hiawan_core::logbuf::LogRing,
+    now_ms: u64,
+) -> Result<(), String> {
+    log_info(
+        ring,
+        now_ms,
+        &format!("nftset: доменов={domain_count} route_ids={route_ids:?}"),
+    );
+    let text = hiawan_steerd::nft_sync::render_ruleset_for_routes(route_ids);
     run_nft(&["-c", "-f", "-"], &text)?;
     run_nft(&["-f", "-"], &text)
 }

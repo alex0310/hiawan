@@ -23,6 +23,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::Path;
+use std::process::Command;
 
 const DEFAULT_CONFIG: &str = "/etc/config/hiawan";
 const MAX_EVENTS: usize = 32;
@@ -352,6 +353,21 @@ pub fn run() -> i32 {
                 match dns.poll_once() {
                     Ok(records) => {
                         for rec in records {
+                            let route_id = engine.route_hint(&rec.domain).route_id;
+                            for ip in &rec.ips {
+                                let (v6, text) = hiawan_steerd::nftsets::ip_text(ip);
+                                if let Some(args) =
+                                    hiawan_steerd::nftsets::element_args(v6, route_id, &text)
+                                {
+                                    if let Err(e) = Command::new("nft").args(&args).output() {
+                                        log(
+                                            &mut ring,
+                                            LogLevel::Warn,
+                                            &format!("nftset {text}: {e}"),
+                                        );
+                                    }
+                                }
+                            }
                             let _ = engine.handle(EngineEvent::DnsResolved {
                                 domain: &rec.domain,
                                 ips: &rec.ips,

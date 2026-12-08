@@ -353,6 +353,57 @@ pub fn render_nft_sets() -> String {
     .join("\n")
 }
 
+/// Имя набора для конкретного route_id: несколько маршрутов требуют
+/// отдельных set, иначе один адрес из CDN перезаписывает чужой маршрут.
+pub fn set_name(v6: bool, route_id: u8) -> String {
+    format!("{}_{}", if v6 { NFT_SET_V6 } else { NFT_SET_V4 }, route_id)
+}
+
+/// Наборы с таймаутом для всех используемых route_id (v4 + v6).
+pub fn render_nft_sets_for(route_ids: &[u8]) -> String {
+    let mut ids: Vec<u8> = route_ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut out = Vec::new();
+    for id in ids {
+        for v6 in [false, true] {
+            let kind = if v6 { "ipv6_addr" } else { "ipv4_addr" };
+            out.push(format!("    set {} {{", set_name(v6, id)));
+            out.push(format!("        type {kind}"));
+            out.push("        flags timeout".to_string());
+            out.push("        timeout 300s".to_string());
+            out.push("    }".to_string());
+        }
+    }
+    out.join("\n")
+}
+
+/// Fast-path с пер-маршрутными наборами: каждый домен кладёт свой IP в set
+/// со своим route_id, поэтому общие CDN-адреса не перетирают маршруты.
+pub fn render_nftables_with_route_sets(config: &NftConfig, route_ids: &[u8]) -> String {
+    let base = render_nftables(config);
+    let table_line = format!("table inet {} {{\n", config.table);
+    let sets = format!("{}\n", render_nft_sets_for(route_ids));
+    let out = base.replacen(&table_line, &format!("{}{}", table_line, sets), 1);
+    let step2 = format!(
+        "        ct mark & {} == 0 {}",
+        hex(mark::HIAWAN_BYPASS_BIT),
+        config.classify.render()
+    );
+    let mut fast_path = alloc::vec![
+        "        # Step 0 - DNS fast-path (nftset): mark + Bypass, no userspace".to_string(),
+    ];
+    let mut ids: Vec<u8> = route_ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        fast_path.push(set_rule("ip", &set_name(false, id), id));
+        fast_path.push(set_rule("ip6", &set_name(true, id), id));
+    }
+    fast_path.push(String::new());
+    out.replace(&step2, &format!("{}\n{}", fast_path.join("\n"), step2))
+}
+
 /// Маска, сохраняемая при записи вердикта из nft set: младшие 16 бит OpenWrt
 /// плюс уже выставленный DPI Tag. Drop/старый route/Bypass пересобираются.
 pub fn ctmark_keep_mask() -> u32 {

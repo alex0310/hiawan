@@ -91,3 +91,17 @@ fn ruleset_default_route_follows_spec_policy() {
         render_ruleset_for(hiawan_core::dns_cache::ROUTE_ID_WARP)
     );
 }
+
+#[test]
+fn ruleset_has_per_route_nft_sets() {
+    let text = super::render_ruleset_for_routes(&[0, 2]);
+    assert!(text.contains("set hiawan_v4_0 {"), "{text}");
+    assert!(text.contains("set hiawan_v6_2 {"), "{text}");
+    assert!(text.contains("ip daddr @hiawan_v4_2"), "{text}");
+    assert!(text.contains("0x00020000"), "{text}");
+    assert!(text.contains("timeout 300s"), "{text}");
+    assert!(!text.contains("set hiawan_v4 {"), "{text}");
+    // Пустой список маршрутов не создаёт наборов.
+    let none = super::render_ruleset_for_routes(&[]);
+    assert!(!none.contains("hiawan_v4_"), "{none}");
+}

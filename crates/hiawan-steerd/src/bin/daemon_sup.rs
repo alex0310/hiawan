@@ -122,7 +122,17 @@ pub fn apply_spec(
         sup.last_applied_spec = Some(spec_text.clone());
         if let Ok(prepared) = hiawan_steerd::plugins::prepare_spec_text(&spec_text) {
             if hiawan_steerd::nft_sync::needs_update(sup.last_nft_fingerprint, &prepared.plan) {
-                match daemon_nft::apply_ruleset(built.policy.default_route_id()) {
+                let mut route_ids: Vec<u8> =
+                    built.policy.domains().iter().map(|(_, id)| *id).collect();
+                route_ids.push(built.policy.default_route_id());
+                route_ids.sort_unstable();
+                route_ids.dedup();
+                match daemon_nft::apply_ruleset(
+                    &route_ids,
+                    built.policy.domains().len(),
+                    ring,
+                    now_ms,
+                ) {
                     Ok(()) => {
                         sup.last_nft_fingerprint =
                             Some(hiawan_steerd::nft_sync::fingerprint(&prepared.plan));

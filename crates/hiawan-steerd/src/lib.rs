@@ -44,6 +44,8 @@ pub mod metrics_view;
 pub mod minisig;
 pub mod nft_sync;
 #[cfg(any(test, feature = "std-io"))]
+pub mod nftsets;
+#[cfg(any(test, feature = "std-io"))]
 pub mod oneshot;
 #[cfg(any(test, feature = "std-io"))]
 pub mod peercred;
