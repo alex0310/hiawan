@@ -98,10 +98,15 @@ static struct nf_conn *hiawan_find_ct(u32 ct_id, u8 family,
     }
     nf_ct_invert_tuple(&reply, &tuple);
     h = nf_conntrack_find_get(&init_net, &nf_ct_zone_dflt, &tuple);
-    if (!h)
+    if (!h) {
+        pr_warn_ratelimited("hiawan: ct %u не найден по 5-tuple (fam=%u proto=%u sport=%u dport=%u)\n",
+                            ct_id, family, proto, ntohs(sport), ntohs(dport));
         return NULL;
+    }
     ct = nf_ct_tuplehash_to_ctrack(h);
     if (nf_ct_get_id(ct) != ct_id) {
+        pr_warn_ratelimited("hiawan: ct id не совпал: запрошен %u, найден %u\n",
+                            ct_id, nf_ct_get_id(ct));
         nf_ct_put(ct);
         return NULL;
     }
@@ -168,6 +173,8 @@ static int hiawan_cmd_set_verdict(struct sk_buff *skb, struct genl_info *info)
         | (((u32)tag << HIAWAN_TAG_SHIFT) & HIAWAN_TAG_MASK)
         | ((flags & HIAWAN_VERDICT_BYPASS) ? HIAWAN_BYPASS_BIT : 0)
         | ((flags & HIAWAN_VERDICT_DROP) ? HIAWAN_DROP_BIT : 0);
+    pr_info_ratelimited("hiawan: verdict ct=%u route=%u tag=%u flags=%u old=%08x new=%08x\n",
+                        ct_id, route, tag, flags, old, new);
     WRITE_ONCE(ct->mark, new);
     nf_conntrack_event_cache(IPCT_MARK, ct);
     nf_ct_put(ct);
