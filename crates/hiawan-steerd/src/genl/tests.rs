@@ -180,6 +180,8 @@ fn genl_client_send_recv_paths_over_socketpair() {
         fd: fds[0],
         family_id: Some(31),
         seq: 1,
+        pending: Vec::new(),
+        errors: Vec::new(),
     };
     assert!(c.register().is_ok());
     let v = VerdictMsg::new(1, 2, 3, true, false);
@@ -201,6 +203,129 @@ fn genl_client_send_recv_paths_over_socketpair() {
     let events = c.poll_once().unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].ct_id, 77);
+    unsafe {
+        libc::close(fds[0]);
+        libc::close(fds[1]);
+    }
+}
+
+#[test]
+fn nl_error_carries_kernel_errno_and_seq() {
+    let mut frame = new_message(NLMSG_ERROR, 0, 17);
+    frame.extend_from_slice(&(-2i32).to_le_bytes()); // -ENOENT
+                                                     // nlmsgerr содержит также нулевой заголовок исходного запроса.
+    frame.extend_from_slice(&[0u8; NLMSG_HDR_LEN]);
+    finish_message(&mut frame, 17);
+    assert_eq!(parse_nl_error(&frame), Some((17, -2)));
+    let mut ack = new_message(NLMSG_ERROR, 0, 18);
+    ack.extend_from_slice(&0i32.to_le_bytes());
+    ack.extend_from_slice(&[0u8; NLMSG_HDR_LEN]);
+    finish_message(&mut ack, 18);
+    assert_eq!(parse_nl_error(&ack), Some((18, 0)));
+    let mut event = new_message(42, 0, 1);
+    event.push(HIAWAN_CMD_PACKET_EVENT);
+    assert_eq!(parse_nl_error(&event), None);
+    assert_eq!(parse_nl_error(&[0u8; 4]), None);
+}
+
+#[test]
+fn read_replies_reports_kernel_errno_and_keeps_events() {
+    let mut fds = [0i32; 2];
+    assert_eq!(
+        unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_DGRAM, 0, fds.as_mut_ptr()) },
+        0
+    );
+    let mut err = new_message(NLMSG_ERROR, 0, 7);
+    err.extend_from_slice(&(-2i32).to_le_bytes()); // -ENOENT
+    err.extend_from_slice(&[0u8; NLMSG_HDR_LEN]);
+    finish_message(&mut err, 7);
+    assert_eq!(
+        unsafe { libc::send(fds[1], err.as_ptr().cast(), err.len(), 0) },
+        err.len() as isize
+    );
+    let mut pending = Vec::new();
+    assert_eq!(
+        super::genl_parse::read_replies(fds[0], 7, &mut pending),
+        Some(-2)
+    );
+
+    let mut event = new_message(42, 0, 9);
+    event.push(HIAWAN_CMD_PACKET_EVENT);
+    event.push(HIAWAN_GENL_VERSION);
+    event.extend_from_slice(&[0u8; 2]);
+    event.extend_from_slice(&attr_bytes(HIAWAN_ATTR_CT_ID, &77u32.to_le_bytes()));
+    finish_message(&mut event, 9);
+    assert_eq!(
+        unsafe { libc::send(fds[1], event.as_ptr().cast(), event.len(), 0) },
+        event.len() as isize
+    );
+    assert_eq!(
+        super::genl_parse::read_replies(fds[0], 8, &mut pending),
+        None
+    );
+    assert_eq!(pending.len(), 1);
+    unsafe {
+        libc::close(fds[0]);
+        libc::close(fds[1]);
+    }
+}
+
+#[test]
+fn set_verdict_surfaces_kernel_error() {
+    let mut fds = [0i32; 2];
+    assert_eq!(
+        unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_DGRAM, 0, fds.as_mut_ptr()) },
+        0
+    );
+    let mut c = GenlClient {
+        fd: fds[0],
+        family_id: Some(31),
+        seq: 1,
+        pending: Vec::new(),
+        errors: Vec::new(),
+    };
+    // Первый SET_VERDICT использует seq=1; ядро отвечает -ENOENT.
+    let mut err = new_message(NLMSG_ERROR, 0, 1);
+    err.extend_from_slice(&(-2i32).to_le_bytes());
+    err.extend_from_slice(&[0u8; NLMSG_HDR_LEN]);
+    finish_message(&mut err, 1);
+    assert_eq!(
+        unsafe { libc::send(fds[1], err.as_ptr().cast(), err.len(), 0) },
+        err.len() as isize
+    );
+    let v = VerdictMsg::new(1, 2, 3, true, false);
+    assert_eq!(c.set_verdict(&v), Err(GenlError::Kernel(-2)));
+    unsafe {
+        libc::close(fds[0]);
+        libc::close(fds[1]);
+    }
+}
+
+#[test]
+fn poll_once_collects_late_kernel_errors() {
+    let mut fds = [0i32; 2];
+    assert_eq!(
+        unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_DGRAM, 0, fds.as_mut_ptr()) },
+        0
+    );
+    let mut c = GenlClient {
+        fd: fds[0],
+        family_id: Some(31),
+        seq: 1,
+        pending: Vec::new(),
+        errors: Vec::new(),
+    };
+    let mut err = new_message(NLMSG_ERROR, 0, 3);
+    err.extend_from_slice(&(-2i32).to_le_bytes());
+    err.extend_from_slice(&[0u8; NLMSG_HDR_LEN]);
+    finish_message(&mut err, 3);
+    assert_eq!(
+        unsafe { libc::send(fds[1], err.as_ptr().cast(), err.len(), 0) },
+        err.len() as isize
+    );
+    assert!(c.poll_once().unwrap().is_empty());
+    assert_eq!(c.take_errors(), vec![-2]);
+    assert!(c.take_errors().is_empty());
     unsafe {
         libc::close(fds[0]);
         libc::close(fds[1]);

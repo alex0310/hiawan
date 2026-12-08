@@ -334,6 +334,13 @@ pub fn run() -> i32 {
                 if let Some(ref mut genl) = genl_opt {
                     match genl.poll_once() {
                         Ok(packets) => {
+                            for errno in genl.take_errors() {
+                                log(
+                                    &mut ring,
+                                    LogLevel::Warn,
+                                    &format!("genl: ошибка ядра {errno}"),
+                                );
+                            }
                             for event in &packets {
                                 daemon_events::feed_packet(&mut engine, genl, event, &mut ring);
                             }
