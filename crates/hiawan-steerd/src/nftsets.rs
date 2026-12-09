@@ -52,6 +52,25 @@ pub fn direct_element_args(v6: bool, ip: &str) -> Option<Vec<String>> {
     )
 }
 
+/// Убрать временное исключение, если прямой доступ тоже не работает.
+pub fn delete_direct_element_args(v6: bool, ip: &str) -> Option<Vec<String>> {
+    let parsed = parse_ip(ip)?;
+    if matches!(parsed, IpAddr::V6(_)) != v6 {
+        return None;
+    }
+    let set = if v6 {
+        "hiawan_direct_v6"
+    } else {
+        "hiawan_direct_v4"
+    };
+    Some(
+        ["delete", "element", "inet", "hiawan", set, "{", ip, "}"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,4 +144,12 @@ fn direct_element_is_validated() {
     assert_eq!(cmd[4], "hiawan_direct_v4");
     assert_eq!(cmd[6], "46.62.197.208");
     assert!(direct_element_args(true, "46.62.197.208").is_none());
+}
+
+#[test]
+fn direct_element_can_be_deleted() {
+    let cmd = delete_direct_element_args(false, "46.62.197.208").unwrap();
+    assert_eq!(cmd[0], "delete");
+    assert_eq!(cmd[4], "hiawan_direct_v4");
+    assert_eq!(delete_direct_element_args(false, "bad"), None);
 }

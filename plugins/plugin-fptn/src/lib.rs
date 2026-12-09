@@ -3,6 +3,7 @@
 pub mod api;
 pub mod backend;
 pub mod check;
+pub mod check_network;
 pub mod config;
 pub mod ctrl;
 pub mod domains;

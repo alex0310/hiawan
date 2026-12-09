@@ -406,16 +406,55 @@ fn handle_check(id: Option<u64>, params: &JVal) -> String {
         .get("access_token")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    match crate::check::check_token(token) {
-        Ok(r) => ok_resp(
-            id,
-            &format!(
-                "{{\"ok\":true,\"servers\":{},\"endpoints\":{},\"version\":{}}}",
-                r.servers, r.endpoints, r.version
+    let network = params
+        .get("network")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if !network {
+        return match crate::check::check_token(token) {
+            Ok(r) => ok_resp(
+                id,
+                &format!(
+                    "{{\"ok\":true,\"servers\":{},\"endpoints\":{},\"version\":{}}}",
+                    r.servers, r.endpoints, r.version
+                ),
             ),
-        ),
-        Err(e) => err_resp(id, -32000, &e),
+            Err(e) => err_resp(id, -32000, &e),
+        };
     }
+    let str_param = |key: &str| {
+        params
+            .get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    let p = crate::check_network::NetCheckParams {
+        token: token.to_string(),
+        sni: str_param("sni"),
+        bypass_method: {
+            let v = str_param("bypass_method");
+            if v.is_empty() {
+                "obfuscation".to_string()
+            } else {
+                v
+            }
+        },
+        preferred_server: str_param("preferred_server"),
+        timeout_ms: param_u64(params, "timeout_ms")
+            .unwrap_or(crate::check_network::DEFAULT_TIMEOUT_MS),
+        fwmark: param_u64(params, "fwmark").unwrap_or(0) as u32,
+    };
+    let r = crate::check_network::run_real(&p);
+    ok_resp(
+        id,
+        &format!(
+            "{{\"ok\":{},\"stage\":{},\"detail\":{}}}",
+            r.ok,
+            json_str(r.stage),
+            json_str(&r.detail)
+        ),
+    )
 }
 
 fn handle_probe(id: Option<u64>, params: &JVal) -> String {

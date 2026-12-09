@@ -244,9 +244,10 @@ struct Assigned {
 
 #[path = "backend/login.rs"]
 mod login;
-pub(crate) use login::select_login_target_with_strategy;
+pub(crate) use login::login_race;
 #[cfg(test)]
-pub(crate) use login::{login_race, pick_login_candidates};
+pub(crate) use login::pick_login_candidates;
+pub(crate) use login::select_login_target_with_strategy;
 
 fn setup_tunnel_with<D: TunnelDeps>(
     deps: &D,

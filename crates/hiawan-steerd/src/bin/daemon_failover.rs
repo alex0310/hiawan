@@ -1,108 +1,74 @@
-//! Фоновая проверка туннелей: если домен из списка не коннектится через
-//! туннель, но коннектится напрямую — его IP временно идёт в WAN.
-//! Сокеты/нфт только здесь; чистые хелперы — в lib.
+//! Фоновая проверка туннелей на HTTP-уровне: если сайт из списка отвечает
+//! отказом через туннель, но работает напрямую — его IP временно идёт в WAN.
+//! curl сам резолвит домен и отдаёт `remote_ip`, поэтому блокирующих DNS-запросов
+//! демона нет, а исключение создаётся для реально использованного адреса.
 
 use hiawan_steerd::{nftsets, tunnel_failover};
 use std::fs;
-use std::net::{IpAddr, ToSocketAddrs};
 use std::process::Command;
 use std::time::Duration;
 
-extern "C" {
-    fn socket(domain: i32, ty: i32, proto: i32) -> i32;
-    fn setsockopt(fd: i32, level: i32, name: i32, val: *const i32, len: u32) -> i32;
-    fn fcntl(fd: i32, cmd: i32, arg: i32) -> i32;
-    fn connect(fd: i32, addr: *const SockAddrIn, len: u32) -> i32;
-    fn poll(fds: *mut PollFd, nfds: u64, timeout: i32) -> i32;
-    fn getsockopt(fd: i32, level: i32, name: i32, val: *mut i32, len: *mut u32) -> i32;
+const CURL_TIMEOUT: &str = "4";
+
+struct Probe {
+    code: Option<u16>,
+    ip: Option<String>,
 }
 
-const AF_INET: i32 = 2;
-const SOCK_STREAM: i32 = 1;
-const SOL_SOCKET: i32 = 1;
-const SO_MARK: i32 = 36;
-const SO_ERROR: i32 = 4;
-const F_SETFL: i32 = 4;
-const O_NONBLOCK: i32 = 0x800;
-const POLLOUT: i16 = 4;
-
-#[repr(C)]
-struct SockAddrIn {
-    family: u16,
-    port: u16,
-    addr: u32,
-    zero: [u8; 8],
-}
-
-#[repr(C)]
-struct PollFd {
-    fd: i32,
-    events: i16,
-    revents: i16,
-}
-
-/// TCP-connect с fwmark: true только если handshake установился.
-fn probe(ip: [u8; 4], port: u16, mark: u32, timeout_ms: i32) -> bool {
-    unsafe {
-        let fd = socket(AF_INET, SOCK_STREAM, 0);
-        if fd < 0 {
-            return false;
+fn curl_probe(domain: &str, iface: Option<&str>) -> Probe {
+    let mut args = vec![
+        "-k".to_string(),
+        "-sS".into(),
+        "-o".into(),
+        "/dev/null".into(),
+        "-w".into(),
+        "%{http_code} %{remote_ip}".into(),
+        "--max-time".into(),
+        CURL_TIMEOUT.into(),
+        "--noproxy".into(),
+        "*".into(),
+    ];
+    if let Some(iface) = iface {
+        args.push("--interface".into());
+        args.push(iface.to_string());
+    }
+    args.push(format!("https://{domain}/"));
+    let out = Command::new("curl").args(&args).output();
+    match out {
+        Ok(o) => {
+            let (code, ip) = tunnel_failover::http_probe(&String::from_utf8_lossy(&o.stdout));
+            Probe { code, ip }
         }
-        if mark != 0
-            && setsockopt(
-                fd,
-                SOL_SOCKET,
-                SO_MARK,
-                &mark as *const u32 as *const i32,
-                4,
-            ) != 0
-        {
-            libc_close(fd);
-            return false;
+        Err(e) => {
+            eprintln!("hiawan failover: curl {domain}: {e}");
+            Probe {
+                code: None,
+                ip: None,
+            }
         }
-        fcntl(fd, F_SETFL, O_NONBLOCK);
-        let sa = SockAddrIn {
-            family: AF_INET as u16,
-            port: port.to_be(),
-            addr: u32::from_be_bytes(ip),
-            zero: [0; 8],
-        };
-        let _ = connect(fd, &sa, std::mem::size_of::<SockAddrIn>() as u32);
-        let mut pfd = PollFd {
-            fd,
-            events: POLLOUT,
-            revents: 0,
-        };
-        let rc = poll(&mut pfd, 1, timeout_ms);
-        let ok = if rc > 0 {
-            let mut err = 0i32;
-            let mut len = 4u32;
-            getsockopt(fd, SOL_SOCKET, SO_ERROR, &mut err, &mut len) == 0 && err == 0
-        } else {
+    }
+}
+
+fn nft(args: Vec<String>) -> bool {
+    match Command::new("nft").args(&args).output() {
+        Ok(o) if o.status.success() => true,
+        Ok(o) => {
+            eprintln!(
+                "hiawan failover: nft {}: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&o.stderr).trim()
+            );
             false
-        };
-        libc_close(fd);
-        ok
-    }
-}
-
-extern "C" {
-    fn close(fd: i32) -> i32;
-}
-
-fn libc_close(fd: i32) {
-    unsafe {
-        close(fd);
-    }
-}
-
-fn add_direct(ip: &str) {
-    let v6 = ip.contains(':');
-    if let Some(args) = nftsets::direct_element_args(v6, ip) {
-        if let Err(e) = Command::new("nft").args(&args).output() {
-            eprintln!("hiawan failover: nft {ip}: {e}");
+        }
+        Err(e) => {
+            eprintln!("hiawan failover: nft: {e}");
+            false
         }
     }
+}
+
+fn acceptable(code: Option<u16>) -> bool {
+    code.is_some_and(|c| (200..400).contains(&c))
 }
 
 fn check(spec_path: &str) {
@@ -111,8 +77,7 @@ fn check(spec_path: &str) {
         Err(_) => return,
     };
     let mut checked = 0usize;
-    let mut domains_checked = 0usize;
-    'tunnel_lists: for (list, route_id) in tunnel_failover::tunnel_lists(&spec) {
+    'lists: for (list, route_id) in tunnel_failover::tunnel_lists(&spec) {
         let Some(file) = tunnel_failover::list_file(&spec, &list) else {
             continue;
         };
@@ -124,51 +89,46 @@ fn check(spec_path: &str) {
             .map(str::trim)
             .filter(|s| !s.is_empty() && !s.starts_with('#'))
         {
-            if domains_checked >= 16 || checked >= 16 {
-                break 'tunnel_lists;
+            if checked >= 24 {
+                break 'lists;
             }
-            domains_checked += 1;
-            let addrs: Vec<IpAddr> = match format!("{domain}:443").to_socket_addrs() {
-                Ok(a) => a.map(|a| a.ip()).collect(),
-                Err(_) => continue,
+            checked += 1;
+            let iface = if route_id == 2 {
+                "tun-fptn0"
+            } else {
+                "hiawan-masque0"
             };
-            for ip in addrs.into_iter().take(1) {
-                let IpAddr::V4(v4) = ip else { continue };
-                checked += 1;
-                let mark = (route_id as u32) << 16;
-                let tunnel_ok = probe(v4.octets(), 443, mark, 4000);
-                let direct_ok = probe(v4.octets(), 443, 0, 4000);
+            let tunnel = curl_probe(domain, Some(iface));
+            if acceptable(tunnel.code) {
+                continue;
+            }
+            let Some(ip) = tunnel.ip else { continue };
+            let v6 = ip.contains(':');
+            let Some(add) = nftsets::direct_element_args(v6, &ip) else {
+                continue;
+            };
+            if !nft(add) {
+                continue;
+            }
+            let direct = curl_probe(domain, None);
+            if acceptable(direct.code) {
                 eprintln!(
-                    "hiawan failover: {domain} {}.{}.{}.{} tunnel={tunnel_ok} direct={direct_ok}",
-                    v4.octets()[0],
-                    v4.octets()[1],
-                    v4.octets()[2],
-                    v4.octets()[3]
+                    "hiawan failover: {domain} ({ip}) туннель {:?}, direct {:?} — оставлен в direct",
+                    tunnel.code, direct.code
                 );
-                // Туннель работает — исключение не нужно.
-                if tunnel_ok {
-                    continue;
+            } else {
+                if let Some(del) = nftsets::delete_direct_element_args(v6, &ip) {
+                    nft(del);
                 }
-                // Без туннеля тоже не работает — проблема не в маршруте.
-                if direct_ok {
-                    let text = format!(
-                        "{}.{}.{}.{}",
-                        v4.octets()[0],
-                        v4.octets()[1],
-                        v4.octets()[2],
-                        v4.octets()[3]
-                    );
-                    eprintln!("hiawan failover: {domain} ({text}) через туннель недоступен, direct работает");
-                    add_direct(&text);
-                }
+                eprintln!("hiawan failover: {domain} ({ip}) недоступен оба пути, исключение снято");
             }
         }
     }
+    eprintln!("hiawan failover: проверено доменов {checked}");
 }
 
-/// Фоновый цикл: проверяем раз в 5 минут, set-иptimeout сам снимает исключение.
+/// Фоновый цикл: первая проверка через минуту, дальше раз в 5 минут.
 pub(super) fn watch(spec_path: String) {
-    // Первая проверка через минуту после старта, дальше раз в 5 минут.
     std::thread::sleep(Duration::from_secs(60));
     loop {
         check(&spec_path);

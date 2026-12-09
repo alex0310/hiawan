@@ -80,6 +80,14 @@ fn rpc_check_probe_domains() {
     assert!(out.contains("\"endpoints\":1"));
     let bad = json::parse(r#"{"access_token":""}"#).unwrap();
     assert!(handle_check(None, &bad).contains("\"error\""));
+    // network=true: сетевая проверка с невалидным токеном останавливается
+    // на stage token и не утекает в сеть.
+    let deep = json::parse(
+        r#"{"access_token":"fptn:!!!","network":true,"sni":"x","bypass_method":"sni","preferred_server":"a","timeout_ms":10,"fwmark":0}"#,
+    )
+    .unwrap();
+    let out = handle_check(Some(9), &deep);
+    assert!(out.contains("\"stage\":\"token\""), "{out}");
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();

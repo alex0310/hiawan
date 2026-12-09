@@ -74,3 +74,60 @@ mod tests {
         );
     }
 }
+
+/// Статус из `curl -w '%{http_code}'`: первое число в выводе, 0 при отказе.
+pub fn http_status(text: &str) -> Option<u16> {
+    let code = text.split_whitespace().next()?.parse::<u16>().ok()?;
+    (100..=599).contains(&code).then_some(code)
+}
+
+#[cfg(test)]
+mod http_tests {
+    use super::*;
+
+    #[test]
+    fn parses_curl_status() {
+        assert_eq!(http_status("451"), Some(451));
+        assert_eq!(http_status("200\n"), Some(200));
+        assert_eq!(http_status("302 0.9"), Some(302));
+        assert_eq!(http_status("000"), None);
+        assert_eq!(http_status(""), None);
+        assert_eq!(http_status("abc"), None);
+    }
+
+    #[test]
+    fn blocked_statuses_are_recognised() {
+        for code in [403, 429, 451] {
+            assert_eq!(http_status(&code.to_string()), Some(code));
+        }
+    }
+}
+
+/// Разбор строки `curl -w '%{http_code} %{remote_ip}'`.
+pub fn http_probe(text: &str) -> (Option<u16>, Option<String>) {
+    let mut it = text.split_whitespace();
+    let code = it
+        .next()
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|c| (100..=599).contains(c));
+    let ip = it
+        .next()
+        .filter(|s| s.contains('.') || s.contains(':'))
+        .map(str::to_string);
+    (code, ip)
+}
+
+#[cfg(test)]
+mod probe_tests {
+    use super::*;
+
+    #[test]
+    fn parses_status_and_ip() {
+        assert_eq!(
+            http_probe("451 104.18.26.239\n"),
+            (Some(451), Some("104.18.26.239".into()))
+        );
+        assert_eq!(http_probe("000"), (None, None));
+        assert_eq!(http_probe(""), (None, None));
+    }
+}
