@@ -104,7 +104,10 @@ pub(crate) fn handle(req: ExtendedRequest, _ctx: &mut ExtContext<'_>, _now: u64)
             return Ok((rtt, 0));
         }
         fs::write(QUERY_PATH, query_bytes()).map_err(|e| format!("query: {e}"))?;
-        let args: Vec<String> = [
+        // `https://IP/dns-query#host`: curl должен подключиться к IP, но с SNI host.
+        let target = hiawan_steerd::dns_test_url::parse_doh_address(address)
+            .ok_or("некорректный HTTPS-адрес")?;
+        let mut args: Vec<String> = [
             "-sS",
             "--max-time",
             "10",
@@ -118,12 +121,19 @@ pub(crate) fn handle(req: ExtendedRequest, _ctx: &mut ExtContext<'_>, _now: u64)
             "content-type: application/dns-message",
             "-H",
             "accept: application/dns-message",
-            "--data-binary",
         ]
         .iter()
         .map(|s| s.to_string())
-        .chain([format!("@{QUERY_PATH}"), address.to_string()])
         .collect();
+        if let Some((host, port, ip)) = target.resolve {
+            args.push("--resolve".into());
+            args.push(format!("{host}:{port}:{ip}"));
+        }
+        // `--data-binary` требует аргумент сразу после флага — не вставляем
+        // между ним и файлом никакие опции.
+        args.push("--data-binary".into());
+        args.push(format!("@{QUERY_PATH}"));
+        args.push(target.url);
         let out = Command::new("curl")
             .args(&args)
             .output()

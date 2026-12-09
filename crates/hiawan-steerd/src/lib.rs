@@ -26,6 +26,8 @@ pub mod dns_ipc;
 pub mod dns_setup;
 #[cfg(any(test, feature = "std-io"))]
 pub mod dns_switch;
+#[cfg(any(test, feature = "std-io"))]
+pub mod dns_test_url;
 pub mod entry;
 pub mod error;
 #[cfg(any(test, feature = "std-io"))]
