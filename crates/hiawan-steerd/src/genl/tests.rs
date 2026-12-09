@@ -204,6 +204,8 @@ fn genl_client_send_recv_paths_over_socketpair() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].ct_id, 77);
     unsafe {
+        // GenlClient::drop закроет fd сам — не закрываем его вручную дважды.
+        std::mem::forget(c);
         libc::close(fds[0]);
         libc::close(fds[1]);
     }
@@ -296,6 +298,8 @@ fn set_verdict_surfaces_kernel_error() {
     let v = VerdictMsg::new(1, 2, 3, true, false);
     assert_eq!(c.set_verdict(&v), Err(GenlError::Kernel(-2)));
     unsafe {
+        // GenlClient::drop закроет fd сам — не закрываем его вручную дважды.
+        std::mem::forget(c);
         libc::close(fds[0]);
         libc::close(fds[1]);
     }
@@ -327,6 +331,8 @@ fn poll_once_collects_late_kernel_errors() {
     assert_eq!(c.take_errors(), vec![-2]);
     assert!(c.take_errors().is_empty());
     unsafe {
+        // GenlClient::drop закроет fd сам — не закрываем его вручную дважды.
+        std::mem::forget(c);
         libc::close(fds[0]);
         libc::close(fds[1]);
     }

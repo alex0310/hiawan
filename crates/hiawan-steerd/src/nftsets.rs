@@ -33,6 +33,25 @@ pub fn element_args(v6: bool, route_id: u8, ip: &str) -> Option<Vec<String>> {
     )
 }
 
+/// Аргументы для временного исключения: `hiawan_direct_v4/v6`.
+pub fn direct_element_args(v6: bool, ip: &str) -> Option<Vec<String>> {
+    let parsed = parse_ip(ip)?;
+    if matches!(parsed, IpAddr::V6(_)) != v6 {
+        return None;
+    }
+    let set = if v6 {
+        "hiawan_direct_v6"
+    } else {
+        "hiawan_direct_v4"
+    };
+    Some(
+        ["add", "element", "inet", "hiawan", set, "{", ip, "}"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,4 +116,13 @@ fn renders_dns_cache_addresses() {
     ]));
     assert!(v6);
     assert_eq!(text, "2606:4700:1100:8888::1");
+}
+
+#[test]
+fn direct_element_is_validated() {
+    assert_eq!(direct_element_args(false, "7tv.app"), None);
+    let cmd = direct_element_args(false, "46.62.197.208").unwrap();
+    assert_eq!(cmd[4], "hiawan_direct_v4");
+    assert_eq!(cmd[6], "46.62.197.208");
+    assert!(direct_element_args(true, "46.62.197.208").is_none());
 }

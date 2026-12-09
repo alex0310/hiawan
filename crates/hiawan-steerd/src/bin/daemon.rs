@@ -7,6 +7,8 @@
 mod daemon_dns_switch;
 #[path = "daemon_events.rs"]
 mod daemon_events;
+#[path = "daemon_failover.rs"]
+mod daemon_failover;
 #[path = "daemon_sup.rs"]
 mod daemon_sup;
 
@@ -167,6 +169,9 @@ pub fn run() -> i32 {
         eprintln!("hiawan-steerd: disabled in {config_path}");
         return 0;
     }
+    // Failover туннелей живёт в отдельном потоке: проверки TCP не блокируют epoll.
+    let failover_spec = cfg.spec_path.clone();
+    std::thread::spawn(move || daemon_failover::watch(failover_spec));
     let cap = cfg.log_buffer_kb.saturating_mul(1024);
     let mut ring = match LogRing::new(cap) {
         Ok(r) => r,

@@ -95,6 +95,8 @@ fn ruleset_default_route_follows_spec_policy() {
 #[test]
 fn ruleset_has_per_route_nft_sets() {
     let text = super::render_ruleset_for_routes(&[0, 2]);
+    assert!(text.contains("set hiawan_direct_v4 {"), "{text}");
+    assert!(text.contains("ip daddr @hiawan_direct_v4"), "{text}");
     assert!(text.contains("set hiawan_v4_0 {"), "{text}");
     assert!(text.contains("set hiawan_v6_2 {"), "{text}");
     assert!(text.contains("ip daddr @hiawan_v4_2"), "{text}");

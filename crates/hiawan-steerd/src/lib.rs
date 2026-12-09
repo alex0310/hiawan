@@ -75,6 +75,8 @@ pub mod supervisor_proc;
 #[cfg(any(test, feature = "std-io"))]
 pub mod timer;
 #[cfg(any(test, feature = "std-io"))]
+pub mod tunnel_failover;
+#[cfg(any(test, feature = "std-io"))]
 pub mod verifier;
 #[cfg(any(test, feature = "std-io"))]
 pub mod warp_profile_state;

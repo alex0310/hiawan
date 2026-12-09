@@ -337,6 +337,9 @@ pub fn render_routes(routes: &[RouteSpec]) -> Vec<String> {
 
 pub const NFT_SET_V4: &str = "hiawan_v4";
 pub const NFT_SET_V6: &str = "hiawan_v6";
+/// Временный bypass туннеля: IP отсюда идут в WAN даже при маршруте в туннель.
+pub const NFT_SET_DIRECT_V4: &str = "hiawan_direct_v4";
+pub const NFT_SET_DIRECT_V6: &str = "hiawan_direct_v6";
 
 /// Именованные множества, которые наполняет штатный `dnsmasq` OpenWrt 22.03+.
 pub fn render_nft_sets() -> String {
@@ -365,6 +368,19 @@ pub fn render_nft_sets_for(route_ids: &[u8]) -> String {
     ids.sort_unstable();
     ids.dedup();
     let mut out = Vec::new();
+    for v6 in [false, true] {
+        let kind = if v6 { "ipv6_addr" } else { "ipv4_addr" };
+        let name = if v6 {
+            NFT_SET_DIRECT_V6
+        } else {
+            NFT_SET_DIRECT_V4
+        };
+        out.push(format!("    set {name} {{"));
+        out.push(format!("        type {kind}"));
+        out.push("        flags timeout".to_string());
+        out.push("        timeout 300s".to_string());
+        out.push("    }".to_string());
+    }
     for id in ids {
         for v6 in [false, true] {
             let kind = if v6 { "ipv6_addr" } else { "ipv4_addr" };
@@ -392,6 +408,8 @@ pub fn render_nftables_with_route_sets(config: &NftConfig, route_ids: &[u8]) -> 
     );
     let mut fast_path = alloc::vec![
         "        # Step 0 - DNS fast-path (nftset): mark + Bypass, no userspace".to_string(),
+        direct_set_rule("ip", NFT_SET_DIRECT_V4),
+        direct_set_rule("ip6", NFT_SET_DIRECT_V6),
     ];
     let mut ids: Vec<u8> = route_ids.to_vec();
     ids.sort_unstable();
@@ -408,6 +426,19 @@ pub fn render_nftables_with_route_sets(config: &NftConfig, route_ids: &[u8]) -> 
 /// плюс уже выставленный DPI Tag. Drop/старый route/Bypass пересобираются.
 pub fn ctmark_keep_mask() -> u32 {
     mark::HIAWAN_OPENWRT_MASK | mark::HIAWAN_TAG_MASK
+}
+
+/// IP, для которого туннель не работает: route-биты снимаются, идём в WAN.
+fn direct_set_rule(family: &str, set: &str) -> String {
+    format!(
+        "        {} daddr @{} ct mark set (ct mark & {}) | {} meta mark set (meta mark & {}) | {}",
+        family,
+        set,
+        hex(ctmark_keep_mask()),
+        hex(mark::HIAWAN_BYPASS_BIT),
+        hex(mark::HIAWAN_FWMARK_KEEP_MASK),
+        hex(mark::HIAWAN_BYPASS_BIT)
+    )
 }
 
 fn set_rule(family: &str, set: &str, route_id: u8) -> String {
