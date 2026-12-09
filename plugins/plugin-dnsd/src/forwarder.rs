@@ -10,7 +10,9 @@ use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
 pub const READ_TIMEOUT_MS: u64 = 500;
-pub const UPSTREAM_TIMEOUT_MS: u64 = 2000;
+/// Таймаут одного upstream. Небольшой намеренно: при отказе основного DoH
+/// failover должен успеть перебрать остальные до таймаута dnsmasq (~5 c).
+pub const UPSTREAM_TIMEOUT_MS: u64 = 700;
 
 #[derive(Debug)]
 pub enum RunError {
@@ -66,20 +68,33 @@ impl Forwarder {
         Ok(())
     }
 
+    /// Пробовать серверы по порядку: первый рабочий отвечает, остальные —
+    /// аварийный резерв. Ошибка одного upstream не обрывает запрос.
     fn forward_upstream(&self, query: &[u8]) -> io::Result<Option<Vec<u8>>> {
-        let upstream = match self.cfg.upstreams.first() {
-            Some(u) => u.clone(),
-            None => return Ok(None),
-        };
-        match upstream {
-            Upstream::Udp(addr) => forward_udp(addr, query),
-            Upstream::Dot { addr, sni } => self.forward_dot_cached(addr, &sni, query),
-            Upstream::Doh {
-                addr,
-                host,
-                path,
-                sni,
-            } => self.forward_doh_cached(addr, &host, &path, &sni, query),
+        if self.cfg.upstreams.is_empty() {
+            return Ok(None);
+        }
+        let mut last_err = None;
+        for upstream in &self.cfg.upstreams {
+            let result = match upstream.clone() {
+                Upstream::Udp(addr) => forward_udp(addr, query),
+                Upstream::Dot { addr, sni } => self.forward_dot_cached(addr, &sni, query),
+                Upstream::Doh {
+                    addr,
+                    host,
+                    path,
+                    sni,
+                } => self.forward_doh_cached(addr, &host, &path, &sni, query),
+            };
+            match result {
+                Ok(Some(resp)) => return Ok(Some(resp)),
+                Ok(None) => continue,
+                Err(e) => last_err = Some(e),
+            }
+        }
+        match last_err {
+            Some(e) => Err(e),
+            None => Ok(None),
         }
     }
 

@@ -278,3 +278,42 @@ fn cached_tls_connection_mismatch_is_discarded() {
     assert!(fwd.dot_conn.borrow().is_none());
     drop(server);
 }
+
+#[test]
+fn forward_upstream_falls_back_to_second_server() {
+    // Порт 0 немаршрутизируем: send_to сразу вернёт ошибку без таймаута.
+    let dead_addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let live = StdUdp::bind("127.0.0.1:0").unwrap();
+    let live_addr = live.local_addr().unwrap();
+    live.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let server = thread::spawn(move || {
+        let mut buf = [0u8; 1500];
+        let (n, src) = live.recv_from(&mut buf).unwrap();
+        assert!(n >= 12);
+        live.send_to(&sample_resp(0x4242), src).unwrap();
+    });
+
+    let cfg = DnsdConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        upstreams: vec![
+            crate::config::Upstream::Udp(dead_addr),
+            crate::config::Upstream::Udp(live_addr),
+        ],
+        fakeip: None,
+    };
+    let fwd = Forwarder::new(cfg, "/tmp/no-such-dns.sock".into());
+    let resp = fwd.forward_upstream(&[0u8; 12]).unwrap().unwrap();
+    assert_eq!(&resp[..2], &[0x42, 0x42]);
+    server.join().unwrap();
+}
+
+#[test]
+fn forward_upstream_reports_empty_pool() {
+    let cfg = DnsdConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        upstreams: Vec::new(),
+        fakeip: None,
+    };
+    let fwd = Forwarder::new(cfg, "/tmp/no-such-dns.sock".into());
+    assert_eq!(fwd.forward_upstream(&[0u8; 12]).unwrap(), None);
+}
