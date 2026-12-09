@@ -32,6 +32,41 @@ fn tunnel_parses_actions_and_rejects_bad_input() {
 }
 
 #[test]
+fn fptn_check_parses_optional_params() {
+    assert_eq!(
+        parse(&argv(&["fptn-check"])).unwrap(),
+        Command::FptnCheck {
+            sni: None,
+            bypass_method: None,
+            preferred_server: None,
+            timeout_ms: None,
+        }
+    );
+    assert_eq!(
+        parse(&argv(&[
+            "fptn-check",
+            "--sni",
+            "google.com",
+            "--bypass-method",
+            "obfuscation",
+            "--preferred-server",
+            "Turkey-1",
+            "--timeout-ms",
+            "5000",
+        ]))
+        .unwrap(),
+        Command::FptnCheck {
+            sni: Some("google.com".into()),
+            bypass_method: Some("obfuscation".into()),
+            preferred_server: Some("Turkey-1".into()),
+            timeout_ms: Some(5000),
+        }
+    );
+    assert!(parse(&argv(&["fptn-check", "--timeout-ms", "x"])).is_err());
+    assert!(parse(&argv(&["fptn-check", "--extra"])).is_err());
+}
+
+#[test]
 fn tunnel_action_roundtrip() {
     for (action, text) in [
         (TunnelAction::Up, "up"),

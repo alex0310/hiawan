@@ -21,6 +21,7 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::Shutdown
             | Command::Events { .. }
             | Command::Rpc { .. }
+            | Command::FptnCheck { .. }
             | Command::List { .. }
     )
 }
@@ -45,6 +46,20 @@ pub(super) fn execute(cmd: Command) -> i32 {
         Command::Rollback => send("rollback", None),
         Command::Shutdown => send("shutdown", None),
         Command::Events { limit } => send("events", Some(serde_json::json!({ "limit": limit }))),
+        Command::FptnCheck {
+            sni,
+            bypass_method,
+            preferred_server,
+            timeout_ms,
+        } => send(
+            "fptn.check_network",
+            Some(serde_json::json!({
+                "sni": sni,
+                "bypass_method": bypass_method,
+                "preferred_server": preferred_server,
+                "timeout_ms": timeout_ms,
+            })),
+        ),
         Command::List { action } => match action {
             ListAction::Get { name } => send("list.get", Some(serde_json::json!({ "name": name }))),
             ListAction::Save { name, file, apply } => {

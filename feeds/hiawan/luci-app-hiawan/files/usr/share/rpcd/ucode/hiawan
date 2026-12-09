@@ -209,6 +209,17 @@ const methods = {
 		args: { name: 'fptn0' },
 		call: function(req) { return ctl('fptn.token_delete', { name: req.args.name }); }
 	},
+	fptn_check: {
+		args: { sni: '', bypass_method: '', preferred_server: '', timeout_ms: 0 },
+		call: function(req) {
+			return ctl('fptn.check_network', {
+				sni: req.args.sni,
+				bypass_method: req.args.bypass_method,
+				preferred_server: req.args.preferred_server,
+				timeout_ms: req.args.timeout_ms > 0 ? req.args.timeout_ms : null
+			});
+		}
+	},
 	dns_test: {
 		args: { address: '', index: 0 },
 		call: function(req) { return ctl('dns.test', { address: req.args.address, index: req.args.index }); }

@@ -4,6 +4,7 @@
 use super::*;
 use hiawan_steerd::control_ext::ExtendedRequest;
 use std::fs;
+use std::process::Stdio;
 
 pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -> String {
     match req {
@@ -31,6 +32,55 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             hiawan_steerd::plugins::cleanup_plugin_socket("fptn");
             event(ctx.ring, now, "fptn: туннель остановлен");
             control_ext::render_operation_response(true, "fptn: туннель остановлен")
+        }
+        ExtendedRequest::FptnCheckNet {
+            sni,
+            bypass_method,
+            preferred_server,
+            timeout_ms,
+        } => {
+            // Диагностика идёт отдельным короткоживущим процессом плагина:
+            // его UDS занят супервизором, а TUN/маршруты не нужны. Секрет
+            // передаётся только в окружение потомка и никогда не логируется.
+            let result = (|| -> Result<serde_json::Value, String> {
+                let fptn = ctx
+                    .supervisor
+                    .fptn
+                    .cfg
+                    .as_ref()
+                    .or(ctx.supervisor.fptn.last_cfg.as_ref())
+                    .ok_or_else(|| "fptn: нет активного выхода в spec.json".to_string())?;
+                let arg = |value: &str, fallback: &str| {
+                    if value.is_empty() {
+                        fallback.to_string()
+                    } else {
+                        value.to_string()
+                    }
+                };
+                let out = std::process::Command::new("/usr/libexec/hiawan/plugin-fptn")
+                    .env_clear()
+                    .env("FPTN_ACCESS_TOKEN", &fptn.access_token)
+                    .arg("--check-network")
+                    .arg("--sni")
+                    .arg(arg(&sni, &fptn.sni))
+                    .arg("--bypass-method")
+                    .arg(arg(&bypass_method, &fptn.bypass_method))
+                    .arg("--preferred-server")
+                    .arg(arg(&preferred_server, &fptn.preferred_server))
+                    .arg("--timeout-ms")
+                    .arg(timeout_ms.to_string())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .output()
+                    .map_err(|e| format!("plugin-fptn: {e}"))?;
+                let text = String::from_utf8_lossy(&out.stdout);
+                serde_json::from_str(text.trim())
+                    .map_err(|_| "plugin-fptn: пустой или некорректный ответ".to_string())
+            })();
+            match result {
+                Ok(v) => format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{v}}}"),
+                Err(e) => control_ext::render_operation_response(false, &e),
+            }
         }
         ExtendedRequest::FptnTokenDelete { name } => {
             let result = (|| -> Result<serde_json::Value, String> {

@@ -155,6 +155,27 @@ fn fptn_admin_methods_are_parsed() {
         Some(ExtendedRequest::FptnDown)
     );
     assert_eq!(
+        parse(
+            r#"{"method":"fptn.check_network","params":{"sni":"google.com","bypass_method":"obfuscation","preferred_server":"Turkey-1","timeout_ms":5000}}"#
+        ),
+        Some(ExtendedRequest::FptnCheckNet {
+            sni: "google.com".into(),
+            bypass_method: "obfuscation".into(),
+            preferred_server: "Turkey-1".into(),
+            timeout_ms: 5000,
+        })
+    );
+    // Параметры необязательны: эталонные значения задаёт сам плагин.
+    assert_eq!(
+        parse(r#"{"method":"fptn.check_network"}"#),
+        Some(ExtendedRequest::FptnCheckNet {
+            sni: String::new(),
+            bypass_method: String::new(),
+            preferred_server: String::new(),
+            timeout_ms: 8000,
+        })
+    );
+    assert_eq!(
         parse(r#"{"method":"fptn.token_delete","params":{"name":"fptn0"}}"#),
         Some(ExtendedRequest::FptnTokenDelete {
             name: "fptn0".into()

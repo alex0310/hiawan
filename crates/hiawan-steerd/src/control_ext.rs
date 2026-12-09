@@ -7,6 +7,7 @@ mod events;
 mod parse_ops;
 mod render_lists;
 mod render_ops;
+mod request;
 use crate::catalog::PLUGIN_NAMES;
 use crate::control::PluginStatusView;
 pub use events::*;
@@ -46,105 +47,7 @@ const SENSITIVE_KEYS: &[&str] = &[
     "token",
     "profile_json",
 ];
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExtendedRequest {
-    ApplyDryRun {
-        spec: Option<String>,
-    },
-    Diag,
-    Explain {
-        query: String,
-    },
-    PluginList,
-    PluginRemove {
-        name: String,
-    },
-    Metrics,
-    SnapshotSave,
-    SnapshotRestore {
-        name: Option<String>,
-    },
-    SnapshotList,
-    Rollback,
-    Shutdown,
-    Events {
-        limit: usize,
-    },
-    /// Чтение/валидация/запись спки и её схема — контракт для LuCI (JSON-only).
-    SpecGet,
-    SpecValidate {
-        text: Option<String>,
-        path: Option<String>,
-    },
-    SpecSet {
-        text: Option<String>,
-        path: Option<String>,
-    },
-    SpecApply {
-        text: Option<String>,
-        path: Option<String>,
-    },
-    SpecSchema,
-    ListGet {
-        name: String,
-    },
-    ListExists {
-        name: String,
-    },
-    ListSave {
-        name: String,
-        content: Option<String>,
-        path: Option<String>,
-        apply: bool,
-        target_out: Option<String>,
-    },
-    ListDelete {
-        name: String,
-    },
-    TargetsList,
-    ListFetchUrl {
-        url: String,
-    },
-    AwgParseConf {
-        text: Option<String>,
-        path: Option<String>,
-    },
-    AwgImport {
-        name: String,
-        text: Option<String>,
-        path: Option<String>,
-        apply: bool,
-    },
-    Zapret2Install,
-    Zapret2Remove,
-    Zapret2Status,
-    WarpProfileCreate,
-    WarpProfileDelete,
-    FptnUp,
-    FptnDown,
-    FptnTokenDelete {
-        name: String,
-    },
-    DnsTest {
-        index: usize,
-        address: Option<String>,
-    },
-    Zapret2ListFiles,
-    Zapret2ListGet {
-        name: String,
-    },
-    Zapret2ListSave {
-        name: String,
-        text: String,
-    },
-    ZapretAutoGet,
-    ZapretAutoSet {
-        enabled: bool,
-    },
-    ZapretAutoRemove {
-        name: String,
-    },
-}
+pub use request::ExtendedRequest;
 fn u64_param(v: &Value, key: &str) -> Option<u64> {
     let params = v.get("params")?;
     let value = params.get(key)?;

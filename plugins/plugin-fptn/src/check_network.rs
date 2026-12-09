@@ -5,6 +5,7 @@
 use crate::config::{ClientConfig, ServerInfo};
 use crate::ctrl::Controller;
 use crate::types::CensorshipStrategy;
+use hiawan_plugin_sdk::json::{escape_json_string, JVal};
 use std::time::Duration;
 
 pub const DEFAULT_TIMEOUT_MS: u64 = 8000;
@@ -28,6 +29,7 @@ pub struct NetCheck {
 
 /// Внешние операции: в тестах подставляются заглушками, в бэкенде — реальные.
 pub trait NetCheckDeps {
+    #[allow(clippy::too_many_arguments)]
     fn login(
         &self,
         candidates: &[ServerInfo],
@@ -48,6 +50,7 @@ pub trait NetCheckDeps {
         reality: bool,
         timeout: Duration,
     ) -> Result<(String, String), String>;
+    #[allow(clippy::too_many_arguments)]
     fn connect(
         &self,
         host: &str,
@@ -132,9 +135,20 @@ pub fn run<D: NetCheckDeps>(deps: &D, p: &NetCheckParams) -> NetCheck {
     }
 }
 
+/// Однострочный JSON для CLI и ctl-обвязки: секреты не попадают в вывод.
+pub fn render_json(r: &NetCheck) -> String {
+    format!(
+        "{{\"ok\":{},\"stage\":{},\"detail\":{}}}",
+        r.ok,
+        escape_json_string(r.stage),
+        escape_json_string(&r.detail)
+    )
+}
+
 pub struct RealDeps;
 
 impl NetCheckDeps for RealDeps {
+    #[allow(clippy::too_many_arguments)]
     fn login(
         &self,
         candidates: &[ServerInfo],
@@ -166,6 +180,7 @@ impl NetCheckDeps for RealDeps {
         Controller::fetch_dns(host, port, sni, token, reality, timeout).map_err(|e| e.to_string())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn connect(
         &self,
         host: &str,
@@ -188,6 +203,32 @@ pub fn run_real(p: &NetCheckParams) -> NetCheck {
     run(&RealDeps, p)
 }
 
+/// Параметры `fptn.check` из JSON-RPC; токен не логируется.
+pub fn params_from_json(params: &JVal, token: &str) -> NetCheckParams {
+    let get = |key: &str| {
+        params
+            .get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    let number =
+        |key: &str, default: u64| params.get(key).and_then(|v| v.as_u64()).unwrap_or(default);
+    let bypass = get("bypass_method");
+    NetCheckParams {
+        token: token.to_string(),
+        sni: get("sni"),
+        bypass_method: if bypass.is_empty() {
+            "obfuscation".to_string()
+        } else {
+            bypass
+        },
+        preferred_server: get("preferred_server"),
+        timeout_ms: number("timeout_ms", DEFAULT_TIMEOUT_MS),
+        fwmark: number("fwmark", 0) as u32,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +249,7 @@ mod tests {
     }
 
     impl NetCheckDeps for Fake {
+        #[allow(clippy::too_many_arguments)]
         fn login(
             &self,
             _: &[ServerInfo],
@@ -248,6 +290,7 @@ mod tests {
             }
             Ok(("1.1.1.1".into(), "::1".into()))
         }
+        #[allow(clippy::too_many_arguments)]
         fn connect(
             &self,
             _: &str,
@@ -333,4 +376,33 @@ mod tests {
             )
             .is_err());
     }
+}
+
+#[test]
+fn rpc_params_have_reference_defaults() {
+    use hiawan_plugin_sdk::json;
+    let p = params_from_json(&json::parse("{}").unwrap(), "token");
+    assert_eq!(p.bypass_method, "obfuscation");
+    assert_eq!(p.timeout_ms, DEFAULT_TIMEOUT_MS);
+    assert_eq!(p.fwmark, 0);
+    let p = params_from_json(
+        &json::parse(r#"{"sni":"x","timeout_ms":50,"fwmark":2}"#).unwrap(),
+        "token",
+    );
+    assert_eq!(p.sni, "x");
+    assert_eq!(p.timeout_ms, 50);
+    assert_eq!(p.fwmark, 2);
+}
+
+#[test]
+fn check_result_is_escaped_json() {
+    let r = NetCheck {
+        ok: false,
+        stage: "ws",
+        detail: "ошибка \"connect\"".to_string(),
+    };
+    let text = render_json(&r);
+    assert!(text.starts_with("{\"ok\":false,"), "{text}");
+    assert!(text.contains("\"stage\":\"ws\""), "{text}");
+    assert!(text.contains("\\\"connect\\\""), "{text}");
 }

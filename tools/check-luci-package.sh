@@ -83,7 +83,7 @@ allowed = {
     "status", "diag", "spec.get", "spec.schema", "spec.validate", "spec.set",
     "apply.dryRun", "apply", "rollback", "get_logs", "events", "warp.up", "warp.down",
     "spec.apply", "snapshot.list", "snapshot.restore", "explain", "awg.import",
-    "plugin.list", "awg.parse_conf", "zapret2.install", "zapret2.remove", "zapret2.status", "warp.profile_create", "warp.profile_delete", "fptn.up", "fptn.down", "fptn.token_delete", "dns.test", "zapret2.list_files", "zapret2.list_get", "zapret2.list_save", "zapret2.autolists_get", "zapret2.autolists_set", "zapret2.autolists_remove",
+    "plugin.list", "awg.parse_conf", "zapret2.install", "zapret2.remove", "zapret2.status", "warp.profile_create", "warp.profile_delete", "fptn.up", "fptn.down", "fptn.token_delete", "fptn.check_network", "dns.test", "zapret2.list_files", "zapret2.list_get", "zapret2.list_save", "zapret2.autolists_get", "zapret2.autolists_set", "zapret2.autolists_remove",
     "list.get", "list.exists", "list.save", "list.fetch_url", "list.delete", "targets.list",
 }
 extra = called - allowed

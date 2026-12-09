@@ -44,6 +44,36 @@ pub fn cli(args: &[String]) -> Option<i32> {
                 }
             }
         }
+        Some("--check-network") => {
+            // Полная сетевая проверка без TUN и root — аналог эталонного --check.
+            let value = |key: &str| -> String {
+                args.iter()
+                    .position(|a| a == key)
+                    .and_then(|i| args.get(i + 1))
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let p = check_network::NetCheckParams {
+                token: std::env::var("FPTN_ACCESS_TOKEN").unwrap_or_default(),
+                sni: value("--sni"),
+                bypass_method: {
+                    let v = value("--bypass-method");
+                    if v.is_empty() {
+                        "obfuscation".to_string()
+                    } else {
+                        v
+                    }
+                },
+                preferred_server: value("--preferred-server"),
+                timeout_ms: value("--timeout-ms")
+                    .parse()
+                    .unwrap_or(check_network::DEFAULT_TIMEOUT_MS),
+                fwmark: 0,
+            };
+            let r = check_network::run_real(&p);
+            println!("{}", check_network::render_json(&r));
+            Some(if r.ok { 0 } else { 1 })
+        }
         Some("--check") => {
             let token = std::env::var("FPTN_ACCESS_TOKEN").unwrap_or_default();
             match check::check_token(&token) {
@@ -149,5 +179,21 @@ mod tests {
             std::env::remove_var(k);
         }
         assert!(run_inner().is_err());
+    }
+}
+
+#[cfg(test)]
+mod network_cli_tests {
+    use super::*;
+
+    #[test]
+    fn check_network_flag_reports_token_error() {
+        std::env::remove_var("FPTN_ACCESS_TOKEN");
+        let a = vec![
+            "--check-network".to_string(),
+            "--timeout-ms".into(),
+            "10".into(),
+        ];
+        assert_eq!(cli(&a), Some(1));
     }
 }

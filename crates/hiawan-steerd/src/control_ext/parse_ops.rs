@@ -21,6 +21,26 @@ pub fn parse_fptn_request(method: &str, v: &Value) -> Option<ExtendedRequest> {
     match method {
         "fptn.up" => Some(ExtendedRequest::FptnUp),
         "fptn.down" => Some(ExtendedRequest::FptnDown),
+        "fptn.check_network" => {
+            let params = v.get("params");
+            let text = |key: &str| {
+                params
+                    .and_then(|p| p.get(key))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let timeout_ms = params
+                .and_then(|p| p.get("timeout_ms"))
+                .and_then(|x| x.as_u64())
+                .unwrap_or(8000);
+            Some(ExtendedRequest::FptnCheckNet {
+                sni: text("sni"),
+                bypass_method: text("bypass_method"),
+                preferred_server: text("preferred_server"),
+                timeout_ms,
+            })
+        }
         "fptn.token_delete" => {
             let name = str_param(v, "name")?;
             hiawan_core::hostlist::valid_list_name(name).then(|| ExtendedRequest::FptnTokenDelete {

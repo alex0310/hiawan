@@ -233,6 +233,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
         }
         ExtendedRequest::FptnUp
         | ExtendedRequest::FptnDown
+        | ExtendedRequest::FptnCheckNet { .. }
         | ExtendedRequest::FptnTokenDelete { .. } => daemon_fptn::handle(req, ctx, now),
         ExtendedRequest::Zapret2Status
         | ExtendedRequest::Zapret2Install

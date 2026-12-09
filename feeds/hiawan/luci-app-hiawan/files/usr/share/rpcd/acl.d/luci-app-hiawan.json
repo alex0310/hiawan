@@ -48,6 +48,7 @@
 					"fptn_up",
 					"fptn_down",
 					"fptn_token_delete",
+					"fptn_check",
 					"zapret2_list_save",
 					"zapret2_autolists_set",
 					"zapret2_autolists_remove"
