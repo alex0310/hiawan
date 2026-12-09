@@ -411,11 +411,17 @@ pub fn ctmark_keep_mask() -> u32 {
 }
 
 fn set_rule(family: &str, set: &str, route_id: u8) -> String {
+    // Step 3 (ct mark → fwmark) выполняется ДО fast-path, поэтому здесь
+    // надо выставить оба маркера: ct — чтобы не дёргать steerd, meta — чтобы
+    // routing decision уже увидел fwmark и ушёл в таблицу туннеля.
     format!(
-        "        {} daddr @{} ct mark set (ct mark & {}) | {} | {}",
+        "        {} daddr @{} ct mark set (ct mark & {}) | {} | {} meta mark set (meta mark & {}) | {} | {}",
         family,
         set,
         hex(ctmark_keep_mask()),
+        hex(mark::HIAWAN_BYPASS_BIT),
+        hex(mark::fwmark_for_route(route_id)),
+        hex(mark::HIAWAN_FWMARK_KEEP_MASK),
         hex(mark::HIAWAN_BYPASS_BIT),
         hex(mark::fwmark_for_route(route_id))
     )

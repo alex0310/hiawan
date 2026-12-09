@@ -19,9 +19,21 @@ pub enum IpAddr {
 
 /// Компактный парсер IPv4/IPv6 без зависимости от `std::net`.
 pub fn parse_ip(s: &str) -> Option<IpAddr> {
+    // Некоторые DoH-апстримы отдают синтетические AAAA вида ::ffff:a.b.c.d.
+    // Это тот же IPv4 — нормализуем, иначе запись падает как невалидная и
+    // домен не попадает ни в кэш, ни в nft-набор маршрута.
+    if let Some(v4) = s.strip_prefix("::ffff:") {
+        if let Some(ip) = parse_ipv4(v4) {
+            return Some(ip);
+        }
+    }
     if s.contains(':') {
         return parse_ipv6(s);
     }
+    parse_ipv4(s)
+}
+
+fn parse_ipv4(s: &str) -> Option<IpAddr> {
     let mut out = [0u8; 4];
     let parts: Vec<&str> = s.split('.').collect();
     if parts.len() != 4 {
@@ -350,5 +362,21 @@ mod tests {
         let m = c.ctmark_for(&ip, 100, 0xdead, 3).unwrap();
         assert_ne!(m & 0x4000_0000, 0);
         assert_eq!(m & mark::HIAWAN_OPENWRT_MASK, 0xdead);
+    }
+}
+
+#[cfg(test)]
+mod mapped_tests {
+    use super::*;
+
+    #[test]
+    fn parses_ipv4_mapped_ipv6_as_ipv4() {
+        assert_eq!(parse_ip("::ffff:78.29.1.40"), parse_ip("78.29.1.40"));
+        assert_eq!(
+            parse_ip("::ffff:192.168.1.1"),
+            Some(IpAddr::V4([192, 168, 1, 1]))
+        );
+        // Обычный IPv6 остаётся IPv6.
+        assert!(matches!(parse_ip("2606:4700::1"), Some(IpAddr::V6(_))));
     }
 }

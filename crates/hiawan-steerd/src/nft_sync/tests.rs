@@ -98,6 +98,10 @@ fn ruleset_has_per_route_nft_sets() {
     assert!(text.contains("set hiawan_v4_0 {"), "{text}");
     assert!(text.contains("set hiawan_v6_2 {"), "{text}");
     assert!(text.contains("ip daddr @hiawan_v4_2"), "{text}");
+    assert!(
+        text.contains("meta mark set (meta mark & 0xff00ffff) | 0x10000000 | 0x00020000"),
+        "fast-path должен ставить fwmark в том же правиле: {text}"
+    );
     assert!(text.contains("0x00020000"), "{text}");
     assert!(text.contains("timeout 300s"), "{text}");
     assert!(!text.contains("set hiawan_v4 {"), "{text}");

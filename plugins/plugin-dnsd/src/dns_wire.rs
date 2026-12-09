@@ -192,7 +192,12 @@ pub fn parse_answer(packet: &[u8]) -> Result<DnsAnswer, WireError> {
             } else if rtype == TYPE_AAAA && rdlen == 16 {
                 let mut b = [0u8; 16];
                 b.copy_from_slice(&packet[off..off + 16]);
-                ips.push(std::net::Ipv6Addr::from(b).to_string());
+                // Синтетическая AAAA ::ffff:a.b.c.d — это тот же IPv4, который
+                // уже есть в A-записи. Такой адрес мешает маршрутизации по IP.
+                let mapped = b[..10].iter().all(|v| *v == 0) && b[10] == 0xff && b[11] == 0xff;
+                if !mapped {
+                    ips.push(std::net::Ipv6Addr::from(b).to_string());
+                }
             }
         }
         off += rdlen;
