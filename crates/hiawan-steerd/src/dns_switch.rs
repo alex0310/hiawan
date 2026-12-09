@@ -11,11 +11,18 @@ const DNSMASQ: &str = "dhcp.@dnsmasq[0]";
 pub fn uci_commands(ready: bool) -> Vec<Vec<String>> {
     let noresolv = format!("{DNSMASQ}.noresolv");
     let server = format!("{DNSMASQ}.server");
+    let strict = format!("{DNSMASQ}.strictorder");
     let mut out = vec![
         vec!["uci".into(), "-q".into(), "delete".into(), noresolv],
         vec!["uci".into(), "-q".into(), "delete".into(), server.clone()],
+        vec!["uci".into(), "-q".into(), "delete".into(), strict],
     ];
     if ready {
+        out.push(vec![
+            "uci".into(),
+            "set".into(),
+            format!("{DNSMASQ}.strictorder=1"),
+        ]);
         out.push(vec![
             "uci".into(),
             "add_list".into(),
@@ -45,6 +52,8 @@ mod tests {
             vec![
                 cmd(&["uci", "-q", "delete", "dhcp.@dnsmasq[0].noresolv"]),
                 cmd(&["uci", "-q", "delete", "dhcp.@dnsmasq[0].server"]),
+                cmd(&["uci", "-q", "delete", "dhcp.@dnsmasq[0].strictorder"]),
+                cmd(&["uci", "set", "dhcp.@dnsmasq[0].strictorder=1"]),
                 cmd(&["uci", "add_list", "dhcp.@dnsmasq[0].server=127.0.0.1#5353",]),
                 cmd(&["uci", "commit", "dhcp"]),
             ]
@@ -58,6 +67,7 @@ mod tests {
             vec![
                 cmd(&["uci", "-q", "delete", "dhcp.@dnsmasq[0].noresolv"]),
                 cmd(&["uci", "-q", "delete", "dhcp.@dnsmasq[0].server"]),
+                cmd(&["uci", "-q", "delete", "dhcp.@dnsmasq[0].strictorder"]),
                 cmd(&["uci", "commit", "dhcp"]),
             ]
         );
