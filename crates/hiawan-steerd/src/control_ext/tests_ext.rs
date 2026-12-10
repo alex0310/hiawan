@@ -145,6 +145,22 @@ fn warp_profile_create_is_parsed() {
 }
 
 #[test]
+fn awg_control_methods_are_parsed() {
+    assert_eq!(
+        parse(r#"{"method":"awg.up"}"#),
+        Some(ExtendedRequest::AwgUp)
+    );
+    assert_eq!(
+        parse(r#"{"method":"awg.down"}"#),
+        Some(ExtendedRequest::AwgDown)
+    );
+    assert_eq!(
+        parse(r#"{"method":"awg.status"}"#),
+        Some(ExtendedRequest::AwgStatus)
+    );
+}
+
+#[test]
 fn awg_delete_is_validated() {
     assert_eq!(
         parse(r#"{"method":"awg.delete","params":{"name":"awg0"}}"#),

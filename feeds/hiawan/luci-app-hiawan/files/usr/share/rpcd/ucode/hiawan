@@ -213,6 +213,9 @@ const methods = {
 		args: { query: '' },
 		call: function(req) { return ctl('route.test', { query: req.args.query }); }
 	},
+	awg_up: { call: function() { return ctl('awg.up'); } },
+	awg_down: { call: function() { return ctl('awg.down'); } },
+	awg_status: { call: function() { return ctl('awg.status'); } },
 	awg_delete: {
 		args: { name: 'awg0' },
 		call: function(req) { return ctl('awg.delete', { name: req.args.name }); }

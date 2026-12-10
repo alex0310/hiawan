@@ -71,6 +71,10 @@ pub enum ExtendedRequest {
         path: Option<String>,
         apply: bool,
     },
+    /// Подъём/опускание AWG и его статус (one-shot конфигуратор).
+    AwgUp,
+    AwgDown,
+    AwgStatus,
     /// Удалить AWG-output и его файл с приватным ключом.
     AwgDelete {
         name: String,

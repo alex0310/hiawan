@@ -1,6 +1,8 @@
 //! Обработка расширенных ctl-методов §6 ТЗ. Системная обвязка: файлы в tmpfs,
 //! сигналы, мутация супервизора. Вся чистая логика — в `control_ext`/`explain`.
 
+#[path = "daemon_awg.rs"]
+mod daemon_awg;
 mod daemon_dns;
 #[path = "daemon_fptn.rs"]
 mod daemon_fptn;
@@ -138,6 +140,9 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
         ExtendedRequest::RouteTest { .. } => daemon_route_test::handle(req, ctx),
         ExtendedRequest::LogsSave | ExtendedRequest::LogsClear => daemon_logs::handle(req, ctx),
         ExtendedRequest::AwgDelete { name } => daemon_ops::awg_delete(ctx, &name, now),
+        ExtendedRequest::AwgUp | ExtendedRequest::AwgDown | ExtendedRequest::AwgStatus => {
+            daemon_awg::handle(req, ctx, now)
+        }
         ExtendedRequest::PluginList => {
             let (plugins, _f, _w, _b) = status_views(ctx.supervisor, ctx.warp);
             control_ext::render_plugin_list_response(&plugins)
