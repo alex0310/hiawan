@@ -278,7 +278,9 @@ pub fn render_tunnel_firewall_commands(dev: &str, zone: &str, enabled: bool) -> 
         for pol in ["input", "output", "forward"] {
             out.push(std::format!("uci set firewall.{zone}.{pol}='ACCEPT'"));
         }
-        out.push(std::format!("uci set firewall.{zone}.masq='0'"));
+        // LAN-клиенты приходят со своим 192.168.1.x: без masquerade туннель
+        // получает чужой source и отбрасывает пакеты (как было у tun-fptn0).
+        out.push(std::format!("uci set firewall.{zone}.masq='1'"));
         out.push(std::format!("uci set firewall.{zone}.mtu_fix='1'"));
         out.push(std::format!("uci set firewall.{zone}_fwd_lan=forwarding"));
         out.push(std::format!("uci set firewall.{zone}_fwd_lan.src='lan'"));

@@ -132,6 +132,8 @@ fn up_and_down_commands_cover_loop_protection() {
     assert!(up.contains(&format!(
         "uci set firewall.{MASQUE_FIREWALL_ZONE}.device='hiawan-masque0'"
     )));
+    // LAN-клиенты требуют NAT: без masq=1 туннель видит чужой source.
+    assert!(up.contains(&format!("uci set firewall.{MASQUE_FIREWALL_ZONE}.masq='1'")));
     assert!(up.contains(&format!(
         "uci set firewall.{MASQUE_FIREWALL_ZONE}_fwd_lan.dest='{MASQUE_FIREWALL_ZONE}'"
     )));
