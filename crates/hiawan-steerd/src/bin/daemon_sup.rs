@@ -116,37 +116,35 @@ pub fn apply_spec(
         sup.apply_spec_path(cfg, now_ms, &mut sink)
     };
     sup.last_apply_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
-    // Синхронизация базового nftables: supremacy nft -f - (netlink batch) после
-    // dry-run nft -c -f -. rtnetlink/плагины согласуются компенсационным откатом.
     if out.ok {
         sup.last_applied_spec = Some(spec_text.clone());
+        let mut route_ids: Vec<u8> = built.policy.domains().iter().map(|(_, id)| *id).collect();
+        route_ids.push(built.policy.default_route_id());
+        route_ids.sort_unstable();
+        route_ids.dedup();
+        let count = built.policy.domains().len();
         if let Ok(prepared) = hiawan_steerd::plugins::prepare_spec_text(&spec_text) {
-            if hiawan_steerd::nft_sync::needs_update(sup.last_nft_fingerprint, &prepared.plan) {
-                let mut route_ids: Vec<u8> =
-                    built.policy.domains().iter().map(|(_, id)| *id).collect();
-                route_ids.push(built.policy.default_route_id());
-                route_ids.sort_unstable();
-                route_ids.dedup();
-                match daemon_nft::apply_ruleset(
-                    &route_ids,
-                    built.policy.domains().len(),
-                    ring,
-                    now_ms,
-                ) {
-                    Ok(()) => {
-                        sup.last_nft_fingerprint =
-                            Some(hiawan_steerd::nft_sync::fingerprint(&prepared.plan));
-                        let _ = ring.push(
-                            LogLevel::Info,
-                            now_ms,
-                            b"event:spec.reloaded: nft ruleset applied",
-                        );
-                    }
-                    Err(e) => {
-                        sup.nft_batch_failures = sup.nft_batch_failures.saturating_add(1);
-                        out.ok = false;
-                        out.message = format!("nft: {e}");
-                    }
+            match daemon_nft::sync_ruleset(
+                sup.last_nft_fingerprint,
+                &prepared.plan,
+                &route_ids,
+                built.policy.default_route_id(),
+                count,
+                ring,
+                now_ms,
+            ) {
+                Ok(fp) => {
+                    sup.last_nft_fingerprint = Some(fp);
+                    let _ = ring.push(
+                        LogLevel::Info,
+                        now_ms,
+                        b"event:spec.reloaded: nft ruleset applied",
+                    );
+                }
+                Err(e) => {
+                    sup.nft_batch_failures = sup.nft_batch_failures.saturating_add(1);
+                    out.ok = false;
+                    out.message = format!("nft: {e}");
                 }
             }
         }

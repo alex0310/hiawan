@@ -94,7 +94,7 @@ fn ruleset_default_route_follows_spec_policy() {
 
 #[test]
 fn ruleset_has_per_route_nft_sets() {
-    let text = super::render_ruleset_for_routes(&[0, 2]);
+    let text = super::render_ruleset_for_routes(&[0, 2], 0);
     assert!(text.contains("set hiawan_direct_v4 {"), "{text}");
     assert!(text.contains("ip daddr @hiawan_direct_v4"), "{text}");
     assert!(text.contains("set hiawan_v4_0 {"), "{text}");
@@ -108,6 +108,18 @@ fn ruleset_has_per_route_nft_sets() {
     assert!(text.contains("timeout 300s"), "{text}");
     assert!(!text.contains("set hiawan_v4 {"), "{text}");
     // Пустой список маршрутов не создаёт наборов.
-    let none = super::render_ruleset_for_routes(&[]);
+    let none = super::render_ruleset_for_routes(&[], 0);
     assert!(!none.contains("hiawan_v4_"), "{none}");
+}
+
+#[test]
+fn ruleset_applies_policy_default_route_before_queue() {
+    let text = super::render_ruleset_for_routes(&[0, 1, 2], 1);
+    assert!(text.contains("Step 3a"), "{text}");
+    assert!(
+        text.contains("meta mark set meta mark | 0x00010000"),
+        "{text}"
+    );
+    let direct = super::render_ruleset_for_routes(&[0, 1, 2], 0);
+    assert!(!direct.contains("Step 3a"), "{direct}");
 }

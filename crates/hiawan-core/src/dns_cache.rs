@@ -130,6 +130,13 @@ impl DnsCache {
         self.entries.is_empty()
     }
 
+    /// Сбросить классификацию IP при смене политики маршрутизации.
+    /// Иначе старые записи с прежним route_id перекрывают новый default
+    /// до истечения TTL (кэш имеет приоритет при вынесении verdict).
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
     pub fn max_entries(&self) -> usize {
         self.max_entries
     }
@@ -378,5 +385,21 @@ mod mapped_tests {
         );
         // Обычный IPv6 остаётся IPv6.
         assert!(matches!(parse_ip("2606:4700::1"), Some(IpAddr::V6(_))));
+    }
+    #[test]
+    fn clear_removes_cached_classification() {
+        let mut c = DnsCache::new(10, 60);
+        let ip = parse_ip("1.2.3.4").unwrap();
+        let record = DnsRecord {
+            domain: "a.example".into(),
+            ips: [ip].to_vec(),
+            ttl: 300,
+            rcode: 0,
+        };
+        c.insert(&record, 100, 0, 7);
+        assert_eq!(c.len(), 1);
+        c.clear();
+        assert!(c.is_empty());
+        assert!(c.lookup(&ip, 100).is_none());
     }
 }

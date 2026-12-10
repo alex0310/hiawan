@@ -342,3 +342,25 @@ fn route_hint_uses_dns_cache_and_policy() {
     let hint = e.route_hint("unknown.example");
     assert_eq!(hint.route_id, 1);
 }
+
+#[test]
+fn set_policy_invalidates_cache_only_on_change() {
+    use crate::dns_cache::{IpAddr, ROUTE_ID_WARP};
+    use crate::route_policy::RoutePolicy;
+    let mut e = SteerEngine::new();
+    let ip = IpAddr::V4([1, 2, 3, 4]);
+    e.handle(EngineEvent::DnsResolved {
+        domain: "a.example",
+        ips: &[ip],
+        ttl_sec: 300,
+        now_ms: 1000,
+    });
+    assert_eq!(e.cache_len(), 1);
+    let same = RoutePolicy::new(ROUTE_ID_WARP);
+    e.set_policy(same);
+    assert_eq!(e.cache_len(), 1);
+    let changed = RoutePolicy::new(2);
+    e.set_policy(changed);
+    assert_eq!(e.cache_len(), 0);
+    assert_eq!(e.route_hint("a.example").route_id, 2);
+}

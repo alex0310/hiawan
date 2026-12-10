@@ -64,9 +64,9 @@ pub fn render_ruleset_for(route_id: u8) -> String {
 }
 
 /// Ruleset с пер-маршрутными nft-наборами DNS fast-path.
-pub fn render_ruleset_for_routes(route_ids: &[u8]) -> String {
+pub fn render_ruleset_for_routes(route_ids: &[u8], default_route_id: u8) -> String {
     let cfg = rules::NftConfig {
-        default_route_id: route_ids.first().copied().unwrap_or(0),
+        default_route_id,
         ..rules::DEFAULT_NFT
     };
     rules::render_nftables_with_route_sets(&cfg, route_ids)

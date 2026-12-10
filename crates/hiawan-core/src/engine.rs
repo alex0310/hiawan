@@ -118,6 +118,12 @@ impl SteerEngine {
 
     /// Заменить политику домен→route_id (вызывается после успешного apply).
     pub fn set_policy(&mut self, policy: RoutePolicy) {
+        if self.policy != policy {
+            // Кэш классифицировал IP по прежней политике и имеет приоритет
+            // над default-маршрутом при verdict: без сброса смена `all`
+            // действует только после истечения TTL записей.
+            self.cache.clear();
+        }
         self.policy = policy;
     }
 
