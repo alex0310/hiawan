@@ -2,7 +2,7 @@
 //! Секреты в ответ не попадают: только имя интерфейса и stdout one-shot'а.
 
 use super::*;
-use hiawan_steerd::awg_config::{extract_awg_config, AwgPluginConfig};
+use hiawan_steerd::awg_config::AwgPluginConfig;
 use hiawan_steerd::control_ext::ExtendedRequest;
 use hiawan_steerd::oneshot::{self, AwgBootstrap};
 use hiawan_steerd::plugins::PLUGIN_RUN_BASE;
@@ -14,8 +14,11 @@ fn frame(result: serde_json::Value) -> String {
 
 fn awg_config(scfg: &hiawan_steerd::supervisor::SupervisorConfig) -> Option<AwgPluginConfig> {
     let text = fs::read_to_string(&scfg.spec_path).unwrap_or_default();
-    let spec = hiawan_core::spec::parse_spec(&text).ok()?;
-    extract_awg_config(&spec)
+    // `prepare_spec_text` резолвит `file:`-секреты так же, как apply_spec:
+    // config.json конфигуратора должен содержать сам ключ, а не ссылку.
+    hiawan_steerd::plugins::prepare_spec_text(&text)
+        .ok()
+        .and_then(|p| p.awg_config)
 }
 
 fn is_up(iface: &str) -> bool {
@@ -40,19 +43,36 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             let Some(cfg) = awg_config(ctx.scfg) else {
                 return control_ext::render_operation_response(false, "AWG output не настроен");
             };
+            // one-shot конфигуратор не идемпотентен: повторный `ip link add`
+            // на существующий интерфейс возвращает EEXIST. Кнопки/RPC должны
+            // быть идемпотентными — уже поднятый/опущенный туннель не ошибка.
+            if is_up(&cfg.iface) == up {
+                return frame(serde_json::json!({
+                    "ok": true,
+                    "action": action,
+                    "iface": cfg.iface,
+                    "already": true,
+                    "log": [if up { "уже поднят" } else { "уже опущен" }],
+                }));
+            }
             let bootstrap = if up {
                 AwgBootstrap::Up(Box::new(cfg.clone()))
             } else {
                 AwgBootstrap::Down(cfg.iface.clone())
             };
             let mut lines = Vec::new();
-            let ok = oneshot::run_bootstrap(
+            let bootstrap_ok = oneshot::run_bootstrap(
                 Path::new(PLUGIN_RUN_BASE),
                 &bootstrap,
                 ctx.scfg,
                 &oneshot::SystemOneShotExecutor,
                 &mut |m| lines.push(m.to_string()),
             );
+            // Конфигуратор остаётся резидентным после bootstrap, поэтому
+            // wait_one_shot почти всегда даёт «таймаут»: истина — состояние
+            // интерфейса, а не код выхода one-shot'а.
+            let ok = is_up(&cfg.iface) == up;
+            lines.push(format!("bootstrap={bootstrap_ok}, состояние={ok}"));
             log_info(
                 ctx.ring,
                 now,
