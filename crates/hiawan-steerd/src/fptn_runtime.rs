@@ -277,12 +277,11 @@ impl FptnRuntime {
                 match n.state.as_str() {
                     "connected" => {
                         if let Some(tun) = n.tun.clone() {
-                            let changed = self.tun.as_deref() != Some(&tun);
                             self.tun = Some(tun.clone());
                             self.has_ipv6 = n.ipv6.is_some() || self.has_ipv6;
-                            if changed {
-                                self.apply_routes(rt, &tun, log);
-                            }
+                            // Имя TUN при реконнекте может не измениться, но
+                            // ядро удаляет маршруты при пересоздании устройства.
+                            self.apply_routes(rt, &tun, log);
                         }
                         self.phase = FptnPhase::Running;
                     }
@@ -298,7 +297,12 @@ impl FptnRuntime {
                     _ => {}
                 }
             }
-            FptnEvent::Stats(st) => log(&format_stats(&st)),
+            FptnEvent::Stats(st) => {
+                // Stats приходят каждые 5 с: это дешёвый самовосстановитель
+                // на случай, если маршрут в table 102 исчез вместе с TUN.
+                self.ensure_routes(rt, log);
+                log(&format_stats(&st));
+            }
             FptnEvent::CheckOk {
                 servers, endpoints, ..
             } => {
@@ -349,6 +353,25 @@ impl FptnRuntime {
                 cfg.table()
             )),
             Err(e) => log(&format!("fptn: route apply failed: {e}")),
+        }
+    }
+
+    /// Идемпотентное (NLM_F_REPLACE/ignore EEXIST) повторное наложение
+    /// маршрутов и ip rule. Молча при успехе, чтобы не засорять журнал.
+    fn ensure_routes(&self, rt: &mut Rtnetlink, log: &mut dyn FnMut(&str)) {
+        if !matches!(self.phase, FptnPhase::Running) {
+            return;
+        }
+        let (Some(cfg), Some(tun)) = (self.cfg.as_ref(), self.tun.as_deref()) else {
+            return;
+        };
+        if let Err(e) = rtnetlink::apply_tunnel_routing(
+            rt,
+            rtnetlink::TunnelRouteIds::new(cfg.route_id),
+            tun,
+            self.has_ipv6,
+        ) {
+            log(&format!("fptn: route refresh failed: {e}"));
         }
     }
 

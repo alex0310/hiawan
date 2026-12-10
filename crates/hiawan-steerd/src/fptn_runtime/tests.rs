@@ -447,3 +447,31 @@ fn handle_event_covers_diagnostic_events_and_state_transitions() {
 }
 
 mod extra;
+
+#[test]
+fn ensure_routes_reasserts_only_when_running() {
+    let p = tmp_sock("ensure");
+    let mut rt = FptnRuntime::new(p.clone());
+    let mut net = test_pair();
+    let _ = take_log();
+    // Не running — ничего не делаем.
+    rt.ensure_routes(&mut net, &mut log);
+    assert!(take_log().is_empty());
+    rt.configure(Some(cfg()));
+    rt.phase = FptnPhase::Running;
+    // Running, но TUN ещё не известен.
+    rt.ensure_routes(&mut net, &mut log);
+    assert!(take_log().is_empty());
+    // Успешное идемпотентное наложение — молча.
+    rt.tun = Some("lo".into());
+    rt.has_ipv6 = true;
+    rt.ensure_routes(&mut net, &mut log);
+    assert!(take_log().is_empty());
+    // Исчезнувший интерфейс — явно в журнал.
+    rt.tun = Some("hiawan-no-such-iface".into());
+    rt.ensure_routes(&mut net, &mut log);
+    assert!(take_log()
+        .iter()
+        .any(|m| m.contains("route refresh failed")));
+    let _ = std::fs::remove_file(&p);
+}
