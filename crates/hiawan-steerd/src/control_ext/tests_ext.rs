@@ -145,6 +145,18 @@ fn warp_profile_create_is_parsed() {
 }
 
 #[test]
+fn logs_methods_are_parsed() {
+    assert_eq!(
+        parse(r#"{"method":"logs.save"}"#),
+        Some(ExtendedRequest::LogsSave)
+    );
+    assert_eq!(
+        parse(r#"{"method":"logs.clear"}"#),
+        Some(ExtendedRequest::LogsClear)
+    );
+}
+
+#[test]
 fn route_test_request_is_validated() {
     assert_eq!(
         parse(r#"{"method":"route.test","params":{"query":"adguard-vpn.com"}}"#),

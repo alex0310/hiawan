@@ -76,6 +76,10 @@ pub enum ExtendedRequest {
     Zapret2Status,
     WarpProfileCreate,
     WarpProfileDelete,
+    /// Сохранить кольцевой журнал в файл /etc/hiawan/logs/ (имя генерирует демон).
+    LogsSave,
+    /// Очистить кольцевой журнал в памяти.
+    LogsClear,
     /// Реальный тест маршрута/пинга/доступности для домена или IP из LuCI.
     RouteTest {
         query: String,

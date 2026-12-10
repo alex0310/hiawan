@@ -17,6 +17,15 @@ pub fn awg_input(v: &Value) -> Option<(Option<String>, Option<String>)> {
 
 /// FPTN-администрирование из LuCI: фиксированные методы, имя выхода
 /// проверяется как имя списка (без `/` и `..`).
+/// Работа с ring-журналом: без параметров от клиента (путь/имя файла задаёт демон).
+pub fn parse_logs_request(method: &str) -> Option<ExtendedRequest> {
+    match method {
+        "logs.save" => Some(ExtendedRequest::LogsSave),
+        "logs.clear" => Some(ExtendedRequest::LogsClear),
+        _ => None,
+    }
+}
+
 /// `route.test`: только домен/IP-limited Length, без произвольных URL/команд.
 pub fn parse_route_test_request(method: &str, v: &Value) -> Option<ExtendedRequest> {
     if method != "route.test" {

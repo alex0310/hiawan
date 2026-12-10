@@ -50,6 +50,8 @@
 					"fptn_token_delete",
 					"fptn_check",
 					"route_test",
+					"logs_save",
+					"logs_clear",
 					"zapret2_list_save",
 					"zapret2_autolists_set",
 					"zapret2_autolists_remove"

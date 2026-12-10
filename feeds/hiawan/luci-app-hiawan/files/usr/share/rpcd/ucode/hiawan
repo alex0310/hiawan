@@ -213,6 +213,12 @@ const methods = {
 		args: { query: '' },
 		call: function(req) { return ctl('route.test', { query: req.args.query }); }
 	},
+	logs_save: {
+		call: function() { return ctl('logs.save'); }
+	},
+	logs_clear: {
+		call: function() { return ctl('logs.clear'); }
+	},
 	fptn_check: {
 		args: { sni: '', bypass_method: '', preferred_server: '', timeout_ms: 0 },
 		call: function(req) {

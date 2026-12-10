@@ -93,6 +93,9 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
     if let Some(req) = parse_ops::parse_route_test_request(method, v) {
         return Some(req);
     }
+    if let Some(req) = parse_ops::parse_logs_request(method) {
+        return Some(req);
+    }
     if let Some(req) = parse_ops::parse_zapret2_request(method, v) {
         return Some(req);
     }

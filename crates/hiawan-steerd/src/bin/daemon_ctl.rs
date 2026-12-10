@@ -5,6 +5,8 @@ mod daemon_dns;
 #[path = "daemon_fptn.rs"]
 mod daemon_fptn;
 mod daemon_lists;
+#[path = "daemon_logs.rs"]
+mod daemon_logs;
 mod daemon_ops;
 #[path = "daemon_route_test.rs"]
 mod daemon_route_test;
@@ -134,6 +136,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
         }
         ExtendedRequest::Explain { query } => daemon_ops::spec_explain(ctx, &query),
         ExtendedRequest::RouteTest { .. } => daemon_route_test::handle(req, ctx),
+        ExtendedRequest::LogsSave | ExtendedRequest::LogsClear => daemon_logs::handle(req, ctx),
         ExtendedRequest::PluginList => {
             let (plugins, _f, _w, _b) = status_views(ctx.supervisor, ctx.warp);
             control_ext::render_plugin_list_response(&plugins)
