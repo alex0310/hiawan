@@ -23,6 +23,7 @@ fn output_name(route_id: u8) -> &'static str {
     match route_id {
         0 => "direct",
         1 => "masque",
+        2 => "fptn",
         _ => "plugin",
     }
 }
