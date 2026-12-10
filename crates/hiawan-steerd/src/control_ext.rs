@@ -181,6 +181,12 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
             let (text, path) = awg_input(v)?;
             Some(ExtendedRequest::AwgParseConf { text, path })
         }
+        "awg.delete" => {
+            let name = str_param(v, "name")?;
+            hiawan_core::spec::valid_iface_name(name).then(|| ExtendedRequest::AwgDelete {
+                name: name.to_string(),
+            })
+        }
         "awg.import" => {
             let (text, path) = awg_input(v)?;
             let name = str_param(v, "name").unwrap_or("awg0").to_string();

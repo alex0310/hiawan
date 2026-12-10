@@ -71,6 +71,10 @@ pub enum ExtendedRequest {
         path: Option<String>,
         apply: bool,
     },
+    /// Удалить AWG-output и его файл с приватным ключом.
+    AwgDelete {
+        name: String,
+    },
     Zapret2Install,
     Zapret2Remove,
     Zapret2Status,

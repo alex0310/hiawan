@@ -51,6 +51,7 @@
 					"fptn_check",
 					"route_test",
 					"logs_save",
+					"awg_delete",
 					"logs_clear",
 					"zapret2_list_save",
 					"zapret2_autolists_set",

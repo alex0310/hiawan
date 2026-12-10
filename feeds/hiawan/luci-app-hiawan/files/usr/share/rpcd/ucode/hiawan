@@ -213,6 +213,10 @@ const methods = {
 		args: { query: '' },
 		call: function(req) { return ctl('route.test', { query: req.args.query }); }
 	},
+	awg_delete: {
+		args: { name: 'awg0' },
+		call: function(req) { return ctl('awg.delete', { name: req.args.name }); }
+	},
 	logs_save: {
 		call: function() { return ctl('logs.save'); }
 	},

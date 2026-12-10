@@ -145,6 +145,21 @@ fn warp_profile_create_is_parsed() {
 }
 
 #[test]
+fn awg_delete_is_validated() {
+    assert_eq!(
+        parse(r#"{"method":"awg.delete","params":{"name":"awg0"}}"#),
+        Some(ExtendedRequest::AwgDelete {
+            name: "awg0".into()
+        })
+    );
+    assert_eq!(
+        parse(r#"{"method":"awg.delete","params":{"name":"../x"}}"#),
+        None
+    );
+    assert_eq!(parse(r#"{"method":"awg.delete"}"#), None);
+}
+
+#[test]
 fn logs_methods_are_parsed() {
     assert_eq!(
         parse(r#"{"method":"logs.save"}"#),

@@ -254,3 +254,75 @@ pub(crate) fn sync_secret_files(old: &str, new: &str, base: &Path) -> Result<Str
 #[cfg(test)]
 #[path = "daemon_ops/tests.rs"]
 mod tests;
+
+/// `awg.delete`: удалить AWG-output и его `file:`-секрет, затем применить спеку.
+pub(crate) fn awg_delete(ctx: &mut ExtContext<'_>, name: &str, now: u64) -> String {
+    let req_name = name.to_string();
+    let result = (|| -> Result<Value, String> {
+        if !hiawan_core::spec::valid_iface_name(&req_name) {
+            return Err("некорректное имя output".to_string());
+        }
+        let current = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
+        let mut spec: Value = serde_json::from_str(&current).map_err(|e| format!("spec: {e}"))?;
+        let outputs = spec
+            .as_object_mut()
+            .and_then(|m| m.get_mut("outputs"))
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| "spec: outputs не объект".to_string())?;
+        let section = outputs
+            .get(&req_name)
+            .cloned()
+            .ok_or_else(|| format!("output '{req_name}' не найден"))?;
+        if section.get("plugin").and_then(Value::as_str) != Some("awg") {
+            return Err(format!("output '{req_name}' не является awg"));
+        }
+        outputs.remove(&req_name);
+        let mut file_removed = false;
+        if let Some(path) = section
+            .get("private_key")
+            .and_then(Value::as_str)
+            .and_then(|s| s.strip_prefix(FILE_PREFIX))
+        {
+            let secret = Path::new(path);
+            if secret.is_absolute() && secret.starts_with("/etc/hiawan/secrets/") {
+                file_removed = fs::remove_file(secret).is_ok();
+            }
+        }
+        let has_awg = outputs
+            .values()
+            .any(|o| o.get("plugin").and_then(Value::as_str) == Some("awg"));
+        if !has_awg {
+            if let Some(allow) = spec
+                .as_object_mut()
+                .and_then(|m| m.get_mut("plugins"))
+                .and_then(Value::as_object_mut)
+                .and_then(|m| m.get_mut("allow"))
+                .and_then(Value::as_array_mut)
+            {
+                allow.retain(|v| v.as_str() != Some("awg"));
+            }
+        }
+        let merged = serde_json::to_string(&spec).map_err(|e| format!("spec: {e}"))?;
+        validate_spec(&merged)?;
+        snapshot_before_apply(&current);
+        write_0600(&ctx.scfg.spec_path, &merged).map_err(|e| format!("spec: запись: {e}"))?;
+        let out = apply_spec(
+            ctx.supervisor,
+            ctx.scfg,
+            ctx.ring,
+            ctx.engine,
+            now,
+            Some(&ctx.scfg.spec_path),
+        );
+        if !out.ok {
+            return Err(out.message);
+        }
+        Ok(
+            json!({ "ok": true, "name": req_name, "file_removed": file_removed, "generation": out.generation }),
+        )
+    })();
+    match result {
+        Ok(v) => format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{v}}}"),
+        Err(e) => control_ext::render_operation_response(false, &e),
+    }
+}

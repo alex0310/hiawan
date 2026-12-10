@@ -137,6 +137,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
         ExtendedRequest::Explain { query } => daemon_ops::spec_explain(ctx, &query),
         ExtendedRequest::RouteTest { .. } => daemon_route_test::handle(req, ctx),
         ExtendedRequest::LogsSave | ExtendedRequest::LogsClear => daemon_logs::handle(req, ctx),
+        ExtendedRequest::AwgDelete { name } => daemon_ops::awg_delete(ctx, &name, now),
         ExtendedRequest::PluginList => {
             let (plugins, _f, _w, _b) = status_views(ctx.supervisor, ctx.warp);
             control_ext::render_plugin_list_response(&plugins)
