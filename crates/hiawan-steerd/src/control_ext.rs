@@ -90,6 +90,9 @@ pub fn spec_param(v: &Value) -> Option<String> {
 /// Разбор толькоExtended-методов. Обычные методы остаются в `control`.
 pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
     let method = v.get("method")?.as_str()?;
+    if let Some(req) = parse_ops::parse_route_test_request(method, v) {
+        return Some(req);
+    }
     if let Some(req) = parse_ops::parse_zapret2_request(method, v) {
         return Some(req);
     }

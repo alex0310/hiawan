@@ -145,6 +145,24 @@ fn warp_profile_create_is_parsed() {
 }
 
 #[test]
+fn route_test_request_is_validated() {
+    assert_eq!(
+        parse(r#"{"method":"route.test","params":{"query":"adguard-vpn.com"}}"#),
+        Some(ExtendedRequest::RouteTest {
+            query: "adguard-vpn.com".into()
+        })
+    );
+    assert_eq!(
+        parse(r#"{"method":"route.test","params":{"query":""}}"#),
+        None
+    );
+    assert_eq!(
+        parse(r#"{"method":"route.test","params":{"query":"a b"}}"#),
+        None
+    );
+}
+
+#[test]
 fn fptn_admin_methods_are_parsed() {
     assert_eq!(
         parse(r#"{"method":"fptn.up"}"#),

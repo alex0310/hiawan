@@ -76,6 +76,10 @@ pub enum ExtendedRequest {
     Zapret2Status,
     WarpProfileCreate,
     WarpProfileDelete,
+    /// Реальный тест маршрута/пинга/доступности для домена или IP из LuCI.
+    RouteTest {
+        query: String,
+    },
     FptnUp,
     FptnDown,
     /// Полная сетевая диагностика FPTN (логин → DNS → WS → IP).

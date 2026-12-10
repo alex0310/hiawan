@@ -6,6 +6,8 @@ mod daemon_dns;
 mod daemon_fptn;
 mod daemon_lists;
 mod daemon_ops;
+#[path = "daemon_route_test.rs"]
+mod daemon_route_test;
 #[path = "daemon_snapshots.rs"]
 mod daemon_snapshots;
 mod daemon_warp;
@@ -131,6 +133,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
             })
         }
         ExtendedRequest::Explain { query } => daemon_ops::spec_explain(ctx, &query),
+        ExtendedRequest::RouteTest { .. } => daemon_route_test::handle(req, ctx),
         ExtendedRequest::PluginList => {
             let (plugins, _f, _w, _b) = status_views(ctx.supervisor, ctx.warp);
             control_ext::render_plugin_list_response(&plugins)

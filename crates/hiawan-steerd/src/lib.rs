@@ -59,6 +59,7 @@ pub mod plugin_isolation;
 pub mod plugins;
 #[cfg(any(test, feature = "std-io"))]
 pub mod route_policy;
+pub mod route_test;
 pub mod rss_budget;
 #[cfg(any(test, feature = "std-io"))]
 pub mod rtnetlink;

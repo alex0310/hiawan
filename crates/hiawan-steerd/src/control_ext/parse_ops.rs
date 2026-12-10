@@ -17,6 +17,19 @@ pub fn awg_input(v: &Value) -> Option<(Option<String>, Option<String>)> {
 
 /// FPTN-администрирование из LuCI: фиксированные методы, имя выхода
 /// проверяется как имя списка (без `/` и `..`).
+/// `route.test`: только домен/IP-limited Length, без произвольных URL/команд.
+pub fn parse_route_test_request(method: &str, v: &Value) -> Option<ExtendedRequest> {
+    if method != "route.test" {
+        return None;
+    }
+    let query = str_param(v, "query")?;
+    (!query.is_empty() && query.len() <= 253 && !query.contains(' ')).then(|| {
+        ExtendedRequest::RouteTest {
+            query: query.to_string(),
+        }
+    })
+}
+
 pub fn parse_fptn_request(method: &str, v: &Value) -> Option<ExtendedRequest> {
     match method {
         "fptn.up" => Some(ExtendedRequest::FptnUp),
