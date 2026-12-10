@@ -1,0 +1,37 @@
+#!/bin/sh
+# fw4-зона для FPTN TUN (tun-fptn0), создаваемого plugin-fptn.
+#
+# Без неё LAN-трафик с fwmark 0x20000 (правило ip rule 5102 → table 102 →
+# tun-fptn0) упирается в `fw4 forward policy drop`: forward_lan разрешает
+# только wan и hiawan_masque, поэтому LAN→tun-fptn0 отклоняется TCP RST.
+# srcnat тоже нужен: masquerade подменяет 192.168.1.x на адрес TUN
+# (172.20.255.x), который ожидает FPTN-сервер, — как у локального curl
+# --interface tun-fptn0. Имя устройства фиксировано в plugins/plugin-fptn.
+set -eu
+
+ZONE=hiawan_fptn
+DEV=tun-fptn0
+
+command -v uci >/dev/null 2>&1 || exit 0
+[ -f /etc/config/firewall ] || exit 0
+# Идемпотентно: при каждом старте/рестарте демона зона не пересоздаётся.
+uci -q get "firewall.$ZONE" >/dev/null && exit 0
+
+uci set "firewall.$ZONE=zone"
+uci set "firewall.$ZONE.name=$ZONE"
+uci set "firewall.$ZONE.device=$DEV"
+for pol in input output forward; do
+    uci set "firewall.$ZONE.$pol=ACCEPT"
+done
+uci set "firewall.$ZONE.masq=1"
+uci set "firewall.$ZONE.mtu_fix=1"
+
+uci set "firewall.${ZONE}_fwd_lan=forwarding"
+uci set "firewall.${ZONE}_fwd_lan.src=lan"
+uci set "firewall.${ZONE}_fwd_lan.dest=$ZONE"
+uci set "firewall.${ZONE}_fwd_out=forwarding"
+uci set "firewall.${ZONE}_fwd_out.src=$ZONE"
+uci set "firewall.${ZONE}_fwd_out.dest=lan"
+uci commit firewall
+
+fw4 reload >/dev/null 2>&1 || /etc/init.d/firewall reload >/dev/null 2>&1 || true

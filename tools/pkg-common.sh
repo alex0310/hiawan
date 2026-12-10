@@ -41,6 +41,7 @@ pkg_stage_steerd() {
              "$d/etc/config" "$d/etc/hiawan" "$d/run/hiawan" \
              "$d/usr/share/hiawan/nftables.d"
     cp "$BIN/hiawan-steerd" "$d/usr/sbin/hiawan-steerd"
+    cp "$FILES/hiawan-fptn-firewall" "$d/usr/sbin/hiawan-fptn-firewall"
     cp "$FILES/hiawan.init" "$d/etc/init.d/hiawan"
     cp "$FILES/hiawan.hotplug" "$d/etc/hotplug.d/iface/95-hiawan"
     cp "$FILES/hiawan.nft" "$d/usr/share/hiawan/nftables.d/hiawan.nft"
@@ -64,7 +65,8 @@ pkg_stage_steerd() {
     else
         echo "WARN: INDEX_DIR не задан; index.json(.sig) в пакет не включён (require_index_signatures=0)" >&2
     fi
-    chmod 0755 "$d/etc/init.d/hiawan" "$d/etc/hotplug.d/iface/95-hiawan"
+    chmod 0755 "$d/etc/init.d/hiawan" "$d/etc/hotplug.d/iface/95-hiawan" \
+               "$d/usr/sbin/hiawan-fptn-firewall"
     chmod 0600 "$d/etc/hiawan/spec.json"
 }
 

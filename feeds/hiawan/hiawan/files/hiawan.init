@@ -44,6 +44,11 @@ start_service() {
         modprobe nft_queue 2>/dev/null || true
         modprobe tun 2>/dev/null || true
     fi
+    # fw4-зона для FPTN TUN: без неё LAN→tun-fptn0 дропается policy drop,
+    # а srcnat не подменяет LAN-адрес на адрес TUN. Скрипт идемпотентен.
+    if [ -x /usr/sbin/hiawan-fptn-firewall ]; then
+        /usr/sbin/hiawan-fptn-firewall >/dev/null 2>&1 || true
+    fi
     if [ -x /usr/bin/hiawan-ctl ]; then
         /usr/bin/hiawan-ctl emit-nft | nft -f - 2>/dev/null || true
     fi

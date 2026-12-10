@@ -137,6 +137,7 @@ endef
 define Package/hiawan-steerd/install
 	$(INSTALL_DIR) $(1)/usr/sbin
 	$(INSTALL_BIN) $(PREBUILT_STEERD) $(1)/usr/sbin/hiawan-steerd
+	$(INSTALL_BIN) ./files/hiawan-fptn-firewall $(1)/usr/sbin/hiawan-fptn-firewall
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/hiawan.init $(1)/etc/init.d/hiawan
 	$(INSTALL_DIR) $(1)/etc/config
