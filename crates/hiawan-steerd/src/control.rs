@@ -12,7 +12,9 @@ use std::io::Read;
 use std::string::String;
 use std::vec::Vec;
 
-pub const MAX_CONTROL_FRAME: usize = 4096;
+/// 64 КБ: spec.json с длинным AmneziaWG I1 (до 4096 hex-байт на параметр,
+/// до пяти параметров) иначе не проходит через `spec.set` текстом.
+pub const MAX_CONTROL_FRAME: usize = 64 * 1024;
 pub const DEFAULT_MIN_LEVEL: u8 = 2;
 pub const DEFAULT_LOG_LIMIT: usize = 100;
 pub const MAX_LOG_LIMIT: usize = 1000;
