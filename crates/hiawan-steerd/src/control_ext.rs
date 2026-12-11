@@ -166,7 +166,7 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
                 path,
                 apply: bool_param(v, "apply"),
                 target_out: str_param(v, "target_out")
-                    .filter(|t| ["direct", "warp", "masque", "fptn", "zapret2"].contains(t))
+                    .filter(|t| ["direct", "warp", "masque", "fptn", "zapret2", "awg"].contains(t))
                     .map(ToString::to_string),
             })
         }

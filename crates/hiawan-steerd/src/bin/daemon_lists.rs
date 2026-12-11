@@ -272,6 +272,33 @@ pub(crate) fn bind_target(
         }
     }
 
+    // AWG привязывается к существующему awg-output: конфиг с ключами
+    // создаётся импортом .conf, подменять его заглушкой нельзя.
+    let mut rule_out = target.to_string();
+    if target == "awg" {
+        let awg_name = spec
+            .get("outputs")
+            .and_then(serde_json::Value::as_object)
+            .and_then(|outs| {
+                outs.iter().find_map(|(name, out)| {
+                    (out.get("plugin").and_then(serde_json::Value::as_str) == Some("awg"))
+                        .then(|| name.clone())
+                })
+            })
+            .ok_or_else(|| "AWG output не настроен — импортируйте .conf".to_string())?;
+        rule_out = awg_name;
+        if let Some(allow) = spec
+            .get_mut("plugins")
+            .and_then(|p| p.get_mut("allow"))
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            let v = serde_json::Value::String("awg".into());
+            if !allow.contains(&v) {
+                allow.push(v);
+            }
+        }
+    }
+
     //_outputs: каждый output создаём только при отсутствии.
     {
         let outs = spec
@@ -346,7 +373,7 @@ pub(crate) fn bind_target(
         .as_array_mut()
         .ok_or_else(|| "spec: rules не массив".to_string())?;
     rules.retain(|r| r.get("name").and_then(|v| v.as_str()) != Some(rule_name.as_str()));
-    let rule = serde_json::json!({ "name": rule_name, "to": name, "out": target });
+    let rule = serde_json::json!({ "name": rule_name, "to": name, "out": rule_out });
     let pos = rules.iter().position(|r| {
         r.get("to")
             .and_then(|v| v.as_str())

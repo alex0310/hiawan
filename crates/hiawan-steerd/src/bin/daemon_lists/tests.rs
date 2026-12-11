@@ -132,3 +132,43 @@ fn resolve_list_file_uses_spec_domains_file() {
     );
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn bind_target_maps_awg_to_configured_output_name() {
+    let dir = std::env::temp_dir().join(format!("hiawan-bind-awg-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("spec.json");
+    let spec = r#"{"version":2,"lan":{"devices":["br-lan"]},
+      "lists":{"domains":{"domains_file":"domains.txt"}},
+      "outputs":{
+        "direct":{"kind":"direct"},
+        "awg0":{"kind":"plugin","plugin":"awg","driver":"amneziawg","iface":"awg0",
+          "private_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "peer_public_key":"bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+          "endpoint":"1.2.3.4:51820","address":["172.16.0.2/32"],
+          "allowed_ips":["0.0.0.0/0"],"dns":["1.1.1.1"],"mtu":1280}
+      },
+      "rules":[{"name":"all","out":"direct"}]}"#;
+    fs::write(&path, spec).unwrap();
+    let scfg = hiawan_steerd::supervisor::SupervisorConfig {
+        spec_path: path.to_string_lossy().into_owned(),
+        ctl_socket: String::new(),
+        dns_socket: String::new(),
+        allow_unsigned_plugins: false,
+        require_manifests: false,
+        require_manifest_signatures: false,
+        require_index_signatures: false,
+        index_path: "/etc/hiawan/index.json".into(),
+        index_sig_path: "/etc/hiawan/index.json.sig".into(),
+        plugin_base_dir: "/usr/libexec/hiawan".into(),
+        isolation: hiawan_steerd::plugin_isolation::IsolationConfig::default(),
+    };
+    assert!(bind_target(&scfg, "domains", "awg").is_ok());
+    let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let rules = v["rules"].as_array().unwrap();
+    let rule = rules.iter().find(|r| r["name"] == "list-domains").unwrap();
+    assert_eq!(rule["out"], "awg0");
+    assert_eq!(rule["to"], "domains");
+    let _ = fs::remove_dir_all(dir);
+}

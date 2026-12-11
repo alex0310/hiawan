@@ -176,6 +176,19 @@ fn awg_delete_is_validated() {
 }
 
 #[test]
+fn list_save_accepts_awg_target() {
+    let v = parse(
+        r#"{"method":"list.save","params":{"name":"domains","spec":"/tmp/l.txt","apply":true,"target_out":"awg"}}"#,
+    );
+    match v {
+        Some(ExtendedRequest::ListSave { target_out, .. }) => {
+            assert_eq!(target_out.as_deref(), Some("awg"));
+        }
+        _ => panic!("awg target must be accepted"),
+    }
+}
+
+#[test]
 fn logs_methods_are_parsed() {
     assert_eq!(
         parse(r#"{"method":"logs.save"}"#),
