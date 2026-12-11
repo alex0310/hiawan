@@ -3,7 +3,7 @@
 
 use super::*;
 use hiawan_core::dns_cache::ROUTE_ID_AWG;
-use hiawan_steerd::awg_config::AwgPluginConfig;
+use hiawan_steerd::awg_config::{sync_firewall_zone, AwgPluginConfig};
 use hiawan_steerd::control_ext::ExtendedRequest;
 use hiawan_steerd::oneshot::{self, AwgBootstrap};
 use hiawan_steerd::plugins::PLUGIN_RUN_BASE;
@@ -65,12 +65,22 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             // на существующий интерфейс возвращает EEXIST. Кнопки/RPC должны
             // быть идемпотентными — уже поднятый/опущенный туннель не ошибка.
             if is_up(&cfg.iface) == up {
+                // Идемпотентно восстанавливаем fw4-зону: интерфейс мог быть
+                // поднят до её создания (или зону удалили вручную).
+                let mut lines = vec![if up {
+                    "уже поднят"
+                } else {
+                    "уже опущен"
+                }
+                .to_string()];
+                let fw_ok = sync_firewall_zone(&cfg.iface, up, &mut |m| lines.push(m.to_string()));
+                lines.push(format!("fw4={fw_ok}"));
                 return frame(serde_json::json!({
                     "ok": true,
                     "action": action,
                     "iface": cfg.iface,
                     "already": true,
-                    "log": [if up { "уже поднят" } else { "уже опущен" }],
+                    "log": lines,
                 }));
             }
             let mut lines = Vec::new();
@@ -95,8 +105,14 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             // wait_one_shot почти всегда даёт «таймаут»: истина — состояние
             // интерфейса, а не код выхода one-shot'а.
             let ok = is_up(&cfg.iface) == up;
-            if ok && up {
-                sync_route(&cfg.iface, true, has_v6, &mut lines);
+            if ok {
+                if up {
+                    sync_route(&cfg.iface, true, has_v6, &mut lines);
+                }
+                // fw4-зона + masquerade: без них LAN-трафик до awg0 режется
+                // policy drop (локальный curl через интерфейс при этом работает).
+                let fw_ok = sync_firewall_zone(&cfg.iface, up, &mut |m| lines.push(m.to_string()));
+                lines.push(format!("fw4={fw_ok}"));
             }
             lines.push(format!("bootstrap={bootstrap_ok}, состояние={ok}"));
             log_info(

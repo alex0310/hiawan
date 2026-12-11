@@ -289,6 +289,7 @@ pub(crate) fn awg_delete(ctx: &mut ExtContext<'_>, name: &str, now: u64) -> Stri
                     false,
                 );
             }
+            hiawan_steerd::awg_config::sync_firewall_zone(iface, false, &mut |_| {});
         }
         let mut file_removed = false;
         if let Some(path) = section

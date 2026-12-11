@@ -4,8 +4,7 @@
 //! `/run/hiawan/plugins/awg/config.json` (0600) без потерь — иначе importer
 //! сохранит `I1`/`HeaderProtectionKey` в спеке, но плагин их не увидит.
 
-use alloc::string::String;
-use alloc::vec::Vec;
+use alloc::{format, string::String, vec::Vec};
 use hiawan_core::model::{Output, OutputKind, Spec};
 use serde::Serialize;
 
@@ -130,4 +129,145 @@ pub fn extract_awg_config(spec: &Spec) -> Option<AwgPluginConfig> {
         random_trailers: output.random_trailers.clone(),
         disable_cookies: output.disable_cookies.clone(),
     })
+}
+
+/// fw4-зона туннеля AWG. Без неё LAN→awg0 упирается в `fw4 forward policy
+/// drop`, а без masquerade пир видит чужой LAN source вместо адреса туннеля
+/// (та же причина, что чинили для tun-fptn0 и hiawan-masque0).
+pub const FW4_ZONE: &str = "hiawan_awg";
+
+fn argv(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|s| (*s).to_string()).collect()
+}
+
+/// Команды uci/fw4 для зоны AWG: создать (enabled) или удалить секции.
+pub fn firewall_commands(iface: &str, enabled: bool) -> Vec<Vec<String>> {
+    if iface.is_empty() {
+        return Vec::new();
+    }
+    let z = FW4_ZONE;
+    let mut out: Vec<Vec<String>> = Vec::new();
+    if enabled {
+        out.push(argv(&["uci", "set", &format!("firewall.{z}=zone")]));
+        out.push(argv(&["uci", "set", &format!("firewall.{z}.name={z}")]));
+        out.push(argv(&[
+            "uci",
+            "set",
+            &format!("firewall.{z}.device={iface}"),
+        ]));
+        for pol in ["input", "output", "forward"] {
+            out.push(argv(&["uci", "set", &format!("firewall.{z}.{pol}=ACCEPT")]));
+        }
+        out.push(argv(&["uci", "set", &format!("firewall.{z}.masq=1")]));
+        out.push(argv(&["uci", "set", &format!("firewall.{z}.mtu_fix=1")]));
+        out.push(argv(&[
+            "uci",
+            "set",
+            &format!("firewall.{z}_fwd_lan=forwarding"),
+        ]));
+        out.push(argv(&[
+            "uci",
+            "set",
+            &format!("firewall.{z}_fwd_lan.src=lan"),
+        ]));
+        out.push(argv(&[
+            "uci",
+            "set",
+            &format!("firewall.{z}_fwd_lan.dest={z}"),
+        ]));
+        out.push(argv(&[
+            "uci",
+            "set",
+            &format!("firewall.{z}_fwd_out=forwarding"),
+        ]));
+        out.push(argv(&[
+            "uci",
+            "set",
+            &format!("firewall.{z}_fwd_out.src={z}"),
+        ]));
+        out.push(argv(&[
+            "uci",
+            "set",
+            &format!("firewall.{z}_fwd_out.dest=lan"),
+        ]));
+    } else {
+        for sec in [z, &format!("{z}_fwd_lan"), &format!("{z}_fwd_out")] {
+            out.push(argv(&["uci", "-q", "delete", &format!("firewall.{sec}")]));
+        }
+    }
+    out.push(argv(&["uci", "commit", "firewall"]));
+    out.push(argv(&["fw4", "reload"]));
+    out
+}
+
+/// Выполнить команды зоны; ошибки только логируются, вызывающий решает,
+/// считать ли операцию успешной по состоянию интерфейса.
+#[cfg(any(test, feature = "std-io"))]
+pub fn sync_firewall_zone(iface: &str, enabled: bool, log: &mut dyn FnMut(&str)) -> bool {
+    let mut ok = true;
+    for cmd in firewall_commands(iface, enabled) {
+        let Some((prog, args)) = cmd.split_first() else {
+            continue;
+        };
+        match std::process::Command::new(prog).args(args).output() {
+            Ok(out) if out.status.success() => {}
+            Ok(out) => {
+                ok = false;
+                log(&format!("{}: exit {}", cmd.join(" "), out.status));
+            }
+            Err(e) => {
+                ok = false;
+                log(&format!("{}: {e}", cmd.join(" ")));
+            }
+        }
+    }
+    ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn firewall_commands_create_awg_zone_with_nat() {
+        let cmds = firewall_commands("awg0", true);
+        let flat: Vec<String> = cmds.iter().map(|c| c.join(" ")).collect();
+        assert!(flat.iter().any(|c| c == "uci set firewall.hiawan_awg=zone"));
+        assert!(flat
+            .iter()
+            .any(|c| c == "uci set firewall.hiawan_awg.device=awg0"));
+        assert!(flat
+            .iter()
+            .any(|c| c == "uci set firewall.hiawan_awg.masq=1"));
+        assert!(flat
+            .iter()
+            .any(|c| c.contains("hiawan_awg_fwd_lan.src=lan")));
+        assert!(flat
+            .iter()
+            .any(|c| c.contains("hiawan_awg_fwd_out.dest=lan")));
+        assert!(flat.iter().any(|c| c == "uci commit firewall"));
+        assert!(flat.iter().any(|c| c == "fw4 reload"));
+    }
+
+    #[test]
+    fn firewall_commands_delete_zone_and_skip_empty_iface() {
+        let cmds = firewall_commands("awg1", false);
+        let flat: Vec<String> = cmds.iter().map(|c| c.join(" ")).collect();
+        assert!(flat
+            .iter()
+            .any(|c| c.contains("delete firewall.hiawan_awg")));
+        assert!(flat
+            .iter()
+            .any(|c| c.contains("delete firewall.hiawan_awg_fwd_lan")));
+        assert!(firewall_commands("", true).is_empty());
+        assert!(firewall_commands("", false).is_empty());
+    }
+
+    #[test]
+    fn sync_firewall_zone_without_iface_is_noop() {
+        let mut logged = false;
+        let ok = sync_firewall_zone("", true, &mut |_| logged = true);
+        assert!(ok);
+        assert!(!logged);
+    }
 }

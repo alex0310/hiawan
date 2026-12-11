@@ -1,4 +1,5 @@
 use super::*;
+use crate::awg_config::sync_firewall_zone;
 use crate::catalog;
 use crate::keys::KeyPool;
 use crate::manifests::{check_spec_plugins_signed, host_arch};
@@ -149,6 +150,9 @@ impl PluginSupervisor {
                     Ok(()) => log("plugin awg: конфиг 0600 записан"),
                     Err(e) => log(&format!("plugin awg: config.json: {e}")),
                 }
+                // Интерфейс мог подняться до того, как зона появилась
+                // (или её удалили вручную): повторяем идемпотентно на apply.
+                sync_firewall_zone(&awg.iface, true, &mut |m| log(&format!("awg: fw4: {m}")));
             }
         } else {
             for action in &actions {
@@ -187,6 +191,9 @@ impl PluginSupervisor {
                         rtnetlink::cleanup_tunnel_routing(&mut rt, ids, Some(&iface), has_v6);
                     }
                 }
+                // fw4: без зоны LAN→awg0 режется policy drop, без masq
+                // пир видит LAN source вместо адреса туннеля.
+                sync_firewall_zone(&iface, up, &mut |m| log(&format!("awg: fw4: {m}")));
             }
             if matches!(actions.last(), Some(AwgBootstrap::Up(_))) {
                 log("plugin awg: конфигуратор завершён, слот не занят");
