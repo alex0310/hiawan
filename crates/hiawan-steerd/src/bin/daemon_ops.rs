@@ -277,6 +277,19 @@ pub(crate) fn awg_delete(ctx: &mut ExtContext<'_>, name: &str, now: u64) -> Stri
             return Err(format!("output '{req_name}' не является awg"));
         }
         outputs.remove(&req_name);
+        // Снимаем ip rule/route таблицы 103 до удаления интерфейса.
+        if let Some(iface) = section.get("iface").and_then(Value::as_str) {
+            if let Ok(mut rt) = hiawan_steerd::rtnetlink::Rtnetlink::open() {
+                hiawan_steerd::rtnetlink::cleanup_tunnel_routing(
+                    &mut rt,
+                    hiawan_steerd::rtnetlink::TunnelRouteIds::new(
+                        hiawan_core::dns_cache::ROUTE_ID_AWG,
+                    ),
+                    Some(iface),
+                    false,
+                );
+            }
+        }
         let mut file_removed = false;
         if let Some(path) = section
             .get("private_key")

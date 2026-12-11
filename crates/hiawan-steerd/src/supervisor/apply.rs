@@ -2,6 +2,8 @@ use super::*;
 use crate::catalog;
 use crate::keys::KeyPool;
 use crate::manifests::{check_spec_plugins_signed, host_arch};
+use crate::rtnetlink::{self, Rtnetlink, TunnelRouteIds};
+use hiawan_core::dns_cache::ROUTE_ID_AWG;
 
 impl PluginSupervisor {
     /// Загрузить подписанный каталог и сверить все плагины спеки до запуска.
@@ -157,6 +159,34 @@ impl PluginSupervisor {
                     &SystemOneShotExecutor,
                     log,
                 );
+                // AWG-интерфейс сам не настраивает ip rule/route: держим
+                // таблицу 103 в синхроне с жизненным циклом конфигуратора.
+                let (iface, up, has_v6) = match action {
+                    AwgBootstrap::Up(c) => (
+                        c.iface.clone(),
+                        true,
+                        c.address.iter().any(|a| a.contains(':')),
+                    ),
+                    AwgBootstrap::Down(i) => (
+                        i.clone(),
+                        false,
+                        old_awg_config
+                            .as_ref()
+                            .is_some_and(|c| c.address.iter().any(|a| a.contains(':'))),
+                    ),
+                };
+                if let Ok(mut rt) = Rtnetlink::open() {
+                    let ids = TunnelRouteIds::new(ROUTE_ID_AWG);
+                    if up {
+                        if let Err(e) =
+                            rtnetlink::apply_tunnel_routing(&mut rt, ids, &iface, has_v6)
+                        {
+                            log(&format!("awg: route apply: {e}"));
+                        }
+                    } else {
+                        rtnetlink::cleanup_tunnel_routing(&mut rt, ids, Some(&iface), has_v6);
+                    }
+                }
             }
             if matches!(actions.last(), Some(AwgBootstrap::Up(_))) {
                 log("plugin awg: конфигуратор завершён, слот не занят");

@@ -10,6 +10,8 @@ use alloc::vec::Vec;
 pub const DEFAULT_MAX_ENTRIES: usize = 4096;
 pub const DEFAULT_MIN_TTL: u64 = 60;
 pub const ROUTE_ID_WARP: u8 = 1;
+/// WireGuard / AmneziaWG: ip rule 5103 → table 103.
+pub const ROUTE_ID_AWG: u8 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum IpAddr {

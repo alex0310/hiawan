@@ -278,3 +278,29 @@ mod masque_tests {
             .any(|(d, id)| *d == "example.org" && *id == ROUTE_ID_WARP));
     }
 }
+
+#[cfg(test)]
+mod awg_tests {
+    use super::*;
+
+    #[test]
+    fn awg_output_maps_to_route_3() {
+        let spec = r#"{
+          "version":2,"lan":{"devices":["br-lan"]},
+          "lists":{"l":{"domains_file":"list.txt"}},
+          "outputs":{
+            "direct":{"kind":"direct"},
+            "awg0":{"kind":"plugin","plugin":"awg","driver":"amneziawg","iface":"awg0","private_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","peer_public_key":"bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=","endpoint":"1.2.3.4:51820","mtu":1280,"address":["172.16.0.2/32"],"allowed_ips":["0.0.0.0/0"],"dns":["1.1.1.1"]}
+          },
+          "rules":[{"name":"list-l","to":"l","out":"awg0"},{"name":"all","out":"direct"}]
+        }"#;
+        let dir = std::env::temp_dir().join("hiawan-route-policy-awg");
+        let _ = fs::create_dir_all(&dir);
+        fs::write(dir.join("list.txt"), "github.com\n").unwrap();
+        let built = build_from_text(spec, &dir);
+        assert!(built.warnings.is_empty(), "{:?}", built.warnings);
+        assert_eq!(built.policy.default_route_id(), 0);
+        assert_eq!(built.policy.route_id_for("github.com"), ROUTE_ID_AWG);
+        assert_eq!(hiawan_core::mark::table_for_route(ROUTE_ID_AWG), Some(103));
+    }
+}

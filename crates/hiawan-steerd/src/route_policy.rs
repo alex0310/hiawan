@@ -6,7 +6,7 @@
 mod route_policy_domains;
 use crate::plugins::extract_fptn_configs;
 use crate::rtnetlink::{parse_ipv4, parse_ipv6};
-use hiawan_core::dns_cache::ROUTE_ID_WARP;
+use hiawan_core::dns_cache::{ROUTE_ID_AWG, ROUTE_ID_WARP};
 use hiawan_core::model::{OutputKind, Spec};
 use hiawan_core::route_policy::{Cidr, RoutePolicy};
 use hiawan_core::spec::parse_spec;
@@ -71,6 +71,7 @@ fn build_from_parsed(spec: &Spec, base: &Path) -> BuildResult {
                 .iter()
                 .find(|c| c.output_name == *name)
                 .map(|c| c.route_id),
+            OutputKind::Plugin if output.plugin.as_deref() == Some("awg") => Some(ROUTE_ID_AWG),
             // Интерфейсный выход MASQUE/WARP: route_id 1 → ip rule 1000 →
             // table 101. Без этого правила `out: masque` игнорировались,
             // а nft-наборы hiawan_v4_1/hiawan_v6_1 не создавались.

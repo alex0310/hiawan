@@ -2,10 +2,12 @@
 //! Секреты в ответ не попадают: только имя интерфейса и stdout one-shot'а.
 
 use super::*;
+use hiawan_core::dns_cache::ROUTE_ID_AWG;
 use hiawan_steerd::awg_config::AwgPluginConfig;
 use hiawan_steerd::control_ext::ExtendedRequest;
 use hiawan_steerd::oneshot::{self, AwgBootstrap};
 use hiawan_steerd::plugins::PLUGIN_RUN_BASE;
+use hiawan_steerd::rtnetlink::{self, Rtnetlink, TunnelRouteIds};
 use std::path::Path;
 
 fn frame(result: serde_json::Value) -> String {
@@ -23,6 +25,22 @@ fn awg_config(scfg: &hiawan_steerd::supervisor::SupervisorConfig) -> Option<AwgP
 
 fn is_up(iface: &str) -> bool {
     Path::new("/sys/class/net").join(iface).exists()
+}
+
+/// Пакеты с меткой route 3 идут в таблицу 103 через AWG-интерфейс.
+fn sync_route(iface: &str, up: bool, has_v6: bool, lines: &mut Vec<String>) {
+    let Ok(mut rt) = Rtnetlink::open() else {
+        lines.push("netlink недоступен".to_string());
+        return;
+    };
+    let ids = TunnelRouteIds::new(ROUTE_ID_AWG);
+    if up {
+        if let Err(e) = rtnetlink::apply_tunnel_routing(&mut rt, ids, iface, has_v6) {
+            lines.push(format!("route apply: {e}"));
+        }
+    } else {
+        rtnetlink::cleanup_tunnel_routing(&mut rt, ids, Some(iface), has_v6);
+    }
 }
 
 pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -> String {
@@ -55,12 +73,17 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
                     "log": [if up { "уже поднят" } else { "уже опущен" }],
                 }));
             }
+            let mut lines = Vec::new();
+            let has_v6 = cfg.address.iter().any(|a| a.contains(':'));
+            // Снимаем rule/route до удаления интерфейса (del_route ищет ifindex).
+            if !up {
+                sync_route(&cfg.iface, false, has_v6, &mut lines);
+            }
             let bootstrap = if up {
                 AwgBootstrap::Up(Box::new(cfg.clone()))
             } else {
                 AwgBootstrap::Down(cfg.iface.clone())
             };
-            let mut lines = Vec::new();
             let bootstrap_ok = oneshot::run_bootstrap(
                 Path::new(PLUGIN_RUN_BASE),
                 &bootstrap,
@@ -72,6 +95,9 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             // wait_one_shot почти всегда даёт «таймаут»: истина — состояние
             // интерфейса, а не код выхода one-shot'а.
             let ok = is_up(&cfg.iface) == up;
+            if ok && up {
+                sync_route(&cfg.iface, true, has_v6, &mut lines);
+            }
             lines.push(format!("bootstrap={bootstrap_ok}, состояние={ok}"));
             log_info(
                 ctx.ring,

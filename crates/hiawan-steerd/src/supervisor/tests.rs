@@ -125,6 +125,24 @@ fn apply_awg_never_occupies_resident_slot() {
 }
 
 #[test]
+fn removing_awg_output_cleans_up_routing_state() {
+    let mut s = PluginSupervisor::new();
+    let dir = tmpdir("awg-down-apply");
+    let path = dir.join("spec.json");
+    fs::write(&path, awg_spec()).unwrap();
+    let c = cfg(path.to_str().unwrap(), true);
+    let _ = take_log();
+    assert!(s.apply_spec_path(&c, 1000, &mut log).ok);
+    assert!(s.last_awg_config.is_some());
+    // Удаление awg-output должно пройти по ветке down без паники/ошибки apply.
+    fs::write(&path, minimal_spec()).unwrap();
+    let out = s.apply_spec_path(&c, 2000, &mut log);
+    assert!(out.ok, "{}", out.message);
+    assert!(s.last_awg_config.is_none());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn runtime_plugin_new_and_supervisor_new() {
     let rp = RuntimePlugin::new("dnsd".into(), 7);
     assert_eq!(rp.entry.name, "dnsd");
