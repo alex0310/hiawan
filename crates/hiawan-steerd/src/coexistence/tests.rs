@@ -214,3 +214,13 @@ fn system_probe_success_paths_with_fake_tools() {
     std::env::set_var("PATH", old);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn system_probe_nft_tables_reports_spawn_error() {
+    let _guard = PATH_LOCK.lock().unwrap();
+    let old = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", "/nonexistent-hiawan-probe");
+    let err = SystemProbe.nft_tables().unwrap_err();
+    std::env::set_var("PATH", old);
+    assert!(err.contains("nft list tables"), "{err}");
+}

@@ -76,11 +76,27 @@ fn up_uses_kmod_and_never_puts_secrets_in_argv() {
     );
     assert_eq!(
         calls[4],
-        argv(&["ip", "addr", "add", "10.7.0.2/32", "dev", "awg0"])
+        argv(&[
+            "ip",
+            "addr",
+            "add",
+            "10.7.0.2/32",
+            "dev",
+            "awg0",
+            "noprefixroute"
+        ])
     );
     assert_eq!(
         calls[5],
-        argv(&["ip", "addr", "add", "fd00::2/128", "dev", "awg0"])
+        argv(&[
+            "ip",
+            "addr",
+            "add",
+            "fd00::2/128",
+            "dev",
+            "awg0",
+            "noprefixroute"
+        ])
     );
     assert_eq!(calls[6], argv(&["ip", "link", "set", "dev", "awg0", "up"]));
     assert!(!calls.iter().flatten().any(|a| a.contains(&cfg.private_key)));

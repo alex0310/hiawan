@@ -191,7 +191,21 @@ fn configure_link<R: CmdRunner>(runner: &R, cfg: &AwgConfig) -> Result<(), Strin
         .chain(
             cfg.address
                 .iter()
-                .map(|addr| argv(&["ip", "addr", "add", addr, "dev", &cfg.iface])),
+                // Cloudflare WARP выдаёт один и тот же 172.16.0.2/32 и для
+                // MASQUE, и для AmneziaWG: без noprefixroute в main table
+                // появляются два маршрута на один адрес. Маршруты туннелей
+                // живут в таблицах 101/103, host-route в main не нужна.
+                .map(|addr| {
+                    argv(&[
+                        "ip",
+                        "addr",
+                        "add",
+                        addr,
+                        "dev",
+                        &cfg.iface,
+                        "noprefixroute",
+                    ])
+                }),
         )
         .chain(std::iter::once(argv(&[
             "ip", "link", "set", "dev", &cfg.iface, "up",
