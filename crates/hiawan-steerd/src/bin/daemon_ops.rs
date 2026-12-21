@@ -127,6 +127,35 @@ fn write_awg_output(spec_path: &str, name: &str, text: &str) -> Result<Value, St
 
     let current = fs::read_to_string(spec_path).unwrap_or_default();
     let mut spec: Value = serde_json::from_str(&current).map_err(|e| format!("spec: {e}"))?;
+
+    // WARP/MASQUE и AmneziaWG получают от Cloudflare один IPv4 (обычно
+    // 172.16.0.2/32). Два интерфейса с одним адресом дают дублирующие
+    // local-маршруты. При импорте берём соседний адрес из той же сети:
+    // AWG-пир принимает трафик с любого адреса своего туннеля (проверено).
+    let masque_ip = spec
+        .get("masque")
+        .and_then(|m| m.get("config"))
+        .and_then(Value::as_str)
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|profile| {
+            profile
+                .get("ipv4")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+    if let Some(ip) = masque_ip.as_deref() {
+        if let Some(addrs) = section.get_mut("address").and_then(Value::as_array_mut) {
+            for addr in addrs.iter_mut() {
+                if addr.as_str().and_then(|s| s.split('/').next()) == ip.split('/').next() {
+                    if let Some(alt) = hiawan_steerd::awg_config::alternate_ipv4(ip) {
+                        *addr = Value::String(alt);
+                    }
+                }
+            }
+        }
+    }
+
     let outputs = spec
         .as_object_mut()
         .ok_or_else(|| "spec: не объект".to_string())?

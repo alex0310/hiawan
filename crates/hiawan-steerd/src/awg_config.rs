@@ -271,3 +271,48 @@ mod tests {
         assert!(!logged);
     }
 }
+
+/// Выбрать свободный IPv4 из той же /24, что и адрес другого туннеля
+/// (WARP/MASQUE и AmneziaWG получают от Cloudflare один и тот же 172.16.0.2).
+/// Возвращает `/32`, отличный от конфликтующего адреса.
+pub fn alternate_ipv4(conflicting: &str) -> Option<String> {
+    let ip = conflicting.split('/').next()?;
+    let mut parts = ip.split('.');
+    let mut octets = [0u8; 4];
+    for slot in &mut octets {
+        *slot = parts.next()?.parse::<u8>().ok()?;
+    }
+    if parts.next().is_some() {
+        return None;
+    }
+    let mut last = octets[3];
+    for _ in 0..255 {
+        last = last.wrapping_add(1);
+        if last != octets[3] && last != 0 && last != 255 {
+            break;
+        }
+    }
+    Some(format!(
+        "{}.{}.{}.{}/32",
+        octets[0], octets[1], octets[2], last
+    ))
+}
+
+#[cfg(test)]
+mod ip_tests {
+    use super::*;
+
+    #[test]
+    fn alternate_ipv4_avoids_collision() {
+        assert_eq!(
+            alternate_ipv4("172.16.0.2/32").as_deref(),
+            Some("172.16.0.3/32")
+        );
+        assert_eq!(
+            alternate_ipv4("172.16.0.3").as_deref(),
+            Some("172.16.0.4/32")
+        );
+        assert_eq!(alternate_ipv4("bad"), None);
+        assert_eq!(alternate_ipv4("1.2.3.4.5"), None);
+    }
+}
