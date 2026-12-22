@@ -159,9 +159,10 @@ pub fn log_epoch_offset_ms() -> i64 {
         libc::clock_gettime(libc::CLOCK_REALTIME, &mut rt);
         libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut mt);
     }
-    (rt.tv_sec - mt.tv_sec)
-        .saturating_mul(1000)
-        .saturating_add((rt.tv_nsec - mt.tv_nsec) / 1_000_000)
+    // time_t — i32 на 32-bit (mipsel_24kc), i64 на 64-bit: считаем в i128,
+    // чтобы не ловить ни переполнение, ни useless_conversion на разных arch.
+    ((i128::from(rt.tv_sec) - i128::from(mt.tv_sec)) * 1000
+        + i128::from(rt.tv_nsec - mt.tv_nsec) / 1_000_000) as i64
 }
 
 /// Монотонные мс ring → Unix epoch мс для отображения.

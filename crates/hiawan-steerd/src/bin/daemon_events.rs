@@ -6,9 +6,9 @@ use hiawan_core::logbuf::{LogLevel, LogRing};
 use hiawan_core::mark;
 use hiawan_steerd::genl::{GenlClient, GenlError, PacketEvent, VerdictMsg};
 use std::mem::MaybeUninit;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
-static LAST_VERDICT_WARN_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_VERDICT_WARN_SEC: AtomicU32 = AtomicU32::new(0);
 
 pub(super) fn feed_packet(
     engine: &mut SteerEngine,
@@ -64,10 +64,10 @@ pub(super) fn feed_packet(
                 if matches!(e, GenlError::Kernel(-2)) {
                     continue;
                 }
-                let now = now_ms();
-                let last = LAST_VERDICT_WARN_MS.load(Ordering::Relaxed);
-                if now.saturating_sub(last) >= 30_000 {
-                    LAST_VERDICT_WARN_MS.store(now, Ordering::Relaxed);
+                let now = (now_ms() / 1000) as u32;
+                let last = LAST_VERDICT_WARN_SEC.load(Ordering::Relaxed);
+                if now.saturating_sub(last) >= 30 {
+                    LAST_VERDICT_WARN_SEC.store(now, Ordering::Relaxed);
                     log(ring, LogLevel::Warn, &format!("set_verdict: {e}"));
                 }
             }
