@@ -59,28 +59,29 @@ fn spec_with_zapret_exclusion(mut spec: Value) -> Result<(Value, bool), String> 
         .or_insert_with(|| json!([]))
         .as_array_mut()
         .ok_or("spec: rules не массив")?;
-    if !rules
+    // Исключения Zapret2 должны срабатывать раньше всех остальных списков:
+    // правило always first, иначе другой маршрут перехватит домен первым.
+    match rules
         .iter()
-        .any(|r| r.get("name").and_then(|v| v.as_str()) == Some(rule_name.as_str()))
+        .position(|r| r.get("name").and_then(|v| v.as_str()) == Some(rule_name.as_str()))
     {
-        let rule = json!({
-            "name": rule_name,
-            "to": ZAPRET_EXCLUDE_LIST,
-            "out": "zapret2"
-        });
-        let pos = rules.iter().position(|r| {
-            r.get("to")
-                .and_then(|v| v.as_str())
-                .is_some_and(|v| v == "all")
-                || r.get("name")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|v| v == "all" || v == "default")
-        });
-        match pos {
-            Some(i) => rules.insert(i, rule),
-            None => rules.push(rule),
+        Some(0) => {}
+        Some(i) => {
+            let rule = rules.remove(i);
+            rules.insert(0, rule);
+            changed = true;
         }
-        changed = true;
+        None => {
+            rules.insert(
+                0,
+                json!({
+                    "name": rule_name,
+                    "to": ZAPRET_EXCLUDE_LIST,
+                    "out": "zapret2"
+                }),
+            );
+            changed = true;
+        }
     }
     Ok((spec, changed))
 }
@@ -142,5 +143,28 @@ mod tests {
         let (second, changed) = super::spec_with_zapret_exclusion(first.clone()).unwrap();
         assert!(!changed);
         assert_eq!(second, first);
+    }
+
+    #[test]
+    fn zapret_exclusion_moves_to_first_position() {
+        let base: serde_json::Value = serde_json::from_str(
+            r#"{"version":2,"lists":{},"outputs":{"direct":{"kind":"direct"}},
+                "rules":[{"name":"list-a","to":"a","out":"direct"},
+                         {"name":"list-zapret_user_exclude","to":"zapret_user_exclude","out":"zapret2"},
+                         {"name":"all","out":"direct"}]}"#,
+        )
+        .unwrap();
+        let (out, changed) = super::spec_with_zapret_exclusion(base).unwrap();
+        assert!(changed);
+        let names: Vec<&str> = out["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["list-zapret_user_exclude", "list-a", "all"]);
+        let (second, changed) = super::spec_with_zapret_exclusion(out.clone()).unwrap();
+        assert!(!changed);
+        assert_eq!(second, out);
     }
 }
