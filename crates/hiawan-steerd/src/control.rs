@@ -150,7 +150,38 @@ pub fn parse_request(line: &str) -> Result<ControlRequest, ControlError> {
     }
 }
 
+/// Смещение между CLOCK_REALTIME и CLOCK_MONOTONIC: ring хранит uptime,
+/// а UI/LuCI показывает `new Date(ts_ms)` (Unix epoch), отсюда 1970-01-*.
+pub fn log_epoch_offset_ms() -> i64 {
+    let mut rt: libc::timespec = unsafe { std::mem::zeroed() };
+    let mut mt: libc::timespec = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::clock_gettime(libc::CLOCK_REALTIME, &mut rt);
+        libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut mt);
+    }
+    (rt.tv_sec - mt.tv_sec)
+        .saturating_mul(1000)
+        .saturating_add((rt.tv_nsec - mt.tv_nsec) / 1_000_000)
+}
+
+/// Монотонные мс ring → Unix epoch мс для отображения.
+pub fn wall_ts(mono_ms: u64, offset_ms: i64) -> u64 {
+    i64::try_from(mono_ms)
+        .unwrap_or(i64::MAX)
+        .saturating_add(offset_ms)
+        .max(0) as u64
+}
+
 pub fn render_logs_response(ring: &LogRing, min_level: u8, limit: usize) -> String {
+    render_logs_response_wall(ring, min_level, limit, 0)
+}
+
+pub fn render_logs_response_wall(
+    ring: &LogRing,
+    min_level: u8,
+    limit: usize,
+    offset_ms: i64,
+) -> String {
     let level = LogLevel::from_u8(min_level).unwrap_or(LogLevel::Info);
     let entries: Vec<Value> = ring
         .get_logs(level, limit)
@@ -158,7 +189,7 @@ pub fn render_logs_response(ring: &LogRing, min_level: u8, limit: usize) -> Stri
         .map(|e: &hiawan_core::logbuf::LogEntry| {
             json!({
                 "level": e.level.as_str(),
-                "ts_ms": e.now_ms,
+                "ts_ms": wall_ts(e.now_ms, offset_ms),
                 "message": e.message,
             })
         })

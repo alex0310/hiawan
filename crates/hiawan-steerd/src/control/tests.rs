@@ -316,3 +316,12 @@ fn error_display_covers_every_variant() {
         assert!(!boxed.to_string().is_empty());
     }
 }
+
+#[test]
+fn log_timestamps_are_converted_to_unix_epoch() {
+    assert_eq!(wall_ts(1000, 1_700_000_000_000), 1_700_000_001_000);
+    assert_eq!(wall_ts(1000, 0), 1000);
+    assert_eq!(wall_ts(0, -10), 0);
+    // На реальной машине смещение должно быть около текущего Unix времени.
+    assert!(log_epoch_offset_ms() > 1_600_000_000_000);
+}

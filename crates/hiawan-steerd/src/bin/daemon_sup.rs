@@ -278,7 +278,6 @@ pub fn shutdown_plugins(sup: &mut PluginSupervisor, scfg: &SupervisorConfig, rin
         std::thread::sleep(std::time::Duration::from_millis(50));
         sup.reap_children(super::now_ms(), &mut sink);
     }
-    // Финальная зачистка.
     sup.reap_children(super::now_ms(), &mut sink);
 }
 
@@ -356,9 +355,12 @@ pub fn handle_ctl(ctx: &mut CtlContext<'_>) {
             }
         };
         let response = match control::parse_request(line.trim_end()) {
-            Ok(ControlRequest::GetLogs { min_level, limit }) => {
-                control::render_logs_response(ring, min_level, limit)
-            }
+            Ok(ControlRequest::GetLogs { min_level, limit }) => control::render_logs_response_wall(
+                ring,
+                min_level,
+                limit,
+                control::log_epoch_offset_ms(),
+            ),
             Ok(ControlRequest::Status) => {
                 let (plugins, fptn, warp_view, _budget) = status_views(supervisor, warp);
                 control::render_status_response(&control::StatusView {

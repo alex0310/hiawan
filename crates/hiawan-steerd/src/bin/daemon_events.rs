@@ -4,7 +4,7 @@ use super::{log, now_ms};
 use hiawan_core::engine::{self, EngineAction, EngineEvent, FiveTuple, SteerEngine};
 use hiawan_core::logbuf::{LogLevel, LogRing};
 use hiawan_core::mark;
-use hiawan_steerd::genl::{GenlClient, PacketEvent, VerdictMsg};
+use hiawan_steerd::genl::{GenlClient, GenlError, PacketEvent, VerdictMsg};
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -59,6 +59,11 @@ pub(super) fn feed_packet(
             verdict.l4_proto = tuple.l4_proto;
             verdict.l3_family = tuple.l3_family;
             if let Err(e) = genl.set_verdict(&verdict) {
+                // -ENOENT = conntrack уже исчезла: нормальная гонка для
+                // короткоживущих потоков, не заслуживает предупреждения.
+                if matches!(e, GenlError::Kernel(-2)) {
+                    continue;
+                }
                 let now = now_ms();
                 let last = LAST_VERDICT_WARN_MS.load(Ordering::Relaxed);
                 if now.saturating_sub(last) >= 30_000 {
