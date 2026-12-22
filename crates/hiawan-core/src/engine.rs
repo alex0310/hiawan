@@ -308,3 +308,32 @@ impl Default for SteerEngine {
 
 #[cfg(test)]
 mod tests;
+
+/// Короткоживущие broadcast/multicast/не-TCP-UDP потоки (SSDP 1900, DHCP/DHCPv6,
+/// mDNS, IGMP) не имеют стабильной conntrack-записи: к моменту ответа из
+/// userspace `nf_ct_find` возвращает -ENOENT. Им не нужен verdict — пакет
+/// проходит по flags bypass в nft, а spam в журнал уходит только из-за этой гонки.
+pub fn is_ephemeral_flow(t: &FiveTuple) -> bool {
+    if t.l4_proto != 6 && t.l4_proto != 17 {
+        return true;
+    }
+    if t.src_port == 0 && t.dst_port == 0 {
+        return true;
+    }
+    if t.l3_family == 2 {
+        let d = t.dst_addr();
+        if let IpAddr::V4(v4) = d {
+            if v4[0] >= 224 || v4 == [255, 255, 255, 255] {
+                return true;
+            }
+        }
+        matches!(t.dst_port, 67 | 68 | 1900 | 5353 | 5355)
+    } else if let IpAddr::V6(v6) = t.dst_addr() {
+        if v6[0] == 0xff {
+            return true;
+        }
+        matches!(t.dst_port, 546 | 547 | 1900 | 5353 | 5355)
+    } else {
+        true
+    }
+}

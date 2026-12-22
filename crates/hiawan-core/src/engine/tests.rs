@@ -364,3 +364,29 @@ fn set_policy_invalidates_cache_only_on_change() {
     assert_eq!(e.cache_len(), 0);
     assert_eq!(e.route_hint("a.example").route_id, 2);
 }
+
+#[test]
+fn ephemeral_flows_are_filtered_out() {
+    let mut t = FiveTuple {
+        src_ip: [0; 16],
+        dst_ip: [0; 16],
+        src_port: 12345,
+        dst_port: 443,
+        l4_proto: 6,
+        l3_family: 2,
+    };
+    assert!(!is_ephemeral_flow(&t));
+    t.dst_port = 1900;
+    t.l4_proto = 17;
+    assert!(is_ephemeral_flow(&t));
+    t.dst_port = 443;
+    t.dst_ip = [224, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert!(is_ephemeral_flow(&t));
+    t.dst_ip = [0; 16];
+    t.l4_proto = 2;
+    assert!(is_ephemeral_flow(&t));
+    t.l4_proto = 6;
+    t.src_port = 0;
+    t.dst_port = 0;
+    assert!(is_ephemeral_flow(&t));
+}

@@ -1,11 +1,14 @@
 //! Обработка событий Generic Netlink и signalfd (одна ответственность).
 
 use super::{log, now_ms};
-use hiawan_core::engine::{EngineAction, EngineEvent, FiveTuple, SteerEngine};
+use hiawan_core::engine::{self, EngineAction, EngineEvent, FiveTuple, SteerEngine};
 use hiawan_core::logbuf::{LogLevel, LogRing};
 use hiawan_core::mark;
 use hiawan_steerd::genl::{GenlClient, PacketEvent, VerdictMsg};
 use std::mem::MaybeUninit;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static LAST_VERDICT_WARN_MS: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn feed_packet(
     engine: &mut SteerEngine,
@@ -21,6 +24,12 @@ pub(super) fn feed_packet(
         l4_proto: event.l4_proto,
         l3_family: event.l3_family,
     };
+    // Broadcast/multicast и не-TCP/UDP у short-lived conntrack: ответ из
+    // userspace приходит слишком поздно и kmod возвращает -ENOENT на каждом
+    // пакете (заливает журнал). nft пропустит их по flags bypass.
+    if engine::is_ephemeral_flow(&tuple) {
+        return;
+    }
     let actions = engine.handle(EngineEvent::PacketCaptured {
         ct_id: event.ct_id,
         tuple,
@@ -50,7 +59,12 @@ pub(super) fn feed_packet(
             verdict.l4_proto = tuple.l4_proto;
             verdict.l3_family = tuple.l3_family;
             if let Err(e) = genl.set_verdict(&verdict) {
-                log(ring, LogLevel::Warn, &format!("set_verdict: {e}"));
+                let now = now_ms();
+                let last = LAST_VERDICT_WARN_MS.load(Ordering::Relaxed);
+                if now.saturating_sub(last) >= 30_000 {
+                    LAST_VERDICT_WARN_MS.store(now, Ordering::Relaxed);
+                    log(ring, LogLevel::Warn, &format!("set_verdict: {e}"));
+                }
             }
         }
     }
