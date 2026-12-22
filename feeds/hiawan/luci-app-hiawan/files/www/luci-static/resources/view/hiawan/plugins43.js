@@ -119,7 +119,7 @@ var PluginsView = view.extend({
 		statePlugins = data.plugins || [];
 		var zapret2 = data.zapret2 || {};
 
-		var table = E('table', { 'class': 'cbi-section-table', 'style': 'width:100%;font-size:1.05em' });
+		var table = E('table', { 'class': 'cbi-section-table hiawan-route-table', 'style': 'width:100%;font-size:1.05em' });
 		table.appendChild(E('tr', {}, [
 			E('th', {}, 'Plugin'), E('th', {}, 'Installed'),
 			E('th', {}, 'Configured'), E('th', {}, 'Managed'),
@@ -138,7 +138,7 @@ var PluginsView = view.extend({
 			managedCells[p.id] = managed;
 			stateCells[p.id] = st;
 			table.appendChild(E('tr', {}, [
-				E('td', {}, p.label),
+				E('td', { 'class': 'hiawan-left' }, p.label),
 				E('td', {}, t.installed ? 'yes' : 'no'),
 				E('td', {}, t.configured ? 'yes' : 'no'),
 				managed,
@@ -255,7 +255,7 @@ var PluginsView = view.extend({
 		function renderRoutes() {
 			routeSelects = {};
 			var opts = routeOutputs();
-			var table = E('table', { 'class': 'cbi-section-table' });
+			var table = E('table', { 'class': 'cbi-section-table hiawan-route-table' });
 			table.appendChild(E('tr', {}, [
 				E('th', {}, 'List'), E('th', {}, 'Output')
 			]));
@@ -266,7 +266,7 @@ var PluginsView = view.extend({
 				});
 				sel.value = currentOutputFor(name);
 				routeSelects[name] = sel;
-				table.appendChild(E('tr', {}, [E('td', {}, name), E('td', {}, sel)]));
+				table.appendChild(E('tr', {}, [E('td', { 'class': 'hiawan-left' }, name), E('td', {}, sel)]));
 			});
 			routesPane.textContent = '';
 			routesPane.appendChild(table);
@@ -937,7 +937,7 @@ var PluginsView = view.extend({
 				dnsRowButtons[idx] = [ btnUse, btnTest, btnEdit, btnDelete ];
 				var row = E('tr', { 'style': active ? 'font-weight:bold' : '' }, [
 					E('td', {}, active ? 'active' : ''),
-					E('td', {}, addr),
+					E('td', { 'class': 'hiawan-left' }, addr),
 					E('td', {}, proto),
 					pingCell,
 					E('td', {}, [ btnUse, ' ', btnTest, ' ', btnEdit, ' ', btnDelete ])
@@ -1006,7 +1006,7 @@ var PluginsView = view.extend({
 		var dnsSaveBtn = button('Save & Apply', saveDnsServers);
 		dnsCancelBtn.style.display = 'none';
 		var dnsServerBody = E('tbody', {});
-		var dnsServerTable = E('table', { 'class': 'cbi-section-table', 'style': 'width:100%' }, [
+		var dnsServerTable = E('table', { 'class': 'cbi-section-table hiawan-route-table', 'style': 'width:100%' }, [
 			E('thead', {}, [E('tr', {}, [E('th', {}, 'Active'), E('th', {}, 'Address'), E('th', {}, 'Protocol'), E('th', {}, 'Ping'), E('th', {}, 'Actions')])]),
 			dnsServerBody
 		]);
@@ -1110,7 +1110,7 @@ var PluginsView = view.extend({
 		]);
 
 		var root = E('div', {}, [
-			E('style', {}, '.hiawan-card{display:inline-block;margin:0.35em 0;padding:0.55em 0.8em;border:1px solid #d4d4d4;border-radius:6px;background:#f9f9f9;font-size:0.95em}.hiawan-danger{color:#c00;border-color:#c00}.hiawan-warp-warning{display:none;margin:0.6em 0;padding:0.6em 0.8em;border:1px solid #c00;border-radius:6px;background:#fff1f1;color:#a00;font-size:0.95em}'),
+			E('style', {}, '.hiawan-card{display:inline-block;margin:0.35em 0;padding:0.55em 0.8em;border:1px solid #d4d4d4;border-radius:6px;background:#f9f9f9;font-size:0.95em}.cbi-modal{width:90%;max-width:600px}.cbi-modal textarea.cbi-input-textarea{width:100%;font-family:monospace}.hiawan-sep{border:none;border-top:1px solid #d4d4d4;margin:0.9em 0 0.6em}.hiawan-zapret-warning{display:none;margin:0.6em 0;padding:0.6em 0.8em;border:1px solid #c00;border-radius:6px;background:#fff1f1;color:#a00;font-size:0.95em}.hiawan-zapret-badge{color:#a00;font-weight:bold;white-space:nowrap}.hiawan-drag{display:inline-block;min-width:1.6em;text-align:center;cursor:grab;white-space:nowrap;padding:0.15em 0.35em;border:1px solid #ccc;border-radius:3px;background:#f9f9f9;user-select:none;font-weight:bold}.hiawan-drag-off{display:none}.hiawan-drag-active{color:#0066cc;background:#eaf4ff;border-color:#0066cc;cursor:grabbing}.hiawan-danger{color:#c00;border-color:#c00}.hiawan-route-row{cursor:default}.hiawan-route-table{border-collapse:collapse}.hiawan-route-table th,.hiawan-route-table td{border:1px solid #ccc;padding:0.35em 0.5em;vertical-align:middle;text-align:center}.hiawan-left{text-align:left}.hiawan-route-table th{background:#f5f5f5;font-weight:bold}.hiawan-route-table .hiawan-drop-target{outline:2px solid #0066cc;background:#eaf4ff}.cbi-button.hiawan-edit{background:#0066cc;color:#fff;border-color:#0066cc}.cbi-button.hiawan-copy{background:#eef3ff;border-color:#8899cc}.cbi-button.hiawan-delete{background:#fff1f1;border-color:#c00;color:#a00}.hiawan-warp-warning{display:none;margin:0.6em 0;padding:0.6em 0.8em;border:1px solid #c00;border-radius:6px;background:#fff1f1;color:#a00;font-size:0.95em}'),
 			E('h2', {}, 'Подключение плагинов'),
 			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Plugins'), table, pluginTabs ]),
 			E('hr', { 'style': 'border:0;border-top:3px solid #888;margin:1em 0' }),
