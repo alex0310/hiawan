@@ -182,6 +182,10 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
             Some(ExtendedRequest::AwgParseConf { text, path })
         }
         "warp.config" => Some(ExtendedRequest::WarpConfig),
+        "warp.config_save" => {
+            let text = v.get("params")?.get("text")?.as_str()?.to_string();
+            Some(ExtendedRequest::WarpConfigSave { text })
+        }
         "awg.up" => Some(ExtendedRequest::AwgUp),
         "awg.down" => Some(ExtendedRequest::AwgDown),
         "awg.status" => Some(ExtendedRequest::AwgStatus),
@@ -417,6 +421,26 @@ pub fn redact_warp_profile(profile: &mut Value) {
             }
         }
     }
+}
+
+/// Слияние отредактированного профиля с текущим: `<redacted>` восстанавливает
+/// настоящий секрет из файла, явное новое значение позволяет заменить его.
+pub fn merge_warp_profile(old: &Value, edited_text: &str) -> Result<Value, String> {
+    let new: Value = serde_json::from_str(edited_text).map_err(|e| format!("bad json: {e}"))?;
+    if !new.is_object() {
+        return Err("profile должен быть объектом".to_string());
+    }
+    let mut merged = new;
+    if let (Some(dst), Some(src)) = (merged.as_object_mut(), old.as_object()) {
+        for (key, val) in dst.iter_mut() {
+            if val.as_str() == Some("<redacted>") {
+                if let Some(orig) = src.get(key) {
+                    *val = orig.clone();
+                }
+            }
+        }
+    }
+    Ok(merged)
 }
 
 pub fn render_spec_schema_response() -> String {

@@ -141,6 +141,7 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
         ExtendedRequest::LogsSave | ExtendedRequest::LogsClear => daemon_logs::handle(req, ctx),
         ExtendedRequest::AwgDelete { name } => daemon_ops::awg_delete(ctx, &name, now),
         ExtendedRequest::WarpConfig
+        | ExtendedRequest::WarpConfigSave { .. }
         | ExtendedRequest::AwgUp
         | ExtendedRequest::AwgDown
         | ExtendedRequest::AwgStatus => daemon_awg::handle(req, ctx, now),

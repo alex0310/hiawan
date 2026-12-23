@@ -73,6 +73,10 @@ pub enum ExtendedRequest {
     },
     /// Конфигурация WARP/MASQUE для окна просмотра (секреты скрыты).
     WarpConfig,
+    /// Сохранение отредактированного JSON профиля WARP/MASQUE.
+    WarpConfigSave {
+        text: String,
+    },
     /// Подъём/опускание AWG и его статус (one-shot конфигуратор).
     AwgUp,
     AwgDown,

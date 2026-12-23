@@ -43,19 +43,27 @@ fn sync_route(iface: &str, up: bool, has_v6: bool, lines: &mut Vec<String>) {
     }
 }
 
+fn warp_cfg_path(spec: &serde_json::Value) -> String {
+    spec.get("masque")
+        .and_then(|m| m.get("config"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("/etc/hiawan/warp-masque.json")
+        .to_string()
+}
+
+fn warp_spec(scfg: &hiawan_steerd::supervisor::SupervisorConfig) -> serde_json::Value {
+    fs::read_to_string(&scfg.spec_path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(serde_json::Value::Null)
+}
+
 pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -> String {
     match req {
         ExtendedRequest::WarpConfig => {
-            let spec: serde_json::Value = fs::read_to_string(&ctx.scfg.spec_path)
-                .ok()
-                .and_then(|t| serde_json::from_str(&t).ok())
-                .unwrap_or(serde_json::Value::Null);
-            let cfg_path = spec
-                .get("masque")
-                .and_then(|m| m.get("config"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("/etc/hiawan/warp-masque.json");
-            let mut profile: serde_json::Value = fs::read_to_string(cfg_path)
+            let spec = warp_spec(ctx.scfg);
+            let cfg_path = warp_cfg_path(&spec);
+            let mut profile: serde_json::Value = fs::read_to_string(&cfg_path)
                 .ok()
                 .and_then(|t| serde_json::from_str(&t).ok())
                 .unwrap_or(serde_json::Value::Null);
@@ -69,6 +77,28 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
                 "transport": ctx.warp.transport,
                 "error": ctx.warp.error,
             }))
+        }
+        ExtendedRequest::WarpConfigSave { text } => {
+            let cfg_path = warp_cfg_path(&warp_spec(ctx.scfg));
+            let old: serde_json::Value = fs::read_to_string(&cfg_path)
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or(serde_json::Value::Null);
+            let merged = match hiawan_steerd::control_ext::merge_warp_profile(&old, &text) {
+                Ok(v) => v,
+                Err(e) => return control_ext::render_operation_response(false, &e),
+            };
+            let rendered = match serde_json::to_string_pretty(&merged) {
+                Ok(s) => s,
+                Err(e) => {
+                    return control_ext::render_operation_response(false, &format!("render: {e}"))
+                }
+            };
+            if let Err(e) = super::write_0600(&cfg_path, &rendered) {
+                return control_ext::render_operation_response(false, &format!("{cfg_path}: {e}"));
+            }
+            event(ctx.ring, now, "warp: профиль обновлён через ctl");
+            control_ext::render_operation_response(true, &format!("профиль сохранён: {cfg_path}"))
         }
         ExtendedRequest::AwgStatus => {
             let cfg = awg_config(ctx.scfg);

@@ -167,10 +167,31 @@ fn warp_profile_secrets_are_redacted() {
 }
 
 #[test]
+fn warp_profile_merge_restores_redacted_secrets() {
+    let old = serde_json::json!({"access_token": "real", "endpoint_host": "1.2.3.4"});
+    let merged = merge_warp_profile(
+        &old,
+        r#"{"access_token":"<redacted>","endpoint_host":"5.6.7.8","mtu":1280}"#,
+    )
+    .unwrap();
+    assert_eq!(merged["access_token"], "real");
+    assert_eq!(merged["endpoint_host"], "5.6.7.8");
+    assert_eq!(merged["mtu"], 1280);
+    let replaced = merge_warp_profile(&old, r#"{"access_token":"new"}"#).unwrap();
+    assert_eq!(replaced["access_token"], "new");
+    assert!(merge_warp_profile(&old, "[]").is_err());
+    assert!(merge_warp_profile(&old, "{bad").is_err());
+}
+
+#[test]
 fn warp_config_method_is_parsed() {
     assert_eq!(
         parse(r#"{"method":"warp.config"}"#),
         Some(ExtendedRequest::WarpConfig)
+    );
+    assert_eq!(
+        parse(r#"{"method":"warp.config_save","params":{"text":"{}"}}"#),
+        Some(ExtendedRequest::WarpConfigSave { text: "{}".into() })
     );
 }
 

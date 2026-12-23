@@ -46,6 +46,7 @@
 					"warp_profile_create",
 					"warp_profile_delete",
 					"warp_config",
+					"warp_config_save",
 					"fptn_up",
 					"fptn_down",
 					"fptn_token_delete",
