@@ -45,6 +45,7 @@
 					"zapret2_remove",
 					"warp_profile_create",
 					"warp_profile_delete",
+					"warp_config",
 					"fptn_up",
 					"fptn_down",
 					"fptn_token_delete",

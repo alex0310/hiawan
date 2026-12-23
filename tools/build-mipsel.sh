@@ -22,9 +22,11 @@ cargo +nightly build -Z build-std=std,panic_abort --release \
 
 # tools/build-apks.sh ищет бинарники в target/<TARGET>/release
 mkdir -p target/mipsel-unknown-linux-musl/release
-cp -a /tmp/opencode/mipsel-target/mipsel-unknown-linux-musl/release/\
-{fptn-tcp-probe,hiawan-ctl,hiawan-masque,hiawan-sign,hiawan-steerd,plugin-awg,plugin-box,plugin-dnsd,plugin-fptn} \
-    target/mipsel-unknown-linux-musl/release/
+for bin in fptn-tcp-probe hiawan-ctl hiawan-masque hiawan-sign \
+    hiawan-steerd plugin-awg plugin-box plugin-dnsd plugin-fptn; do
+    cp -a "/tmp/opencode/mipsel-target/mipsel-unknown-linux-musl/release/$bin" \
+        target/mipsel-unknown-linux-musl/release/
+done
 
 # 2. kmod из kmod/ под ядро SDK (не трогаем aarch64 hiawan.ko в репо)
 rm -rf "$KMOD_SRC" "$KMOD_OUT"

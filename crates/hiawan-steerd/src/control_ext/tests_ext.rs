@@ -145,6 +145,36 @@ fn warp_profile_create_is_parsed() {
 }
 
 #[test]
+fn warp_profile_secrets_are_redacted() {
+    let mut p = serde_json::json!({
+        "access_token": "secret", "client_key_b64": "key",
+        "server_spki_b64": "spki", "private_key": "priv",
+        "token": "tok", "license": "lic", "device_id": "dev", "ipv4": "172.16.0.2"
+    });
+    redact_warp_profile(&mut p);
+    for k in [
+        "access_token",
+        "client_key_b64",
+        "server_spki_b64",
+        "private_key",
+        "token",
+        "license",
+    ] {
+        assert_eq!(p[k], "<redacted>", "key {k} leaked");
+    }
+    assert_eq!(p["device_id"], "dev");
+    assert_eq!(p["ipv4"], "172.16.0.2");
+}
+
+#[test]
+fn warp_config_method_is_parsed() {
+    assert_eq!(
+        parse(r#"{"method":"warp.config"}"#),
+        Some(ExtendedRequest::WarpConfig)
+    );
+}
+
+#[test]
 fn awg_control_methods_are_parsed() {
     assert_eq!(
         parse(r#"{"method":"awg.up"}"#),

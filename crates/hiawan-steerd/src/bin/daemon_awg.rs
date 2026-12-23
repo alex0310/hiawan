@@ -45,6 +45,31 @@ fn sync_route(iface: &str, up: bool, has_v6: bool, lines: &mut Vec<String>) {
 
 pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -> String {
     match req {
+        ExtendedRequest::WarpConfig => {
+            let spec: serde_json::Value = fs::read_to_string(&ctx.scfg.spec_path)
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or(serde_json::Value::Null);
+            let cfg_path = spec
+                .get("masque")
+                .and_then(|m| m.get("config"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("/etc/hiawan/warp-masque.json");
+            let mut profile: serde_json::Value = fs::read_to_string(cfg_path)
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or(serde_json::Value::Null);
+            hiawan_steerd::control_ext::redact_warp_profile(&mut profile);
+            frame(serde_json::json!({
+                "configured": profile.is_object(),
+                "config_path": cfg_path,
+                "enabled": spec.get("masque").and_then(|m| m.get("enabled")),
+                "profile": profile,
+                "state": ctx.warp.state,
+                "transport": ctx.warp.transport,
+                "error": ctx.warp.error,
+            }))
+        }
         ExtendedRequest::AwgStatus => {
             let cfg = awg_config(ctx.scfg);
             let up = cfg.as_ref().is_some_and(|c| is_up(&c.iface));

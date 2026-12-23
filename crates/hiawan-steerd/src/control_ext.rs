@@ -181,6 +181,7 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
             let (text, path) = awg_input(v)?;
             Some(ExtendedRequest::AwgParseConf { text, path })
         }
+        "warp.config" => Some(ExtendedRequest::WarpConfig),
         "awg.up" => Some(ExtendedRequest::AwgUp),
         "awg.down" => Some(ExtendedRequest::AwgDown),
         "awg.status" => Some(ExtendedRequest::AwgStatus),
@@ -400,6 +401,24 @@ pub fn restore_secrets(old: &str, new: &str) -> Result<String, String> {
         Err(e) => Err(format!("render: {e}")),
     }
 }
+/// Маскирует секреты профиля WARP/MASQUE перед отдачей в ctl/LuCI.
+pub fn redact_warp_profile(profile: &mut Value) {
+    if let Some(obj) = profile.as_object_mut() {
+        for key in [
+            "access_token",
+            "client_key_b64",
+            "server_spki_b64",
+            "private_key",
+            "token",
+            "license",
+        ] {
+            if obj.contains_key(key) {
+                obj.insert(key.to_string(), Value::String("<redacted>".to_string()));
+            }
+        }
+    }
+}
+
 pub fn render_spec_schema_response() -> String {
     json!({
         "jsonrpc":"2.0","id":1,

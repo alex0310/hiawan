@@ -71,6 +71,8 @@ pub enum ExtendedRequest {
         path: Option<String>,
         apply: bool,
     },
+    /// Конфигурация WARP/MASQUE для окна просмотра (секреты скрыты).
+    WarpConfig,
     /// Подъём/опускание AWG и его статус (one-shot конфигуратор).
     AwgUp,
     AwgDown,
