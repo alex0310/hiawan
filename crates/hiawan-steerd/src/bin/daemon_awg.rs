@@ -58,26 +58,53 @@ fn warp_spec(scfg: &hiawan_steerd::supervisor::SupervisorConfig) -> serde_json::
         .unwrap_or(serde_json::Value::Null)
 }
 
+fn warp_config_body(ctx: &ExtContext<'_>, redact: bool) -> serde_json::Value {
+    let spec = warp_spec(ctx.scfg);
+    let cfg_path = warp_cfg_path(&spec);
+    let mut profile: serde_json::Value = fs::read_to_string(&cfg_path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(serde_json::Value::Null);
+    if redact {
+        hiawan_steerd::control_ext::redact_warp_profile(&mut profile);
+    }
+    serde_json::json!({
+        "configured": profile.is_object(),
+        "config_path": cfg_path,
+        "enabled": spec.get("masque").and_then(|m| m.get("enabled")),
+        "profile": profile,
+        "state": ctx.warp.state,
+        "transport": ctx.warp.transport,
+        "error": ctx.warp.error,
+    })
+}
+
+fn awg_config_edit_body(scfg: &hiawan_steerd::supervisor::SupervisorConfig) -> serde_json::Value {
+    let spec = warp_spec(scfg);
+    let Some((name, output)) = spec
+        .get("outputs")
+        .and_then(serde_json::Value::as_object)
+        .and_then(|outs| {
+            outs.iter()
+                .find(|(_, v)| v.get("plugin").and_then(serde_json::Value::as_str) == Some("awg"))
+        })
+    else {
+        return serde_json::json!({ "ok": false, "message": "нет конфигурации AWG" });
+    };
+    let mut cfg = output.clone();
+    if let Err(e) =
+        hiawan_steerd::control_ext::resolve_secret_refs(&mut cfg, hiawan_steerd::secrets::resolve)
+    {
+        return serde_json::json!({ "ok": false, "message": e });
+    }
+    serde_json::json!({ "ok": true, "name": name, "config": cfg })
+}
+
 pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -> String {
     match req {
-        ExtendedRequest::WarpConfig => {
-            let spec = warp_spec(ctx.scfg);
-            let cfg_path = warp_cfg_path(&spec);
-            let mut profile: serde_json::Value = fs::read_to_string(&cfg_path)
-                .ok()
-                .and_then(|t| serde_json::from_str(&t).ok())
-                .unwrap_or(serde_json::Value::Null);
-            hiawan_steerd::control_ext::redact_warp_profile(&mut profile);
-            frame(serde_json::json!({
-                "configured": profile.is_object(),
-                "config_path": cfg_path,
-                "enabled": spec.get("masque").and_then(|m| m.get("enabled")),
-                "profile": profile,
-                "state": ctx.warp.state,
-                "transport": ctx.warp.transport,
-                "error": ctx.warp.error,
-            }))
-        }
+        ExtendedRequest::WarpConfig => frame(warp_config_body(ctx, true)),
+        ExtendedRequest::WarpConfigEdit => frame(warp_config_body(ctx, false)),
+        ExtendedRequest::AwgConfigEdit => frame(awg_config_edit_body(ctx.scfg)),
         ExtendedRequest::WarpConfigSave { text } => {
             let cfg_path = warp_cfg_path(&warp_spec(ctx.scfg));
             let old: serde_json::Value = fs::read_to_string(&cfg_path)

@@ -77,6 +77,10 @@ pub enum ExtendedRequest {
     WarpConfigSave {
         text: String,
     },
+    /// Профиль WARP/MASQUE с секретами для модального редактора.
+    WarpConfigEdit,
+    /// Конфигурация AWG с раскрытыми `file:`-секретами для модального редактора.
+    AwgConfigEdit,
     /// Подъём/опускание AWG и его статус (one-shot конфигуратор).
     AwgUp,
     AwgDown,

@@ -215,6 +215,8 @@ const methods = {
 	},
 	warp_config: { call: function() { return ctl('warp.config'); } },
 	warp_config_save: { args: { text: '' }, call: function(req) { return ctl('warp.config_save', { text: req.args.text }); } },
+	warp_config_edit: { call: function() { return ctl('warp.config_edit'); } },
+	awg_config_edit: { call: function() { return ctl('awg.config_edit'); } },
 	awg_up: { call: function() { return ctl('awg.up'); } },
 	awg_down: { call: function() { return ctl('awg.down'); } },
 	awg_status: { call: function() { return ctl('awg.status'); } },

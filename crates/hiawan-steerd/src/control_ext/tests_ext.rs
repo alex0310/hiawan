@@ -145,6 +145,31 @@ fn warp_profile_create_is_parsed() {
 }
 
 #[test]
+fn secret_refs_are_resolved_for_edit() {
+    let mut v = serde_json::json!({
+        "private_key": "file:/etc/hiawan/secrets/test-edit.key",
+        "endpoint": "1.2.3.4:51820"
+    });
+    let key = "TEST_EDIT_KEY_VALUE";
+    let dir = "/tmp/opencode";
+    let path = format!("{dir}/test-edit.key");
+    std::fs::write(&path, key).unwrap();
+    v["private_key"] = format!("file:{path}").into();
+    let resolver = |s: &str| {
+        std::fs::read_to_string(s.strip_prefix("file:").unwrap()).map_err(|e| e.to_string())
+    };
+    resolve_secret_refs(&mut v, resolver).unwrap();
+    assert_eq!(v["private_key"], key);
+    assert_eq!(v["endpoint"], "1.2.3.4:51820");
+    std::fs::remove_file(&path).unwrap();
+    assert!(resolve_secret_refs(
+        &mut serde_json::json!({"private_key": format!("file:{path}")}),
+        resolver
+    )
+    .is_err());
+}
+
+#[test]
 fn warp_profile_secrets_are_redacted() {
     let mut p = serde_json::json!({
         "access_token": "secret", "client_key_b64": "key",
@@ -192,6 +217,14 @@ fn warp_config_method_is_parsed() {
     assert_eq!(
         parse(r#"{"method":"warp.config_save","params":{"text":"{}"}}"#),
         Some(ExtendedRequest::WarpConfigSave { text: "{}".into() })
+    );
+    assert_eq!(
+        parse(r#"{"method":"warp.config_edit"}"#),
+        Some(ExtendedRequest::WarpConfigEdit)
+    );
+    assert_eq!(
+        parse(r#"{"method":"awg.config_edit"}"#),
+        Some(ExtendedRequest::AwgConfigEdit)
     );
 }
 

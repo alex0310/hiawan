@@ -186,6 +186,8 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
             let text = v.get("params")?.get("text")?.as_str()?.to_string();
             Some(ExtendedRequest::WarpConfigSave { text })
         }
+        "warp.config_edit" => Some(ExtendedRequest::WarpConfigEdit),
+        "awg.config_edit" => Some(ExtendedRequest::AwgConfigEdit),
         "awg.up" => Some(ExtendedRequest::AwgUp),
         "awg.down" => Some(ExtendedRequest::AwgDown),
         "awg.status" => Some(ExtendedRequest::AwgStatus),
@@ -441,6 +443,33 @@ pub fn merge_warp_profile(old: &Value, edited_text: &str) -> Result<Value, Strin
         }
     }
     Ok(merged)
+}
+
+/// Раскрыть `file:`-ссылки на секреты в копии конфига для модального редактора.
+/// После Save `spec.set` через `sync_secret_files` перенесёт литерал обратно
+/// в файл `0600`, поэтому секрет не остаётся в `spec.json`.
+pub fn resolve_secret_refs(
+    v: &mut Value,
+    resolve: impl Fn(&str) -> Result<String, String>,
+) -> Result<(), String> {
+    fn walk(v: &mut Value, resolve: &dyn Fn(&str) -> Result<String, String>) -> Result<(), String> {
+        match v {
+            Value::Object(map) => {
+                for val in map.values_mut() {
+                    walk(val, resolve)?;
+                }
+            }
+            Value::Array(items) => {
+                for val in items.iter_mut() {
+                    walk(val, resolve)?;
+                }
+            }
+            Value::String(s) if s.starts_with("file:") => *s = resolve(s)?,
+            _ => {}
+        }
+        Ok(())
+    }
+    walk(v, &resolve)
 }
 
 pub fn render_spec_schema_response() -> String {
