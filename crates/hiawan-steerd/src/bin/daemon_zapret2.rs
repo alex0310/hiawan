@@ -12,6 +12,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const INSTALL_LOG: &str = "/tmp/hiawan-zapret2-install.log";
 const INSTALL_CMD: &str = "curl -fsSL -o /tmp/hiawan-install-zapret2.sh https://raw.githubusercontent.com/alex0310/zapret2-openwrt/main/install-zapret2.sh && sh /tmp/hiawan-install-zapret2.sh --yes --no-lang-ru --allow-unsupported --start";
+/// Перед установкой освобождаем page cache и tmpfs: на роутерах с 58 МБ RAM
+/// распаковка архива + apk add в одной транзакции упиралась в OOM.
+const PREPARE_CMD: &str =
+    "sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; rm -rf /tmp/zapret2-install.*";
 const REMOVE_CMD: &str =
     "/etc/init.d/zapret2 stop; /etc/init.d/zapret2 disable; apk del zapret2 luci-app-zapret2";
 
@@ -248,6 +252,7 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             event(ctx.ring, now, "zapret2: install started");
             started("install");
             thread::spawn(|| {
+                let _ = run(PREPARE_CMD);
                 let (curl_ok, curl_text) = ensure_curl();
                 let (mut ok, text) = if curl_ok {
                     run(INSTALL_CMD)

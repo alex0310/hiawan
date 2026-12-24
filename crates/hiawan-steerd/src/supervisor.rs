@@ -95,6 +95,8 @@ pub struct PluginSupervisor {
     pub last_applied_spec: Option<String>,
     /// Сколько раз запуск/тик был отклонён общим бюджетом 15,9 МБ.
     pub rss_budget_rejections: u64,
+    /// Последний зафиксированный уровень давления памяти (для разовых предупреждений).
+    pub mem_pressure_level: u64,
     pub fptn: FptnRuntime,
     pub box_runtime: crate::box_runtime::BoxRuntime,
     pub rt: Option<Rtnetlink>,
@@ -296,9 +298,13 @@ impl PluginSupervisor {
         total_bytes(&samples)
     }
 
-    /// Решение о запуске следующего плагина с учётом общего бюджета (§1/§14).
+    /// Решение о запуске следующего плагина с учётом общего бюджета (§1/§14)
+    /// и реальной свободной памяти хоста (защита от OOM на малых роутерах).
     pub fn admit_plugin(&self) -> Result<(), crate::rss_budget::RssBudgetError> {
-        self.admit_plugin_with(self.running_rss_bytes())
+        self.admit_plugin_with_available(
+            self.running_rss_bytes(),
+            crate::plugins::available_memory_bytes(),
+        )
     }
 
     /// То же решение на готовой сумме — тестируется без `/proc`.
@@ -309,8 +315,29 @@ impl PluginSupervisor {
         crate::rss_budget::admit(current_bytes, crate::rss_budget::PLUGIN_SLOT_BYTES)
     }
 
+    /// Решение на готовой сумме и известной `MemAvailable`.
+    pub fn admit_plugin_with_available(
+        &self,
+        current_bytes: u64,
+        available_bytes: u64,
+    ) -> Result<(), crate::rss_budget::RssBudgetError> {
+        crate::rss_budget::admit_with_available(
+            current_bytes,
+            crate::rss_budget::PLUGIN_SLOT_BYTES,
+            available_bytes,
+        )
+    }
+
     /// Периодическая проверка общего бюджета: при превышении — `degraded` + лог.
     pub fn check_total_budget(&mut self, log: &mut dyn FnMut(&str)) -> bool {
+        let available = crate::plugins::available_memory_bytes();
+        let level = crate::rss_budget::pressure_level(available);
+        if level > self.mem_pressure_level && available > 0 {
+            log(&format!(
+                "давление памяти: уровень {level}, MemAvailable={available} байт"
+            ));
+        }
+        self.mem_pressure_level = level;
         let total = self.running_rss_bytes();
         self.check_total_budget_with(total, log)
     }

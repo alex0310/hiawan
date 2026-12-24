@@ -213,6 +213,7 @@ pub fn handle_tick(
             || m.contains("VmRSS")
             || m.contains("ошибка")
             || m.contains("запрещён")
+            || m.contains("давление памяти")
             || m.contains("spawn")
         {
             log_warn(ring, now_ms, m);
@@ -465,8 +466,10 @@ pub fn metrics_body(
             rtt_ms: 0,
             ewma_rtt_ms: 0,
             jitter_ms: 0,
-            pressure_level: 0,
-            memory_available_bytes: 0,
+            pressure_level: hiawan_steerd::rss_budget::pressure_level(
+                hiawan_steerd::plugins::available_memory_bytes(),
+            ),
+            memory_available_bytes: hiawan_steerd::plugins::available_memory_bytes(),
             external_desync_present: u8::from(engine.coexistence_conflict()),
         },
     ));

@@ -464,6 +464,12 @@ fn awg_runtime_config_is_0600_and_matches_plugin_contract() {
 }
 
 #[test]
+fn available_memory_is_non_negative_and_bounded() {
+    let avail = super::available_memory_bytes();
+    assert!(avail < 1024 * 1024 * 1024 * 1024);
+}
+
+#[test]
 fn box_config_debug_redacts_profile() {
     let c = super::BoxPluginConfig {
         output_name: "box".into(),

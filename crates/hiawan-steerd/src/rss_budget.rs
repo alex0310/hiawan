@@ -30,16 +30,50 @@ pub fn exceeded(total_bytes: u64) -> bool {
     total_bytes > TOTAL_BUDGET_BYTES
 }
 
-/// Разрешить запуск, только если сумма не превышает общий лимит.
-pub fn admit(current_bytes: u64, candidate_bytes: u64) -> Result<(), RssBudgetError> {
+/// Эффективный потолок на малооперативной памяти: не более половины
+/// доступной RAM, но никогда выше фиксированного предела ТЗ.
+/// `0` означает «MemAvailable неизвестна» → возвращается полный лимит.
+pub fn effective_budget_bytes(available_bytes: u64) -> u64 {
+    if available_bytes == 0 {
+        return TOTAL_BUDGET_BYTES;
+    }
+    TOTAL_BUDGET_BYTES.min(available_bytes / 2)
+}
+
+/// Уровень давления памяти для метрики `hiawan_pressure_level`:
+/// 0 — норма, 1 — мало (< 8 МБ), 2 — критично (< 4 МБ).
+pub fn pressure_level(available_bytes: u64) -> u64 {
+    if available_bytes == 0 {
+        0
+    } else if available_bytes < 4 * 1024 * 1024 {
+        2
+    } else if available_bytes < 8 * 1024 * 1024 {
+        1
+    } else {
+        0
+    }
+}
+
+/// Разрешить запуск с учётом доступной памяти хоста.
+pub fn admit_with_available(
+    current_bytes: u64,
+    candidate_bytes: u64,
+    available_bytes: u64,
+) -> Result<(), RssBudgetError> {
+    let limit = effective_budget_bytes(available_bytes);
     let total = current_bytes.saturating_add(candidate_bytes);
-    if total > TOTAL_BUDGET_BYTES {
+    if total > limit {
         Err(RssBudgetError {
             current_bytes,
             candidate_bytes,
-            limit_bytes: TOTAL_BUDGET_BYTES,
+            limit_bytes: limit,
         })
     } else {
         Ok(())
     }
+}
+
+/// Разрешить запуск, только если сумма не превышает общий лимит.
+pub fn admit(current_bytes: u64, candidate_bytes: u64) -> Result<(), RssBudgetError> {
+    admit_with_available(current_bytes, candidate_bytes, 0)
 }
