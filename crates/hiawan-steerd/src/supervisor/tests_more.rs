@@ -64,6 +64,23 @@ fn reap_children_is_safe() {
 }
 
 #[test]
+fn reap_children_does_not_steal_unrelated_command_child() {
+    use std::process::{Command, Stdio};
+    let mut s = PluginSupervisor::new();
+    let _ = take_log();
+    let mut child = Command::new("sh")
+        .args(["-c", "exit 0"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Раньше waitpid(-1) забирал этого ребёнка и Command::wait() падал с ECHILD.
+    s.reap_children(1000, &mut log);
+    assert!(child.wait().unwrap().success());
+    assert!(take_log().is_empty());
+}
+
+#[test]
 fn tick_backoff_retries_when_wanted() {
     let mut s = PluginSupervisor::new();
     let mut p = RuntimePlugin::new("x".into(), 1);

@@ -151,15 +151,18 @@ impl PluginSupervisor {
     }
 
     /// Обработать SIGCHLD: собрать завершившихся детей и обновить состояние.
+    /// Только по известным PID: `waitpid(-1)` крадёт потомков у потоков,
+    /// запускающих внешние команды (`Command::output()` → ECHILD), например
+    /// установщик Zapret2.
     pub fn reap_children(&mut self, now_ms: u64, log: &mut dyn FnMut(&str)) {
-        loop {
+        let known: Vec<i32> = self.plugins.values().filter_map(|p| p.pid).collect();
+        for pid in known {
             let mut status: i32 = 0;
-            let pid = unsafe { libc::waitpid(-1, &mut status as *mut i32, libc::WNOHANG) };
-            if pid <= 0 {
-                break;
-            }
-            if let Some(name) = self.name_by_pid(pid) {
-                self.on_child_exit(&name, pid, status, now_ms, log);
+            let r = unsafe { libc::waitpid(pid, &mut status as *mut i32, libc::WNOHANG) };
+            if r == pid {
+                if let Some(name) = self.name_by_pid(pid) {
+                    self.on_child_exit(&name, pid, status, now_ms, log);
+                }
             }
         }
         self.degraded = self.status_degraded();
