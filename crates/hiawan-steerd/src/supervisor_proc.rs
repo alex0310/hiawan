@@ -34,6 +34,23 @@ pub fn kill_process_group(pid: i32, sig: i32) -> io::Result<()> {
     }
 }
 
+/// SIGKILL группе процессов и дождаться (reap) прямого ребёнка, чтобы
+/// неудачный запуск плагина не оставлял зомби в таблице процессов.
+pub fn kill_and_reap(pid: i32) {
+    let _ = kill_process_group(pid, libc::SIGKILL);
+    let mut status = 0i32;
+    loop {
+        let rc = unsafe { libc::waitpid(pid, &mut status as *mut i32, 0) };
+        if rc == pid {
+            break;
+        }
+        if rc < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        break;
+    }
+}
+
 /// Преобразование C-строки с фиксированным сообщением об ошибке.
 fn cstring_arg(bytes: &[u8], what: &'static str) -> io::Result<CString> {
     match CString::new(bytes) {

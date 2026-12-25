@@ -68,7 +68,7 @@ fn reap_children_does_not_steal_unrelated_command_child() {
     use std::process::{Command, Stdio};
     let mut s = PluginSupervisor::new();
     let _ = take_log();
-    let mut child = Command::new("sh")
+    let mut child = Command::new("/bin/sh")
         .args(["-c", "exit 0"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())

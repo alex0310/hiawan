@@ -8,7 +8,7 @@ use crate::plugins::{
     backoff_ms, chown_runtime_in, cleanup_plugin_socket, plugin_exec_path, plugin_sig_path,
     prepare_plugin_runtime, BoxPluginConfig, PluginState, PLUGIN_RUN_BASE, READY_TIMEOUT_MS,
 };
-use crate::supervisor_proc::{kill_process_group, spawn_plugin, wait_ready};
+use crate::supervisor_proc::{kill_and_reap, spawn_plugin, wait_ready};
 use crate::verifier::verify_artifact;
 use std::fs::File;
 use std::os::unix::io::AsRawFd;
@@ -98,7 +98,7 @@ impl StartProbe for RealProbe {
     }
 
     fn kill(&self, pid: i32) {
-        let _ = kill_process_group(pid, libc::SIGKILL);
+        kill_and_reap(pid);
     }
 }
 

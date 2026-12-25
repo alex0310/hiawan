@@ -51,6 +51,27 @@ fn kill_process_group_nonexistent_fails() {
 }
 
 #[test]
+fn kill_and_reap_removes_child_without_zombie() {
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0);
+    if pid == 0 {
+        unsafe {
+            let _ = libc::setsid();
+            libc::sleep(30);
+            libc::_exit(0);
+        }
+    }
+    kill_and_reap(pid);
+    let mut status = 0i32;
+    let rc = unsafe { libc::waitpid(pid, &mut status as *mut i32, libc::WNOHANG) };
+    assert_eq!(rc, -1);
+    assert_eq!(
+        io::Error::last_os_error().raw_os_error(),
+        Some(libc::ECHILD)
+    );
+}
+
+#[test]
 fn wait_ready_detects_marker_and_timeout() {
     let name = format!("ready{}", std::process::id());
     let dir = crate::plugins::plugin_work_dir(&name);

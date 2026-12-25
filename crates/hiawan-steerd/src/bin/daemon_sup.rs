@@ -45,13 +45,9 @@ pub fn sup_config(cfg: &DaemonConfig) -> SupervisorConfig {
     }
 }
 
-pub fn log_info(ring: &mut LogRing, now_ms: u64, msg: &str) {
-    let _ = ring.push(LogLevel::Info, now_ms, msg.as_bytes());
-}
-
-pub fn log_warn(ring: &mut LogRing, now_ms: u64, msg: &str) {
-    let _ = ring.push(LogLevel::Warn, now_ms, msg.as_bytes());
-}
+#[path = "daemon_sup/logging.rs"]
+mod logging;
+pub use logging::{log_info, log_warn};
 
 /// Применить спеку и свежую политику маршрутизации доменов. Политика меняется
 /// при успешном принятии спеки; degraded-состояние плагинов не отменяет её —
