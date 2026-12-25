@@ -20,7 +20,10 @@ use std::path::Path;
 use std::string::{String, ToString};
 use std::vec::Vec;
 
-pub const ONE_SHOT_TIMEOUT_MS: u64 = 2000;
+/// Конфигуратор живёт до 2 с (свой таймаут сервера) плюс время bootstrap
+/// `awg setconf` на медленном mipsel. Прежние 2 с убивали его в гонке до
+/// создания интерфейса; 5 с дают запас на старт и на awg 3.1.
+pub const ONE_SHOT_TIMEOUT_MS: u64 = 15000;
 pub const ONE_SHOT_PLUGIN: &str = "awg";
 
 /// Что сделать с интерфейсом при изменении спеки.

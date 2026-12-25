@@ -68,7 +68,7 @@ fn rejects_bad_envelope() {
 
 #[test]
 fn up_success_and_failure() {
-    let mut s = server(vec![CmdOutput::ok(); 7]);
+    let mut s = server(vec![CmdOutput::ok(); 6]);
     let reply = s.handle_line(&up_request()).unwrap();
     let (id, code, text) = parse_reply(&reply);
     assert_eq!(id, Some(7));
@@ -84,14 +84,11 @@ fn up_success_and_failure() {
     assert_eq!(code, Some(-32602));
     assert!(text.contains("iface"));
 
-    let mut s = server(vec![
-        CmdOutput::ok(),
-        CmdOutput {
-            status: 1,
-            stdout: String::new(),
-            stderr: "Unknown device type".into(),
-        },
-    ]);
+    let mut s = server(vec![CmdOutput {
+        status: 1,
+        stdout: String::new(),
+        stderr: "Unknown device type".into(),
+    }]);
     let (_, code, text) = parse_reply(&s.handle_line(&up_request()).unwrap());
     assert_eq!(code, Some(-32000));
     assert!(text.contains("userspace-fallback"));
@@ -99,7 +96,7 @@ fn up_success_and_failure() {
 
 #[test]
 fn down_uses_saved_or_explicit_iface() {
-    let mut s = server(vec![CmdOutput::ok(); 8]);
+    let mut s = server(vec![CmdOutput::ok(); 7]);
     assert!(s.handle_line(&up_request()).unwrap().contains("\"result\""));
     let reply = s
         .handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"awg.down","params":{}}"#)

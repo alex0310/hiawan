@@ -87,7 +87,8 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
     // сокеты демона попадают в output-цепь с bypass и ушли бы в WAN.
     let via_tunnel = p.device.starts_with("tun-")
         || p.device.starts_with("hiawan-masque")
-        || p.device == "hiawan_warp0";
+        || p.device == "hiawan_warp0"
+        || p.device == "wg_warp";
     let mut ping_args: Vec<&str> = vec!["-c", "3", "-W", "2"];
     if via_tunnel {
         ping_args.push("-I");

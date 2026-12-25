@@ -23,7 +23,10 @@ pub const DEFAULT_SPEC_PATH: &str = "/etc/hiawan/spec.json";
 pub const RESPAWN_BACKOFF_MS: [u64; 5] = [1000, 2000, 4000, 8000, 30_000];
 pub const STOP_TIMEOUT_MS: u64 = 3000;
 /// Максимум ожидания маркера готовности после fork/exec плагина.
-pub const READY_TIMEOUT_MS: u64 = 2000;
+/// На медленном mipsel старт плагина (загрузка 1 МБ бинарника + TLS-конфиг)
+/// иногда не укладывается в 2 с при перезапуске под нагрузкой; 5 с не дают
+/// ложного degraded, но всё ещё быстро ловят зависший плагин.
+pub const READY_TIMEOUT_MS: u64 = 10000;
 pub const RSS_LIMIT_KB: u64 = 5120;
 pub const RLIMIT_AS_BYTES: u64 = 16 * 1024 * 1024;
 

@@ -222,14 +222,15 @@ pub fn render_anti_loop_rules(
         ),
     ];
     // Endpoint WARP всегда через основной wan, иначе туннель завернётся сам в себя.
+    // Для PPPoE/point-to-point шлюза нет — маршрут без `via`.
     for ep in &profile.endpoints {
         if let Ok(ip) = ep.host.parse::<std::net::Ipv4Addr>() {
-            out.push(std::format!(
-                "ip route replace {}/32 via {} dev {}",
-                ip,
-                wan_gw,
-                wan_dev
-            ));
+            let route = if wan_gw.is_empty() {
+                std::format!("ip route replace {}/32 dev {}", ip, wan_dev)
+            } else {
+                std::format!("ip route replace {}/32 via {} dev {}", ip, wan_gw, wan_dev)
+            };
+            out.push(route);
         }
     }
     // fwmark на сокет WG и Bypass для исходящих UDP пакетов самого туннеля.

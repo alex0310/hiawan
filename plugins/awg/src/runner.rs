@@ -129,8 +129,11 @@ pub fn up<R: CmdRunner>(runner: &R, cfg: &AwgConfig, dir: &Path) -> Result<PathB
         .map_err(|e| format!("не записан 0600-конфиг: {e}"))?;
 
     // Идемпотентность: повторный `awg.up` снимает прежний интерфейс до add.
-    // Ошибку pre-delete намеренно игнорируем: интерфейса может не быть.
-    rollback(runner, &cfg.iface);
+    // Отсутствующий интерфейс не трогаем: `ip link del` на нём на холодной
+    // вспышке mipsel может занять секунды и съесть таймаут one-shot.
+    if Path::new("/sys/class/net").join(&cfg.iface).exists() {
+        rollback(runner, &cfg.iface);
+    }
 
     let add = argv(&[
         "ip",

@@ -13,6 +13,9 @@ use hiawan_core::spec::parse_spec;
 pub use route_policy_domains::parse_domains;
 /// Устройство туннеля MASQUE/WARP; совпадает с `hiawan_masque::config::MASQUE_IFACE`.
 const MASQUE_IFACE: &str = "hiawan-masque0";
+/// Устройство WARP WireGuard (`hiawan_ctl::warp::WARP_IFACE`): тот же
+/// route_id 1 / table 101, но интерфейс создаётся `warp up --profile`.
+const WARP_WG_IFACE: &str = "wg_warp";
 use route_policy_domains::{list_domains, resolve_path};
 use std::collections::BTreeMap;
 use std::fs;
@@ -75,7 +78,12 @@ fn build_from_parsed(spec: &Spec, base: &Path) -> BuildResult {
             // Интерфейсный выход MASQUE/WARP: route_id 1 → ip rule 1000 →
             // table 101. Без этого правила `out: masque` игнорировались,
             // а nft-наборы hiawan_v4_1/hiawan_v6_1 не создавались.
-            OutputKind::Interface if output.device.as_deref() == Some(MASQUE_IFACE) => {
+            OutputKind::Interface
+                if matches!(
+                    output.device.as_deref(),
+                    Some(MASQUE_IFACE) | Some(WARP_WG_IFACE)
+                ) =>
+            {
                 Some(ROUTE_ID_WARP)
             }
             _ => None,

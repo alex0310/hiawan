@@ -211,6 +211,10 @@ pub(crate) fn awg_import(
     let result = (|| -> Result<Value, String> {
         let section = write_awg_output(&ctx.scfg.spec_path, name, text)?;
         if apply {
+            // Импорт — явное добавление конфига пользователем: даже если
+            // такой же output уже был в памяти (например, туннель опущен
+            // кнопкой Down), one-shot должен поднять интерфейс заново.
+            ctx.supervisor.last_awg_config = None;
             let out = apply_spec(
                 ctx.supervisor,
                 ctx.scfg,

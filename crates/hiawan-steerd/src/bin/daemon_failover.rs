@@ -5,6 +5,7 @@
 
 use hiawan_steerd::{nftsets, tunnel_failover};
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -95,6 +96,10 @@ fn check(spec_path: &str) {
             checked += 1;
             let iface = if route_id == 2 {
                 "tun-fptn0"
+            } else if Path::new("/sys/class/net/wg_warp").exists()
+                && !Path::new("/sys/class/net/hiawan-masque0").exists()
+            {
+                "wg_warp"
             } else {
                 "hiawan-masque0"
             };

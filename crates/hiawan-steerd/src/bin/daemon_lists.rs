@@ -212,7 +212,8 @@ pub(crate) fn detect_targets(
         .and_then(|m| m.get("enabled"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false)
-        || probe.path_exists("/etc/hiawan/warp-masque.json");
+        || probe.path_exists("/etc/hiawan/warp-masque.json")
+        || probe.path_exists("/etc/hiawan/warp.json");
     let fptn_installed = probe.path_exists("/usr/libexec/hiawan/plugin-fptn");
     let fptn_configured = plugin_configured(&spec, "fptn");
     let zapret2 = probe.path_exists(ZAPRET2_INIT)

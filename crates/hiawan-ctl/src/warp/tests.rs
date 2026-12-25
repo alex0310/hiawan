@@ -234,6 +234,12 @@ fn anti_loop_rules_use_mask_and_bypass() {
     assert!(cmds.iter().any(|c| c.contains("fwmark")));
     assert!(cmds.iter().any(|c| c.contains("162.159.192.1/32")));
     assert!(cmds.iter().any(|c| c.contains("default dev wg_warp")));
+    // PPPoE/point-to-point: без шлюза endpoint-маршрут идёт просто через dev.
+    let pppoe = render_anti_loop_rules(&profile(), "pppoe-wan", "", WarpDriver::Wireguard);
+    assert!(pppoe
+        .iter()
+        .any(|c| c == "ip route replace 162.159.192.1/32 dev pppoe-wan"));
+    assert!(!pppoe.iter().any(|c| c.contains("162.159.192.1/32 via")));
 }
 
 #[test]

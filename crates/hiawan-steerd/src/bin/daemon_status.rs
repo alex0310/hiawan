@@ -70,6 +70,38 @@ pub(crate) fn status_views(
     (plugins, fptn, warp.view(), budget)
 }
 
+/// Проверить профиль WARP и выбрать транспорт по содержимому JSON:
+/// WireGuard-профиль (`warp.json`) → `warp up --profile`, MASQUE-профиль
+/// (`warp-masque.json`) → `warp masque up --config`. Если в спеке оставлен
+/// путь MASQUE по умолчанию, а самого файла нет, но лежит добавленный
+/// пользователем `warp.json`, берём его — иначе добавленный конфиг не
+/// поднимался автоматически.
+fn resolve_warp_profile(warp: &mut WarpRuntime) {
+    use hiawan_steerd::warp_runtime::{
+        profile_is_wireguard, DEFAULT_MASQUE_PROFILE, DEFAULT_WARP_PROFILE,
+    };
+    use std::path::Path;
+
+    if !warp.enabled {
+        return;
+    }
+    if !Path::new(&warp.config).exists()
+        && warp.config == DEFAULT_MASQUE_PROFILE
+        && Path::new(DEFAULT_WARP_PROFILE).exists()
+    {
+        warp.config = DEFAULT_WARP_PROFILE.to_string();
+    }
+    if let Ok(text) = fs::read_to_string(&warp.config) {
+        warp.transport = if profile_is_wireguard(&text) {
+            "wireguard".to_string()
+        } else {
+            "masque".to_string()
+        };
+    } else if warp.config == DEFAULT_WARP_PROFILE {
+        warp.transport = "wireguard".to_string();
+    }
+}
+
 /// Поднять/опустить WARP через демона. Секреты не принимаются и не логируются.
 pub(crate) fn warp_command(
     scfg: &SupervisorConfig,
@@ -81,6 +113,7 @@ pub(crate) fn warp_command(
 
     let text = fs::read_to_string(&scfg.spec_path).unwrap_or_default();
     *warp = WarpRuntime::from_spec_text(&text);
+    resolve_warp_profile(warp);
     if up && !warp.enabled {
         warp.mark_error("masque/warp не включён в spec.json", now_ms);
         return control::render_warp_response(false, &warp.state, &warp.error);

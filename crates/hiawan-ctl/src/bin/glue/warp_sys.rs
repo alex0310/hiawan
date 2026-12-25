@@ -37,6 +37,39 @@ fn resolve_license(opts: &WarpOptions<'_>) -> Result<Option<String>, String> {
     Ok(opts.license.map(|s| s.to_string()))
 }
 
+/// Первая строка `ip -4 route show default` → (`dev`, `via`). В отличие от
+/// старых хардкодов `eth0`/`192.168.1.1`, берёт реальный WAN-интерфейс
+/// (на роутере это `eth0.2`/PPPoE), чтобы endpoint-маршрут WARP не завернул
+/// туннель в себя и не ломался на другом шлюзе.
+fn current_default_route() -> Option<(String, Option<String>)> {
+    let out = Process::new("sh")
+        .arg("-c")
+        .arg("ip -4 route show default 2>/dev/null | head -n 1")
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&out.stdout);
+    warp::masque_route::parse_ipv4_default_route(line.trim())
+}
+
+fn detect_wan_dev() -> String {
+    std::env::var("HIAWAN_WAN_DEV")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| current_default_route().map(|(dev, _)| dev))
+        .unwrap_or_else(|| "wan".to_string())
+}
+
+/// Пустая строка означает «без via» (PPPoE/point-to-point).
+fn detect_wan_gw() -> String {
+    std::env::var("HIAWAN_WAN_GW")
+        .ok()
+        .or_else(|| current_default_route().and_then(|(_, via)| via))
+        .unwrap_or_default()
+}
+
 pub(super) fn warp_cmd(action: WarpAction, profile_path: &str, opts: WarpOptions<'_>) -> i32 {
     // Читаем лицензию до destructuring: `--license-file` не должен светить ключ
     // в argv, а старый флаг --license получает предупреждение.
@@ -111,9 +144,8 @@ pub(super) fn warp_cmd(action: WarpAction, profile_path: &str, opts: WarpOptions
                 return 1;
             }
             let commands = if action == WarpAction::Up {
-                let wan_dev = std::env::var("HIAWAN_WAN_DEV").unwrap_or_else(|_| "eth0".into());
-                let wan_gw =
-                    std::env::var("HIAWAN_WAN_GW").unwrap_or_else(|_| "192.168.1.1".into());
+                let wan_dev = detect_wan_dev();
+                let wan_gw = detect_wan_gw();
                 let mut v = warp::render_interface_commands(&p, driver);
                 v.extend(warp::render_anti_loop_rules(&p, &wan_dev, &wan_gw, driver));
                 v.extend(warp::render_firewall_commands(true));

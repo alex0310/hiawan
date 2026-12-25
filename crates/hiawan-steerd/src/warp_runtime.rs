@@ -7,6 +7,26 @@ use alloc::vec::Vec;
 use hiawan_core::spec;
 
 pub const DEFAULT_WARP_PROFILE: &str = "/etc/hiawan/warp.json";
+/// Профиль enroll MASQUE по умолчанию (рядом лежит `masque.json` демона).
+pub const DEFAULT_MASQUE_PROFILE: &str = "/etc/hiawan/warp-masque.json";
+
+/// Профиль WireGuard/WARP (не MASQUE): содержит приватный/публичный
+/// WireGuard-ключ или список endpoints. Нужен, чтобы один и тот же
+/// `spec.masque.config` автоматически выбирал `warp up --profile` для
+/// WireGuard и `warp masque up` для MASQUE.
+pub fn profile_is_wireguard(text: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
+        return false;
+    };
+    let Some(obj) = v.as_object() else {
+        return false;
+    };
+    let masque = obj.contains_key("client_key_b64") || obj.contains_key("server_spki_b64");
+    let wireguard = obj.contains_key("private_key")
+        || obj.contains_key("peer_public_key")
+        || obj.contains_key("endpoints");
+    !masque && wireguard
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WarpRuntime {
@@ -43,11 +63,10 @@ impl WarpRuntime {
             out.enabled = masque.enabled;
             if masque.enabled {
                 out.transport = "masque".to_string();
-                if let Some(config) = masque.config {
-                    if !config.is_empty() {
-                        out.config = config;
-                    }
-                }
+                out.config = masque
+                    .config
+                    .filter(|c| !c.is_empty())
+                    .unwrap_or_else(|| DEFAULT_MASQUE_PROFILE.to_string());
             }
         }
         out
@@ -158,6 +177,35 @@ mod tests {
                 "--apply"
             ]
         );
+    }
+
+    #[test]
+    fn default_masque_profile_is_used_when_config_is_absent() {
+        let spec = r#"{
+          "version":2,"lan":{"devices":["br-lan"]},
+          "outputs":{"direct":{"kind":"direct"}},
+          "rules":[{"name":"all","out":"direct"}],
+          "masque":{"enabled":true}
+        }"#;
+        let r = WarpRuntime::from_spec_text(spec);
+        assert!(r.enabled);
+        assert_eq!(r.config, DEFAULT_MASQUE_PROFILE);
+        assert_eq!(r.transport, "masque");
+    }
+
+    #[test]
+    fn wireguard_profiles_are_distinguished_from_masque() {
+        assert!(profile_is_wireguard(
+            r#"{"private_key":"x","peer_public_key":"y"}"#
+        ));
+        assert!(profile_is_wireguard(r#"{"endpoints":[]}"#));
+        assert!(!profile_is_wireguard(
+            r#"{"client_key_b64":"a","private_key":"x"}"#
+        ));
+        assert!(!profile_is_wireguard(r#"{"server_spki_b64":"a"}"#));
+        assert!(!profile_is_wireguard("{}"));
+        assert!(!profile_is_wireguard("[]"));
+        assert!(!profile_is_wireguard("bad json"));
     }
 
     #[test]

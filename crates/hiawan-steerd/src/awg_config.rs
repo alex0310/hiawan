@@ -204,6 +204,24 @@ pub fn firewall_commands(iface: &str, enabled: bool) -> Vec<Vec<String>> {
 /// считать ли операцию успешной по состоянию интерфейса.
 #[cfg(any(test, feature = "std-io"))]
 pub fn sync_firewall_zone(iface: &str, enabled: bool, log: &mut dyn FnMut(&str)) -> bool {
+    if iface.is_empty() {
+        return true;
+    }
+    // Повторный apply/up не должен каждый раз делать `fw4 reload` (на
+    // mipsel это ~15 с): если зона уже указывает на этот интерфейс (или её
+    // нет при down), состояние уже соответствует желаемому.
+    let current = std::process::Command::new("uci")
+        .args(["-q", "get", &format!("firewall.{FW4_ZONE}.device")])
+        .output();
+    let present = current
+        .as_ref()
+        .is_ok_and(|out| out.status.success() && !out.stdout.is_empty());
+    let same_device = current.as_ref().is_ok_and(|out| {
+        out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == iface
+    });
+    if (enabled && same_device) || (!enabled && !present) {
+        return true;
+    }
     let mut ok = true;
     for cmd in firewall_commands(iface, enabled) {
         let Some((prog, args)) = cmd.split_first() else {

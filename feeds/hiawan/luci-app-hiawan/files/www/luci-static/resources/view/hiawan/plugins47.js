@@ -105,6 +105,8 @@ function openJsonEditor(title, initialText, onDelete, onSave) {
 			return runBusy('Delete', onDelete);
 		}
 	}, 'Delete');
+	if (!onDelete)
+		delBtn.style.display = 'none';
 	var saveBtn = E('button', {
 		'class': 'cbi-button cbi-button-positive',
 		'click': function() {
@@ -776,13 +778,13 @@ var PluginsView = view.extend({
 		function editWarp() {
 			// Для редактирования показываем реальные ключи и токены;
 			// окно Current configuration остаётся с замаскированными секретами.
+			// Если профиля ещё нет — открываем пустой объект, чтобы можно было
+			// добавить WARP WireGuard JSON и сразу поднять туннель.
 			return callWarpConfigEdit().then(function(res) {
-				if (!res || !res.configured) {
-					showResult({ error: 'нет конфигурации WARP' });
-					return;
-				}
-				openJsonEditor('Edit JSON: ' + (res.config_path || 'WARP'),
-					JSON.stringify(res.profile || {}, null, 2), warpDeleteProfile, saveWarpEdit);
+				var has = !!(res && res.configured);
+				var profile = (has && res.profile && typeof res.profile === 'object') ? res.profile : {};
+				openJsonEditor((has ? 'Edit JSON: ' : 'Add JSON: ') + ((res && res.config_path) || 'WARP'),
+					JSON.stringify(profile, null, 2), has ? warpDeleteProfile : null, saveWarpEdit);
 			}).catch(function(e) { showResult({ error: String(e) }) });
 		}
 		function saveWarpEdit(text) {

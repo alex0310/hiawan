@@ -56,26 +56,25 @@ fn system_runner_executes_command() {
 #[test]
 fn up_uses_kmod_and_never_puts_secrets_in_argv() {
     let dir = tmpdir("up");
-    let runner = MockRunner::with_results(vec![CmdOutput::ok(); 7]);
+    let runner = MockRunner::with_results(vec![CmdOutput::ok(); 6]);
     let cfg = parse(&base()).unwrap();
     let path = up(&runner, &cfg, &dir).unwrap();
     assert_eq!(path, dir.join("awg0.conf"));
     let calls = runner.calls();
-    assert_eq!(calls.len(), 7);
-    assert_eq!(calls[0], argv(&["ip", "link", "del", "dev", "awg0"]));
+    assert_eq!(calls.len(), 6);
     assert_eq!(
-        calls[1],
+        calls[0],
         argv(&["ip", "link", "add", "dev", "awg0", "type", "amneziawg"])
     );
-    assert_eq!(calls[2][0], "awg");
-    assert_eq!(calls[2][1], "setconf");
-    assert_eq!(calls[2][2], "awg0");
+    assert_eq!(calls[1][0], "awg");
+    assert_eq!(calls[1][1], "setconf");
+    assert_eq!(calls[1][2], "awg0");
     assert_eq!(
-        calls[3],
+        calls[2],
         argv(&["ip", "link", "set", "dev", "awg0", "mtu", "1280"])
     );
     assert_eq!(
-        calls[4],
+        calls[3],
         argv(&[
             "ip",
             "addr",
@@ -87,7 +86,7 @@ fn up_uses_kmod_and_never_puts_secrets_in_argv() {
         ])
     );
     assert_eq!(
-        calls[5],
+        calls[4],
         argv(&[
             "ip",
             "addr",
@@ -98,7 +97,7 @@ fn up_uses_kmod_and_never_puts_secrets_in_argv() {
             "noprefixroute"
         ])
     );
-    assert_eq!(calls[6], argv(&["ip", "link", "set", "dev", "awg0", "up"]));
+    assert_eq!(calls[5], argv(&["ip", "link", "set", "dev", "awg0", "up"]));
     assert!(!calls.iter().flatten().any(|a| a.contains(&cfg.private_key)));
     let body = fs::read_to_string(&path).unwrap();
     assert!(body.contains(&cfg.private_key));
@@ -109,7 +108,6 @@ fn up_rolls_back_on_setconf_failure() {
     let dir = tmpdir("rollback");
     let runner = MockRunner::with_results(vec![
         CmdOutput::ok(),
-        CmdOutput::ok(),
         CmdOutput {
             status: 1,
             stdout: String::new(),
@@ -119,13 +117,13 @@ fn up_rolls_back_on_setconf_failure() {
     ]);
     let err = up(&runner, &parse(&base()).unwrap(), &dir).unwrap_err();
     assert!(err.contains("bad config"));
-    assert_eq!(runner.calls().len(), 4);
+    assert_eq!(runner.calls().len(), 3);
     assert_eq!(
         runner.calls()[0],
-        argv(&["ip", "link", "del", "dev", "awg0"])
+        argv(&["ip", "link", "add", "dev", "awg0", "type", "amneziawg"])
     );
     assert_eq!(
-        runner.calls()[3],
+        runner.calls()[2],
         argv(&["ip", "link", "del", "dev", "awg0"])
     );
     assert!(!dir.join("awg0.conf").exists());
@@ -159,35 +157,29 @@ fn up_rolls_back_on_link_configuration_failure() {
 #[test]
 fn up_cleans_up_on_add_failure() {
     let dir = tmpdir("addfail");
-    let runner = MockRunner::with_results(vec![
-        CmdOutput::ok(),
-        CmdOutput {
-            status: 1,
-            stdout: String::new(),
-            stderr: "RTNETLINK answers: File exists".into(),
-        },
-    ]);
+    let runner = MockRunner::with_results(vec![CmdOutput {
+        status: 1,
+        stdout: String::new(),
+        stderr: "RTNETLINK answers: File exists".into(),
+    }]);
     assert!(up(&runner, &parse(&base()).unwrap(), &dir)
         .unwrap_err()
         .contains("File exists"));
-    assert_eq!(runner.calls().len(), 2);
+    assert_eq!(runner.calls().len(), 1);
     assert!(!dir.join("awg0.conf").exists());
 }
 
 #[test]
 fn up_never_falls_back_to_userspace() {
     let dir = tmpdir("nomodule");
-    let runner = MockRunner::with_results(vec![
-        CmdOutput::ok(),
-        CmdOutput {
-            status: 1,
-            stdout: String::new(),
-            stderr: "Error: Unknown device type.".into(),
-        },
-    ]);
+    let runner = MockRunner::with_results(vec![CmdOutput {
+        status: 1,
+        stdout: String::new(),
+        stderr: "Error: Unknown device type.".into(),
+    }]);
     let err = up(&runner, &parse(&base()).unwrap(), &dir).unwrap_err();
     assert!(err.contains("userspace-fallback запрещён"));
-    assert_eq!(runner.calls().len(), 2);
+    assert_eq!(runner.calls().len(), 1);
 }
 
 #[test]
@@ -284,7 +276,7 @@ fn setconf_io_error_rolls_back_with_same_runner() {
         fn run(&self, _: &[String]) -> io::Result<CmdOutput> {
             let n = self.0.get();
             self.0.set(n + 1);
-            if n < 2 {
+            if n < 1 {
                 Ok(CmdOutput::ok())
             } else {
                 Err(io::Error::other("setconf failed"))

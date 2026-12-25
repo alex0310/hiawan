@@ -106,7 +106,9 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
         ExtendedRequest::WarpConfigEdit => frame(warp_config_body(ctx, false)),
         ExtendedRequest::AwgConfigEdit => frame(awg_config_edit_body(ctx.scfg)),
         ExtendedRequest::WarpConfigSave { text } => {
-            let cfg_path = warp_cfg_path(&warp_spec(ctx.scfg));
+            let spec = warp_spec(ctx.scfg);
+            let cfg_path = warp_cfg_path(&spec);
+            let spec_text = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
             let old: serde_json::Value = fs::read_to_string(&cfg_path)
                 .ok()
                 .and_then(|t| serde_json::from_str(&t).ok())
@@ -123,6 +125,16 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             };
             if let Err(e) = super::write_0600(&cfg_path, &rendered) {
                 return control_ext::render_operation_response(false, &format!("{cfg_path}: {e}"));
+            }
+            // Сохранение/добавление профиля включает WARP: следующий apply
+            // автоматически поднимет WireGuard или MASQUE по типу профиля.
+            let enabled =
+                match hiawan_steerd::warp_profile_state::set_masque(&spec_text, true, &cfg_path) {
+                    Ok(t) => t,
+                    Err(e) => return control_ext::render_operation_response(false, &e),
+                };
+            if let Err(e) = super::write_0600(&ctx.scfg.spec_path, &enabled) {
+                return control_ext::render_operation_response(false, &format!("spec: {e}"));
             }
             event(ctx.ring, now, "warp: профиль обновлён через ctl");
             control_ext::render_operation_response(true, &format!("профиль сохранён: {cfg_path}"))
