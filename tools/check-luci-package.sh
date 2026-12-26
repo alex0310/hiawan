@@ -11,10 +11,11 @@ MENU="$ROOT/usr/share/luci/menu.d/luci-app-hiawan.json"
 VIEW="$ROOT/www/luci-static/resources/view/hiawan/app4.js"
 HOSTLIST="$ROOT/www/luci-static/resources/view/hiawan/hostlist47.js"
 PLUGINS="$ROOT/www/luci-static/resources/view/hiawan/plugins47.js"
+STATUS_DNS="$ROOT/www/luci-static/resources/view/status/include/70_hiawan_dns.js"
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
-for f in "$UCODE" "$ACL" "$MENU" "$VIEW" "$HOSTLIST" "$PLUGINS"; do
+for f in "$UCODE" "$ACL" "$MENU" "$VIEW" "$HOSTLIST" "$PLUGINS" "$STATUS_DNS"; do
     [ -f "$f" ] || fail "нет $f"
 done
 
@@ -23,6 +24,9 @@ python3 -m json.tool "$MENU" >/dev/null || fail "menu.d: некорректны�
 node --check "$VIEW" || fail "view: синтаксис JS"
 node --check "$HOSTLIST" || fail "hostlist: синтаксис JS"
 node --check "$PLUGINS" || fail "plugins: синтаксис JS"
+node --check "$STATUS_DNS" || fail "status include: синтаксис JS"
+grep -q "object: 'hiawan'" "$STATUS_DNS" || fail "status include: нет RPC hiawan"
+grep -q "title: _('Hiawan DNS')" "$STATUS_DNS" || fail "status include: нет заголовка Hiawan DNS"
 grep -q "'require view';" "$PLUGINS" || fail "plugins: нет require view"
 grep -q 'Object.setPrototypeOf(PluginsView, view)' "$PLUGINS" || fail "plugins: нет связки прототипа"
 grep -q 'function button(label, fn)' "$PLUGINS" || fail "plugins: нет хелпера button"
