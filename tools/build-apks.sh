@@ -10,6 +10,7 @@
 # Ядерный модуль собирается отдельно и строго под версию ядра роутера.
 #   KMOD_KO=/path/to/hiawan.ko   — свежая сборка из kmod/ с текущей битовой картой
 #   KMOD_APK=/path/to/kmod.apk   — готовый пакет (только если KMOD_KO не задан)
+#   APK_SIGN_KEY=/path/to/private.pem — ключ подписи APK (по умолчанию ключ Zapret2)
 # KERNEL_DEP можно взять из старого kmod-apk через `apk adbdump`.
 # INDEX_DIR=/path/to/signed-index — опционально: index.json(.sig) и keys/*.pub
 #   из tools/sign-release.sh. Без него пакет собирается для shipped-конфига,
@@ -22,6 +23,7 @@ SDK=${SDK:-/home/vasek/zapret2-mipsel/openwrt-sdk-25.12.6-mediatek-filogic_gcc-1
 KMOD_APK=${KMOD_APK:-}
 KMOD_KO=${KMOD_KO:-}
 KERNEL_DEP=${KERNEL_DEP:-}
+APK_SIGN_KEY=${APK_SIGN_KEY-/home/vasek/zapret2-keys/private-key.pem}
 
 . "$(dirname "$0")/pkg-common.sh"
 pkg_env
@@ -29,6 +31,13 @@ pkg_env
 pkg_check_binaries
 pkg_prepare
 APK="$SDK/staging_dir/host/bin/apk"
+if [ -n "$APK_SIGN_KEY" ]; then
+    [ -f "$APK_SIGN_KEY" ] || { echo "нет ключа подписи APK: $APK_SIGN_KEY" >&2; exit 1; }
+    [ "$(stat -c '%a' "$APK_SIGN_KEY" 2>/dev/null || echo 000)" = "600" ] || {
+        echo "ключ подписи APK должен быть 0600: $APK_SIGN_KEY" >&2; exit 1;
+    }
+    echo "APK sign key: $APK_SIGN_KEY" >&2
+fi
 
 mkpkg() {
     name=$1 desc=$2 depends=$3 provides=$4
@@ -73,6 +82,7 @@ EOF
         -s "post-install:$scripts/post-install" \
         -s "post-upgrade:$scripts/post-upgrade" \
         -s "pre-deinstall:$scripts/pre-deinstall" \
+        ${APK_SIGN_KEY:+--sign-key "$APK_SIGN_KEY"} \
         --files "$dir" \
         --output "$OUT/$name-$VERSION.apk"
     echo "apk: $name-$VERSION.apk ($(find "$dir" -type f | wc -l) файлов)"
@@ -124,6 +134,7 @@ EOF
         -s "post-install:$scripts/post-install" \
         -s "post-upgrade:$scripts/post-upgrade" \
         -s "pre-deinstall:$scripts/pre-deinstall" \
+        ${APK_SIGN_KEY:+--sign-key "$APK_SIGN_KEY"} \
         --files "$dir" \
         --output "$OUT/$name-$ver.apk"
     echo "apk: $name-$ver.apk ($(find "$dir" -type f | wc -l) файлов, vermagic $kver)"
