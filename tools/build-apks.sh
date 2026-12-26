@@ -143,13 +143,13 @@ EOF
 D="$WORK/hiawan-steerd"
 pkg_stage_steerd "$D"
 mkpkg hiawan-steerd "Hiawan steerd daemon" \
-    "hiawan-ctl hiawan-plugin-dnsd hiawan-plugin-fptn hiawan-plugin-awg ip-full kmod-nft-netdev kmod-nft-queue nftables" \
+    "hiawan-ctl ip-full nftables kmod-nft-queue kmod-nft-netdev" \
     "hiawan-steerd-any"
 
 D="$WORK/hiawan-ctl"
 pkg_stage_ctl "$D"
 mkpkg hiawan-ctl "Hiawan control CLI" \
-    "ca-bundle hiawan-masque ip-full nftables" \
+    "ca-bundle ip-full nftables" \
     "hiawan-ctl-any"
 
 D="$WORK/hiawan-masque"

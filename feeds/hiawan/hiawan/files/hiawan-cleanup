@@ -1,0 +1,105 @@
+#!/bin/sh
+# Очистка runtime-состояния Hiawan: nftables, ip rules/routes, fw4-зоны,
+# dnsmasq override, туннельные интерфейсы и /run/hiawan.
+# Используется init-скриптом при остановке и uninstall-hiawan.sh.
+# Конфигурацию и секреты не удаляет.
+MODE=${1:-runtime}
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+del_iface() {
+    [ -n "$1" ] || return 0
+    ip link show dev "$1" >/dev/null 2>&1 && ip link del dev "$1" >/dev/null 2>&1 || true
+}
+
+# WARP / MASQUE / FPTN / AWG интерфейсы
+for dev in wg_warp tun-fptn0 awg0; do
+    del_iface "$dev"
+done
+if [ -f /etc/hiawan/spec.json ]; then
+    for dev in $(sed -n 's/.*"iface"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' /etc/hiawan/spec.json 2>/dev/null); do
+        del_iface "$dev"
+    done
+fi
+
+if [ "$MODE" = all ]; then
+    [ -x /etc/init.d/hiawan-masque ] && /etc/init.d/hiawan-masque stop >/dev/null 2>&1 || true
+    del_iface hiawan-masque0
+fi
+
+# nftables table inet hiawan
+if command -v nft >/dev/null 2>&1; then
+    nft delete table inet hiawan >/dev/null 2>&1 || true
+fi
+
+# ip rules/routes таблиц 101..108 (WARP/FPTN/box/AWG)
+table=101
+while [ "$table" -le 108 ]; do
+    for fam in "" "-6"; do
+        ip $fam route flush table "$table" >/dev/null 2>&1 || true
+        ip $fam rule show 2>/dev/null | grep -F " lookup $table" | while IFS= read -r line; do
+            pref=$(printf '%s\n' "$line" | cut -d: -f1 | tr -d ' ')
+            [ -n "$pref" ] && ip $fam rule del pref "$pref" >/dev/null 2>&1 || true
+        done
+    done
+    table=$((table + 1))
+done
+
+# fw4-зоны Hiawan. При stop/restart зоны не трогаем: их пересоздание
+# требует медленного fw4 reload; полная очистка выполняется только в all
+# (uninstall).
+if [ "$MODE" = all ] && command -v uci >/dev/null 2>&1 && [ -f /etc/config/firewall ]; then
+    firewall_changed=0
+    for zone in hiawan_fptn hiawan_awg hiawan_warp hiawan_masque; do
+        if uci -q get "firewall.$zone" >/dev/null 2>&1; then
+            for sec in "$zone" "${zone}_fwd_lan" "${zone}_fwd_out"; do
+                uci -q delete "firewall.$sec" >/dev/null 2>&1 || true
+            done
+            firewall_changed=1
+        fi
+    done
+    if [ "$firewall_changed" = 1 ]; then
+        uci commit firewall >/dev/null 2>&1 || true
+        if command -v fw4 >/dev/null 2>&1; then
+            fw4 reload >/dev/null 2>&1 || /etc/init.d/firewall reload >/dev/null 2>&1 || true
+        else
+            /etc/init.d/firewall reload >/dev/null 2>&1 || true
+        fi
+    fi
+fi
+
+# dnsmasq: убрать только Hiawan-переопределение upstream
+if command -v uci >/dev/null 2>&1 && [ -f /etc/config/dhcp ] &&
+   uci -q get dhcp.@dnsmasq[0] >/dev/null 2>&1; then
+    dns_changed=0
+    if uci -q get dhcp.@dnsmasq[0].server 2>/dev/null | grep -q '127\.0\.0\.1#5353'; then
+        uci -q del_list dhcp.@dnsmasq[0].server='127.0.0.1#5353' >/dev/null 2>&1 ||
+            uci -q delete dhcp.@dnsmasq[0].server >/dev/null 2>&1 || true
+        dns_changed=1
+    fi
+    if [ "$(uci -q get dhcp.@dnsmasq[0].strictorder 2>/dev/null)" = "1" ]; then
+        uci -q delete dhcp.@dnsmasq[0].strictorder >/dev/null 2>&1 || true
+        dns_changed=1
+    fi
+    if [ "$dns_changed" = 1 ]; then
+        uci commit dhcp >/dev/null 2>&1 || true
+        if [ "$MODE" = all ]; then
+            [ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+        else
+            need_dns_reload=1
+        fi
+    fi
+fi
+
+# service_stopped вызывается под procd_lock: синхронный вызов
+# /etc/init.d/dnsmasq из него может блокировать остановку. Откладываем
+# reload в фоновый процесс и закрываем унаследованный fd 1000.
+if [ "$MODE" != all ] && [ "$need_dns_reload" = 1 ]; then
+    (
+        exec 1000>&- 2>/dev/null || true
+        sleep 1
+        [ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+    ) >/dev/null 2>&1 &
+fi
+
+rm -rf /run/hiawan >/dev/null 2>&1 || true
+exit 0

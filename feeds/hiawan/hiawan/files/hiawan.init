@@ -46,7 +46,8 @@ start_service() {
     fi
     # fw4-зона для FPTN TUN: без неё LAN→tun-fptn0 дропается policy drop,
     # а srcnat не подменяет LAN-адрес на адрес TUN. Скрипт идемпотентен.
-    if [ -x /usr/sbin/hiawan-fptn-firewall ]; then
+    if [ -x /usr/sbin/hiawan-fptn-firewall ] &&
+       [ -x /usr/libexec/hiawan/plugin-fptn ]; then
         /usr/sbin/hiawan-fptn-firewall >/dev/null 2>&1 || true
     fi
     if [ -x /usr/bin/hiawan-ctl ]; then
@@ -57,6 +58,17 @@ start_service() {
 stop_service() {
     if [ -x /usr/bin/hiawan-ctl ]; then
         /usr/bin/hiawan-ctl warp down >/dev/null 2>&1 || true
+        /usr/bin/hiawan-ctl rpc awg.down >/dev/null 2>&1 || true
+        if [ -f /etc/hiawan/warp-masque.json ]; then
+            /usr/bin/hiawan-ctl warp masque down \
+                --config /etc/hiawan/warp-masque.json --apply >/dev/null 2>&1 || true
+        fi
+    fi
+}
+
+service_stopped() {
+    if [ -x /usr/sbin/hiawan-cleanup ]; then
+        /usr/sbin/hiawan-cleanup runtime >/dev/null 2>&1 || true
     fi
 }
 

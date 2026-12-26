@@ -38,7 +38,7 @@ define Package/hiawan-steerd
   # Статический musl-бинарник: libnetfilter-queue/libmnl/zlib/ca-bundle не нужны как .so.
   # hiawan-ctl нужен init-скрипту для emit-nft/warp down; зависимость в эту
   # сторону (а не ctl->steerd) исключает цикл и гарантирует порядок установки.
-  DEPENDS:=+hiawan-ctl +hiawan-plugin-dnsd +hiawan-plugin-fptn +hiawan-plugin-box +hiawan-plugin-awg +nftables +kmod-nft-queue +kmod-nft-netdev +ip-full
+  DEPENDS:=+hiawan-ctl +nftables +kmod-nft-queue +kmod-nft-netdev +ip-full
 endef
 
 define Package/hiawan-steerd/description
@@ -50,7 +50,7 @@ define Package/hiawan-ctl
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Hiawan control CLI
-  DEPENDS:=+hiawan-masque +ip-full +nftables +ca-bundle
+  DEPENDS:=+ip-full +nftables +ca-bundle
 endef
 
 define Package/hiawan-ctl/description
@@ -138,6 +138,7 @@ define Package/hiawan-steerd/install
 	$(INSTALL_DIR) $(1)/usr/sbin
 	$(INSTALL_BIN) $(PREBUILT_STEERD) $(1)/usr/sbin/hiawan-steerd
 	$(INSTALL_BIN) ./files/hiawan-fptn-firewall $(1)/usr/sbin/hiawan-fptn-firewall
+	$(INSTALL_BIN) ./files/hiawan-cleanup $(1)/usr/sbin/hiawan-cleanup
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/hiawan.init $(1)/etc/init.d/hiawan
 	$(INSTALL_DIR) $(1)/etc/config
