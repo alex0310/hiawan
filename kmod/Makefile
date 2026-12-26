@@ -1,4 +1,4 @@
-# Локальная сборка kmod-hiawan (требует заголовков ядра OpenWrt 25.12 / 6.12).
+# Локальная сборка kmod-hiawan (заголовки ядра OpenWrt 24.10 / 6.6 или 25.12 / 6.12).
 KDIR ?= $(LINUX_DIR)
 PWD  := $(shell pwd)
 

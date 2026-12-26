@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 /*
- * kmod-hiawan — тонкий Netfilter-хук для Linux 6.12 / OpenWrt 25.12 (§23).
+ * kmod-hiawan — тонкий Netfilter-хук для Linux 6.6 / 6.12 (§23).
  *
  * НЕ хранит собственной hash-таблицы потоков: состояние — в nf_conntrack
  * через ct->mark по жёсткой битовой карте Hiawan. Первые N пакетов
  * неклассифицированного потока уходят в userspace (hiawan-steerd) по genl,
  * вердикт возвращается и атомарно обновляет ct->mark.
  *
- * Сборка ТОЛЬКО под заголовки 6.12 OpenWrt SDK:
+ * Сборка под заголовки Linux 6.6 (OpenWrt 24.10) и Linux 6.12 (OpenWrt 25.12):
  *   make -C "$(LINUX_DIR)" M="$(PWD)" modules
- * В этом окружении заголовков 6.12 нет — модуль НЕ компилировался здесь,
- * что явно отмечено в docs/kernel-module.md.
  */
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -412,7 +410,7 @@ static int __init hiawan_init(void)
         genl_unregister_family(&hiawan_gnl_family);
         return rc;
     }
-    pr_info("hiawan: kmod loaded (kernel 6.12 API, fail-open)\n");
+    pr_info("hiawan: kmod loaded (kernel 6.6/6.12 API, fail-open)\n");
     return 0;
 }
 
@@ -429,5 +427,5 @@ module_init(hiawan_init);
 module_exit(hiawan_exit);
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("hiawan");
-MODULE_DESCRIPTION("Hiawan thin netfilter hook (Linux 6.12 / OpenWrt 25.12)");
+MODULE_DESCRIPTION("Hiawan thin netfilter hook (Linux 6.6/6.12)");
 MODULE_VERSION("0.1.0");

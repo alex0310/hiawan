@@ -7,7 +7,8 @@
 #   SDK=/path/to/openwrt-sdk-25.12.6-... \
 #   sh tools/build-apks.sh
 #
-# Ядерный модуль собирается отдельно и строго под версию ядра роутера.
+# Ядерный модуль собирается отдельно и строго под версию ядра/таргет роутера
+# (матрица 6.6/6.12: tools/build-kmods.sh).
 #   KMOD_KO=/path/to/hiawan.ko   — свежая сборка из kmod/ с текущей битовой картой
 #   KMOD_APK=/path/to/kmod.apk   — готовый пакет (только если KMOD_KO не задан)
 #   APK_SIGN_KEY=/path/to/private.pem — ключ подписи APK (по умолчанию ключ Zapret2)

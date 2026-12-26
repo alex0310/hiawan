@@ -1,9 +1,13 @@
 obj-m += hiawan.o
 hiawan-y := hiawan_main.o
 
-ccflags-y += -Wall -Wextra -Werror -DCONFIG_HIAWAN_612
+# -Wno-unused-parameter: в 6.6 заголовки ядра не подавляют -Wunused-parameter
+# при -Wextra (в 6.12 это делает Makefile.extrawarn по умолчанию); сигнатуры
+# genl/nf-колбэков всё равно требуют неиспользуемые аргументы.
+ccflags-y += -Wall -Wextra -Werror -Wno-unused-parameter
 ccflags-y += -I$(src)/../include
 
-# Linux 6.12: nf_ct_get_id() / nf_conntrack_event_cache(IPCT_MARK, ct) доступны
-# при CONFIG_NF_CONNTRACK_MARK. Сборка идёт из OpenWrt SDK 25.12:
+# Linux 6.6 / 6.12 (OpenWrt 24.10 и 25.12): nf_ct_get_id() /
+# nf_conntrack_event_cache(IPCT_MARK, ct) доступны при CONFIG_NF_CONNTRACK_MARK.
+# Сборка идёт из OpenWrt SDK:
 #   make -C "$(LINUX_DIR)" M="$(PKG_BUILD_DIR)/kmod" modules

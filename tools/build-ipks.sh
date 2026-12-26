@@ -1,7 +1,8 @@
 #!/bin/sh
 # Сборка userspace .ipk для OpenWrt 24.10/opkg из тех же статических musl-бинарников,
-# что и .apk для 25.12. kmod-hiawan НЕ входит: он собран под ядро 6.12 и в 6.6
-# несовместим. Пакеты собираются напрямую (debian-binary + data/control tar.gz),
+# что и .apk для 25.12. kmod-hiawan для ядер 6.6.x собирается отдельно
+# (tools/build-kmods.sh) и добавляется в release-архив через KMOD_DIR.
+# Пакеты собираются напрямую (debian-binary + data/control tar.gz),
 # без `make package/...` и без root: uid/gid в архиве принудительно 0/0.
 #
 #   HIAWAN_SRC=/home/vasek/hiawan sh tools/build-ipks.sh
@@ -19,7 +20,7 @@ pkg_prepare
 MTIME="@$SOURCE_DATE_EPOCH"
 
 mkpkg() {
-    name=$1 desc=$2 depends=$3 extra=${4:-}
+    name=$1 desc=$2 depends=$3 extra=${4:-} pkgarch=${5:-$ARCH}
     dir="$WORK/$name"
     tmp="$WORK/pkg-$name"
     mkdir -p "$dir/CONTROL" "$tmp"
@@ -27,7 +28,7 @@ mkpkg() {
 Package: $name
 Version: $VERSION
 Depends: $depends
-Architecture: $ARCH
+Architecture: $pkgarch
 Maintainer: hiawan
 Source: feeds/hiawan/hiawan
 License: GPL-3.0-only
@@ -63,9 +64,9 @@ EOF
         --mtime="$MTIME" -C "$dir/CONTROL" -czf "$tmp/control.tar.gz" .
     printf '2.0\n' >"$tmp/debian-binary"
     tar --format=gnu --numeric-owner --sort=name --owner=0 --group=0 \
-        --mtime="$MTIME" -C "$tmp" -czf "$OUT/${name}_${VERSION}_${ARCH}.ipk" \
+        --mtime="$MTIME" -C "$tmp" -czf "$OUT/${name}_${VERSION}_${pkgarch}.ipk" \
         ./debian-binary ./data.tar.gz ./control.tar.gz
-    echo "ipk: ${name}_${VERSION}_${ARCH}.ipk"
+    echo "ipk: ${name}_${VERSION}_${pkgarch}.ipk"
 }
 
 D="$WORK/hiawan-steerd"
@@ -100,6 +101,17 @@ for plugin in dnsd fptn box awg; do
     fi
     mkpkg "hiawan-plugin-$plugin" "Hiawan $plugin plugin" "$deps"
 done
+
+# LuCI-панель: только JSON-спека, ubus-объект "hiawan" через rpcd/ucode.
+LUCI_FILES="$HIAWAN_SRC/feeds/hiawan/luci-app-hiawan/files"
+if [ -d "$LUCI_FILES" ]; then
+    D="$WORK/luci-app-hiawan"
+    mkdir -p "$D"
+    cp -a "$LUCI_FILES/." "$D/"
+    find "$D" -type f -exec chmod 0644 {} +
+    mkpkg luci-app-hiawan "LuCI app for Hiawan (JSON-only)" \
+        "hiawan-ctl luci-base rpcd-mod-ucode" "" all
+fi
 
 (cd "$OUT" && sha256sum ./*.ipk >SHA256SUMS)
 sign_release_sums "$OUT" '*.ipk'

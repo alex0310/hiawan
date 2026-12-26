@@ -2,16 +2,19 @@
 # Упаковка release-архива Hiawan в формате, который ожидает install-hiawan.sh:
 #   hiawan-<VERSION>-<OWRT>-<ARCH>-<FORMAT>.zip
 # Внутри: подписанные пакеты (*.apk/*.ipk), zapret2-apk-key.pem (для apk)
-# и SHA256SUMS.
+# и SHA256SUMS. В один архив можно положить несколько kmod-hiawan под разные
+# ядра одной ветки OpenWrt (6.6.x для 24.10, 6.12.x для 25.12): установщик
+# выбирает пакет по `uname -r`.
 #
-#   PKG_DIR=/tmp/opencode/apks-mipsel VERSION=0.1.0-r1 OWRT=25.12.5 \
-#   ARCH=mipsel_24kc FORMAT=apk OUT=/tmp/opencode/release \
-#   sh tools/build-release-zips.sh
+#   PKG_DIR=/tmp/opencode/apks-mipsel KMOD_DIR=/tmp/opencode/kmods/mipsel_24kc/apk \
+#   VERSION=0.9.0 OWRT=25.12.6 ARCH=mipsel_24kc FORMAT=apk \
+#   OUT=/tmp/opencode/release sh tools/build-release-zips.sh
 set -eu
 
 PKG_DIR=${PKG_DIR:?PKG_DIR обязателен}
+KMOD_DIR=${KMOD_DIR:-}
 OUT=${OUT:-/tmp/opencode/release}
-VERSION=${VERSION:-0.1.0-r1}
+VERSION=${VERSION:-0.9.0}
 OWRT=${OWRT:?OWRT обязателен}
 ARCH=${ARCH:?ARCH обязателен}
 FORMAT=${FORMAT:-apk}
@@ -24,6 +27,9 @@ case "$FORMAT" in apk|ipk) ;; *) echo "FAIL: FORMAT должен быть apk и
 [ -n "$(find "$PKG_DIR" -maxdepth 1 -type f -name "*.$FORMAT" -print -quit)" ] || {
     echo "FAIL: в $PKG_DIR нет *.$FORMAT" >&2; exit 1;
 }
+if [ -n "$KMOD_DIR" ]; then
+    [ -d "$KMOD_DIR" ] || { echo "FAIL: нет каталога kmod $KMOD_DIR" >&2; exit 1; }
+fi
 
 WORK=$(mktemp -d /tmp/hiawan-release.XXXXXX)
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
@@ -33,12 +39,22 @@ mkdir -p "$STAGE" "$OUT"
 for f in "$PKG_DIR"/*."$FORMAT"; do
     [ -f "$f" ] && cp "$f" "$STAGE/"
 done
+if [ -n "$KMOD_DIR" ]; then
+    for f in "$KMOD_DIR"/kmod-hiawan*."$FORMAT"; do
+        [ -f "$f" ] && cp "$f" "$STAGE/"
+    done
+fi
 
-if ! ls "$STAGE"/kmod-hiawan-* >/dev/null 2>&1; then
+case "$FORMAT" in
+    apk) KMOD_GLOB="$STAGE"/kmod-hiawan-*.apk ;;
+    ipk) KMOD_GLOB="$STAGE"/kmod-hiawan_*.ipk ;;
+esac
+# shellcheck disable=SC2086
+if ! ls $KMOD_GLOB >/dev/null 2>&1; then
     if [ "$ALLOW_NO_KMOD" = 1 ]; then
-        echo "WARN: в $PKG_DIR нет kmod-hiawan; архив будет без модуля ядра" >&2
+        echo "WARN: нет kmod-hiawan (*.$FORMAT); архив будет без модуля ядра" >&2
     else
-        echo "FAIL: в $PKG_DIR нет kmod-hiawan (нужен для установки строго под ядро)" >&2
+        echo "FAIL: нет kmod-hiawan (*.$FORMAT) в $PKG_DIR / ${KMOD_DIR:-без KMOD_DIR}" >&2
         exit 1
     fi
 fi
@@ -69,5 +85,5 @@ rm -f "$OUT/$ARCHIVE"
     cd "$STAGE"
     zip -q -X -9 "$OUT/$ARCHIVE" *
 )
-echo "OK: $OUT/$ARCHIVE"
+echo "OK: $OUT/$ARCHIVE (kmod: $(find "$STAGE" -maxdepth 1 -type f \( -name 'kmod-hiawan-*.apk' -o -name 'kmod-hiawan_*.ipk' \) | wc -l))"
 sha256sum "$OUT/$ARCHIVE"

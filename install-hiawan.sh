@@ -4,14 +4,14 @@
 #
 # Использование:
 #   sh install-hiawan.sh [версия] [опции]
-#   sh install-hiawan.sh --archive /tmp/hiawan-0.1.0-r1-25.12.5-mipsel_24kc-apk.zip
+#   sh install-hiawan.sh --archive /tmp/hiawan-0.9.0-25.12.5-mipsel_24kc-apk.zip
 #
 # Запуск с роутера:
 #   wget -qO- https://raw.githubusercontent.com/alex0310/hiawan/main/install-hiawan.sh | sh
 #   wget -qO- .../install-hiawan.sh | sh -s -- --yes
 #
 # Переменные окружения:
-#   HIAWAN_VERSION=0.1.0-r1
+#   HIAWAN_VERSION=0.9.0
 #   HIAWAN_YES=1
 #   HIAWAN_PKG_LOG=/tmp/hiawan-pkg.log
 #
@@ -72,7 +72,7 @@ hiawan — установщик минимальной конфигурации 
   sh install-hiawan.sh [версия] [опции]
 
 Аргументы:
-  версия                 Версия пакетов, например 0.1.0-r1 или v0.1.0-r1.
+  версия                 Версия релиза, например 0.9.0 или v0.9.0.
                          По умолчанию — последний релиз GitHub.
 
 Опции:
@@ -199,7 +199,7 @@ detect_arch() {
 resolve_owrt() {
     OWRT_USE="$OWRT"
     case "$OWRT" in
-        24.10.5|25.12.5|25.12.6) return 0 ;;
+        24.10.5|24.10.6|24.10.7|24.10.8|25.12.5|25.12.6|25.12.7) return 0 ;;
         24.10|24.10.*) OWRT_USE=24.10.5 ;;
         25.12|25.12.*) OWRT_USE=25.12.6 ;;
         *) die "Нет пакетов для OpenWrt $OWRT" ;;
@@ -715,11 +715,9 @@ install_main_packages() {
     log "Установка минимального набора пакетов Hiawan..."
     install_local_batch "$P_KMOD"
     rm -f "$P_KMOD"
-    if [ "$PKG_MGR" = apk ]; then
-        modprobe hiawan >/dev/null 2>&1 || true
-        if ! grep -q '^hiawan ' /proc/modules 2>/dev/null; then
-            die "kmod-hiawan установлен, но модуль hiawan не загрузился"
-        fi
+    modprobe hiawan >/dev/null 2>&1 || true
+    if ! grep -q '^hiawan ' /proc/modules 2>/dev/null; then
+        die "kmod-hiawan установлен, но модуль hiawan не загрузился"
     fi
     install_local_batch "$P_DNSD" "$P_CTL"
     rm -f "$P_DNSD" "$P_CTL"

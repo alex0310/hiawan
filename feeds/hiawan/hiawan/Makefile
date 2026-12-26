@@ -1,12 +1,13 @@
 #
 # Hiawan — OpenWrt 25.12 (kernel 6.12, apk) с сохранением userspace-совместимости
 # с 24.10 (kernel 6.6, opkg). Статические musl-бинарники steerd/ctl не требуют
-# пересборки между ветками; kmod собирается строго под заголовки ядра 6.12.
+# пересборки между ветками; kmod собирается строго под заголовки целевого ядра
+# (6.6 для 24.10, 6.12 для 25.12).
 #
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=hiawan
-PKG_VERSION:=0.1.0
+PKG_VERSION:=0.9.0
 PKG_RELEASE:=1
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
@@ -129,7 +130,7 @@ endef
 
 # Userspace собирается заранее (static musl, stripped) в репозитории hiawan:
 #   cargo build --release --target aarch64-unknown-linux-musl -p hiawan-steerd -p hiawan-ctl -p hiawan-masque --bins
-# kmod-hiawan собирается как KernelPackage под заголовки целевого ядра 6.12.
+# kmod-hiawan собирается как KernelPackage под заголовки целевого ядра 6.6/6.12.
 define Build/Compile
 	:
 endef
@@ -212,7 +213,7 @@ define Package/hiawan-steerd/postinst
 exit 0
 endef
 
-# --- kmod-hiawan (Linux 6.12 / OpenWrt 25.12) -------------------------------
+# --- kmod-hiawan (Linux 6.6 / 6.12) -----------------------------------------
 define KernelPackage/hiawan
   SUBMENU:=Network Support
   TITLE:=Hiawan thin netfilter hook (genl)
@@ -225,7 +226,7 @@ endef
 define KernelPackage/hiawan/description
   Тонкий хук NF_INET_PRE_ROUTING/LOCAL_OUT: не хранит таблиц потоков, работает
   только с ct->mark и отправляет первые пакеты в steerd через HIAWAN_GENL.
-  Собирается только под заголовки ядра 6.12 (nf_ct_* API).
+  Собирается под заголовки ядра 6.6 и 6.12 (nf_ct_* API).
 endef
 
 define Build/Compile/kmod

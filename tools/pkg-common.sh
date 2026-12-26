@@ -7,7 +7,7 @@ pkg_env() {
     HIAWAN_SRC=${HIAWAN_SRC:-/home/vasek/hiawan}
     TARGET=${TARGET:-aarch64-unknown-linux-musl}
     ARCH=${ARCH:-aarch64_cortex-a53}
-    VERSION=${VERSION:-0.1.0-r1}
+    VERSION=${VERSION:-0.9.0-r1}
     BIN="$HIAWAN_SRC/target/$TARGET/release"
     FILES="$HIAWAN_SRC/feeds/hiawan/hiawan/files"
 }
