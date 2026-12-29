@@ -326,6 +326,14 @@ pub(crate) fn bind_target(
     if target == "masque" {
         if let Some(m) = spec.get_mut("masque") {
             m["enabled"] = serde_json::Value::Bool(true);
+        } else if let Some(obj) = spec.as_object_mut() {
+            obj.insert(
+                "masque".into(),
+                serde_json::json!({
+                    "enabled": true,
+                    "config": "/etc/hiawan/warp-masque.json"
+                }),
+            );
         }
     }
     if target == "fptn" {

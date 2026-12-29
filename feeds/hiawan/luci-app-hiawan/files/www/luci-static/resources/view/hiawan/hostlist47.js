@@ -508,10 +508,33 @@ var HostListView = view.extend({
 			rules = rules.concat(catchAll);
 			var next = JSON.parse(JSON.stringify(spec));
 			next.rules = rules;
+			if (!next.outputs) next.outputs = {};
 			if (!next.plugins) next.plugins = {};
 			if (!Array.isArray(next.plugins.allow)) next.plugins.allow = [];
 			rules.forEach(function(r) {
-				var o = (next.outputs || {})[r.out] || {};
+				var o = next.outputs[r.out];
+				// Селектор Host List использует псевдоним 'warp', а в spec.json
+				// правило ссылается на выход 'masque'. Создаём выход, если его
+				// ещё нет (как это делает backend bind_target для одиночного списка).
+				if (r.out === 'masque') {
+					if (!o)
+						next.outputs.masque = {
+							kind: 'interface', device: 'hiawan-masque0', on_fail: 'direct'
+						};
+					if (!next.masque) next.masque = {};
+					next.masque.enabled = true;
+					if (!next.masque.config)
+						next.masque.config = '/etc/hiawan/warp-masque.json';
+				} else if (r.out === 'zapret2') {
+					if (!o) next.outputs.zapret2 = { kind: 'direct' };
+					if (!next.external) next.external = {};
+					if (!Array.isArray(next.external.desync_marks)) next.external.desync_marks = [];
+					if (next.external.desync_marks.indexOf('0x40000000') < 0)
+						next.external.desync_marks.push('0x40000000');
+				} else if (r.out === 'fptn') {
+					if (!o) next.outputs.fptn = { kind: 'plugin', plugin: 'fptn' };
+				}
+				o = next.outputs[r.out] || {};
 				var pl = o.plugin;
 				if (pl === 'fptn' || pl === 'awg') {
 					var v = String(pl);
