@@ -28,6 +28,7 @@ var callTunnelUp = rpc.declare({ object: 'hiawan', method: 'tunnel_up', expect: 
 var callTunnelDown = rpc.declare({ object: 'hiawan', method: 'tunnel_down', expect: { '': {} } });
 var callWarpProfile = rpc.declare({ object: 'hiawan', method: 'warp_profile_create', expect: { '': {} } });
 var callWarpProfileDelete = rpc.declare({ object: 'hiawan', method: 'warp_profile_delete', expect: { '': {} } });
+var callWarpProfileStatus = rpc.declare({ object: 'hiawan', method: 'warp_profile_status', expect: { '': {} } });
 var callFptnUp = rpc.declare({ object: 'hiawan', method: 'fptn_up', expect: { '': {} } });
 var callFptnDown = rpc.declare({ object: 'hiawan', method: 'fptn_down', expect: { '': {} } });
 var callFptnInstall = rpc.declare({ object: 'hiawan', method: 'fptn_install', expect: { '': {} } });
@@ -1011,18 +1012,57 @@ var PluginsView = view.extend({
 		}
 		function warpUp() { return callTunnelUp().then(function(r) { showResult(r); return reload(); }); }
 		function warpDown() { return callTunnelDown().then(function(r) { showResult(r); return reload(); }); }
-		function warpCreateProfile() {
-			try { window.localStorage.removeItem('hiawan-warp-warning'); } catch (e) {}
-			warpWarn.style.display = 'none';
-			return callWarpProfile().then(function(r) {
-				showResult(r);
-				if (r && r.warning) {
-					// Сохраняем перед reload(): предупреждение должно пережить перезагрузку страницы.
-					try { window.localStorage.setItem('hiawan-warp-warning', r.warning); } catch (e) {}
-					warpWarn.textContent = r.warning;
+		var warpProfileRetries = 0;
+		function pollWarpProfile() {
+			return callWarpProfileStatus().then(function(res) {
+				warpProfileRetries = 0;
+				if (res && res.busy) {
+					setWarpProfileProgress(true);
+					return new Promise(function(resolve) { setTimeout(resolve, 1500); })
+						.then(pollWarpProfile);
+				}
+				setWarpProfileProgress(false);
+				return res;
+			}).catch(function(e) {
+				if (warpProfileRetries < 3) {
+					warpProfileRetries++;
+					return new Promise(function(resolve) { setTimeout(resolve, 1500); })
+						.then(pollWarpProfile);
+				}
+				setWarpProfileProgress(false);
+				return { ok: false, message: 'status error: ' + e };
+			});
+		}
+		function finishWarpProfile(res) {
+			setWarpProfileProgress(false);
+			if (!res)
+				return;
+			showResult({ ok: !!res.ok, message: res.message || '', warning: res.warning || '' });
+			if (res.ok) {
+				if (res.warning) {
+					try { window.localStorage.setItem('hiawan-warp-warning', res.warning); } catch (e) {}
+					warpWarn.textContent = res.warning;
 					warpWarn.style.display = 'block';
 				}
 				return reload();
+			}
+			warpWarn.textContent = res.message || 'WARP profile creation failed';
+			warpWarn.style.display = 'block';
+		}
+		function warpCreateProfile() {
+			try { window.localStorage.removeItem('hiawan-warp-warning'); } catch (e) {}
+			warpWarn.style.display = 'none';
+			setWarpProfileProgress(true);
+			return callWarpProfile().then(function(r) {
+				showResult(r);
+				if (!r || r.ok === false) {
+					setWarpProfileProgress(false);
+					return;
+				}
+				return pollWarpProfile().then(finishWarpProfile);
+			}).catch(function(e) {
+				setWarpProfileProgress(false);
+				showResult({ error: String(e) });
 			});
 		}
 		function warpDeleteProfile() {
@@ -1042,6 +1082,22 @@ var PluginsView = view.extend({
 			}
 		} catch (e) {}
 		var warpCreateBtn = button('Create WARP profile', warpCreateProfile);
+		var warpProfileLabel = E('span', {}, 'Creating WARP profile…');
+		var warpProfileProgress = E('div', { 'class': 'hiawan-progress' }, [
+			E('div', { 'class': 'hiawan-progress-label' }, [
+				E('span', { 'class': 'hiawan-spinner' }), warpProfileLabel
+			]),
+			E('div', { 'class': 'hiawan-progress-track' }, [
+				E('div', { 'class': 'hiawan-progress-fill' })
+			])
+		]);
+		function setWarpProfileProgress(active) {
+			warpProfileProgress.className = active
+				? 'hiawan-progress hiawan-progress-active'
+				: 'hiawan-progress';
+			if (warpCreateBtn)
+				warpCreateBtn.disabled = !!active;
+		}
 
 		// Вкладки в стиле LuCI/cbi-tabmenu (как в luci-app-zapret2).
 		function makeTabs(items) {
@@ -1384,6 +1440,7 @@ var PluginsView = view.extend({
 				'Config path: ', warpConfig,
 				E('br'), button('Save & Apply', saveWarp),
 				E('br'), warpCreateBtn,
+				warpProfileProgress,
 				E('br'), warpWarn
 			] },
 			{ label: 'Log Zapret2', content: [

@@ -337,6 +337,10 @@ fn fptn_admin_methods_are_parsed() {
         Some(ExtendedRequest::WarpPkgStatus)
     );
     assert_eq!(
+        parse(r#"{"method":"warp.profile_status"}"#),
+        Some(ExtendedRequest::WarpProfileStatus)
+    );
+    assert_eq!(
         parse(r#"{"method":"awg.install"}"#),
         Some(ExtendedRequest::AwgInstall)
     );

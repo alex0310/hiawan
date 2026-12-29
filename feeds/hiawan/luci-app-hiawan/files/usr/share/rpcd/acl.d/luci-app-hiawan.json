@@ -21,6 +21,7 @@
 					"zapret2_status",
 					"fptn_pkg_status",
 					"warp_pkg_status",
+					"warp_profile_status",
 					"awg_pkg_status",
 					"dns_test",
 					"zapret2_list_files",

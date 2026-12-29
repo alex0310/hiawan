@@ -7,6 +7,21 @@ use std::os::fd::{AsRawFd, RawFd};
 /// Флаги TUN: IFF_TUN | IFF_NO_PI (без 4-байтного заголовка PI).
 pub const TUN_FLAGS: i16 = 0x0001 | 0x1000;
 /// TUNSETIFF (_IOW('T', 202, int)) на Linux.
+/// На MIPS `_IOC_WRITE=4U` и `_IOC_SIZEBITS=13`, поэтому старший байт 0x80,
+/// а не 0x40 как на x86_64/aarch64.
+#[cfg(any(
+    target_arch = "mips",
+    target_arch = "mips64",
+    target_arch = "powerpc",
+    target_arch = "powerpc64"
+))]
+pub const TUNSETIFF: libc::Ioctl = 0x8004_54ca_u32 as libc::Ioctl;
+#[cfg(not(any(
+    target_arch = "mips",
+    target_arch = "mips64",
+    target_arch = "powerpc",
+    target_arch = "powerpc64"
+)))]
 pub const TUNSETIFF: libc::Ioctl = 0x4004_54ca;
 
 /// Открытый TUN: владеет fd и закрывает его при drop.

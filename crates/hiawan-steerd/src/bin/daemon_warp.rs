@@ -4,10 +4,120 @@
 use super::*;
 use hiawan_steerd::control_ext::ExtendedRequest;
 use std::fs;
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::Path;
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const DEFAULT_PROFILE: &str = "/etc/hiawan/warp-masque.json";
+const PROFILE_LOG: &str = "/tmp/hiawan-warp-profile.log";
+
+#[derive(Clone)]
+struct ProfileJob {
+    busy: bool,
+    ok: bool,
+    message: String,
+    warning: String,
+    finished_ms: u64,
+    applied: bool,
+}
+
+fn fresh_job() -> ProfileJob {
+    ProfileJob {
+        busy: false,
+        ok: true,
+        message: String::new(),
+        warning: String::new(),
+        finished_ms: 0,
+        applied: true,
+    }
+}
+
+fn job_state() -> &'static Mutex<ProfileJob> {
+    static STATE: OnceLock<Mutex<ProfileJob>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(fresh_job()))
+}
+
+fn job_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn job_log(line: &str) {
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(PROFILE_LOG)
+    {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+fn finish_job(ok: bool, message: String, warning: String) {
+    if let Ok(mut s) = job_state().lock() {
+        *s = ProfileJob {
+            busy: false,
+            ok,
+            message,
+            warning,
+            finished_ms: job_now_ms(),
+            applied: false,
+        };
+    }
+}
+
+fn profile_status_json(ctx: &mut ExtContext<'_>, now: u64) -> String {
+    let (busy, ok, message, warning, finished_ms) = {
+        let mut s = match job_state().lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        if !s.busy && !s.applied {
+            let text = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
+            let mut warp = hiawan_steerd::warp_runtime::WarpRuntime::from_spec_text(&text);
+            if s.ok && s.warning.is_empty() {
+                warp.mark_up(now);
+                event(ctx.ring, now, "warp: профиль создан");
+            } else if !s.ok {
+                warp.mark_error(&s.message, now);
+                event(ctx.ring, now, "warp: профиль не создан");
+            }
+            *ctx.warp = warp;
+            s.applied = true;
+        }
+        (
+            s.busy,
+            s.ok,
+            s.message.clone(),
+            s.warning.clone(),
+            s.finished_ms,
+        )
+    };
+    let tail = fs::read_to_string(PROFILE_LOG)
+        .unwrap_or_default()
+        .lines()
+        .rev()
+        .take(30)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n");
+    let value = serde_json::json!({
+        "busy": busy,
+        "ok": ok,
+        "message": message,
+        "warning": warning,
+        "finished_ms": finished_ms,
+        "log_tail": tail,
+    });
+    format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{value}}}")
+}
 
 /// Путь профиля берётся из spec.masque.config; пустое/небезопасное → дефолт.
 pub(crate) fn profile_path(spec_text: &str) -> String {
@@ -20,114 +130,135 @@ pub(crate) fn profile_path(spec_text: &str) -> String {
         .to_string()
 }
 
-fn run(cmd: &str) -> (bool, String) {
+fn run_logged(cmd: &str) -> (bool, String) {
+    job_log(&format!("$ {cmd}"));
     match Command::new("sh").args(["-c", cmd]).output() {
         Ok(out) => {
             let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
             text.push_str(&String::from_utf8_lossy(&out.stderr));
+            if !text.trim().is_empty() {
+                job_log(text.trim_end());
+            }
             (out.status.success(), text)
         }
-        Err(e) => (false, format!("spawn failed: {e}")),
+        Err(e) => {
+            let text = format!("spawn failed: {e}");
+            job_log(&text);
+            (false, text)
+        }
     }
+}
+
+fn spawn_create(spec_path: String, path: String) {
+    thread::spawn(move || {
+        let warp_profile = "/etc/hiawan/warp.json";
+        let _ = fs::write(PROFILE_LOG, "warp profile: creation started\n");
+        if Path::new(&path).exists() {
+            let _ = fs::remove_file(&path);
+        }
+        let register =
+            format!("/usr/bin/hiawan-ctl warp register --profile {warp_profile} --apply");
+        let (ok, text) = run_logged(&register);
+        if !ok {
+            let detail = text.lines().last().unwrap_or("");
+            job_log("warp profile: creation failed");
+            finish_job(
+                false,
+                format!("warp register failed: {detail}"),
+                String::new(),
+            );
+            return;
+        }
+        let enroll = format!("/usr/bin/hiawan-ctl warp masque register --config {path} --apply");
+        let (ok, text) = run_logged(&enroll);
+        if !ok {
+            let detail = text.lines().last().unwrap_or("");
+            job_log("warp profile: creation failed");
+            finish_job(
+                false,
+                format!("masque enroll failed: {detail}"),
+                String::new(),
+            );
+            return;
+        }
+        let spec_text = fs::read_to_string(&spec_path).unwrap_or_default();
+        let next_spec = match hiawan_steerd::warp_profile_state::set_masque(&spec_text, true, &path)
+        {
+            Ok(t) => t,
+            Err(e) => {
+                job_log("warp profile: creation failed");
+                finish_job(false, e, String::new());
+                return;
+            }
+        };
+        if let Err(e) = super::write_0600(&spec_path, &next_spec) {
+            job_log("warp profile: creation failed");
+            finish_job(false, format!("spec: {e}"), String::new());
+            return;
+        }
+        let up = format!("/usr/bin/hiawan-ctl warp masque up --config {path} --apply");
+        let _ = run_logged(&up);
+        let probe =
+            format!("/usr/bin/hiawan-ctl warp masque probe --config {path} --timeout 10 --apply");
+        let (probe_ok, probe_text) = run_logged(&probe);
+        if !probe_ok {
+            let detail = probe_text
+                .lines()
+                .rev()
+                .find(|s| !s.trim().is_empty())
+                .map(str::trim)
+                .unwrap_or("QUIC-рукопожатие не удалось");
+            let down = format!("/usr/bin/hiawan-ctl warp masque down --config {path} --apply");
+            let _ = run_logged(&down);
+            let current = fs::read_to_string(&spec_path).unwrap_or_default();
+            if let Ok(text) = hiawan_steerd::warp_profile_state::set_masque(&current, false, &path)
+            {
+                let _ = super::write_0600(&spec_path, &text);
+            }
+            let message = format!("профиль создан: {path}, MASQUE не подключился");
+            let warning = format!(
+                "{detail}. PBR снят, интернет идёт через WAN; проверьте UDP/443 и эндпоинт."
+            );
+            job_log(&format!("warp profile: {message}; {warning}"));
+            finish_job(true, message, warning);
+            return;
+        }
+        let message = format!("профиль создан: {path}; туннель поднят");
+        job_log(&format!("warp profile: {message}"));
+        finish_job(true, message, String::new());
+    });
 }
 
 pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -> String {
     match req {
+        ExtendedRequest::WarpProfileStatus => profile_status_json(ctx, now),
         ExtendedRequest::WarpProfileCreate => {
-            let spec_text = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
+            {
+                let mut s = match job_state().lock() {
+                    Ok(g) => g,
+                    Err(e) => e.into_inner(),
+                };
+                if s.busy {
+                    return control_ext::render_operation_response(
+                        false,
+                        "operation already in progress",
+                    );
+                }
+                *s = ProfileJob {
+                    busy: true,
+                    ok: true,
+                    message: String::new(),
+                    warning: String::new(),
+                    finished_ms: 0,
+                    applied: false,
+                };
+            }
+            let spec_path = ctx.scfg.spec_path.clone();
+            let spec_text = fs::read_to_string(&spec_path).unwrap_or_default();
             let path = profile_path(&spec_text);
-            // `warp masque register` читает WARP-профиль из --profile и пишет
-            // MASQUE-профиль в --config. Старый/пустой профиль мешает enroll —
-            // убираем его перед созданием нового.
-            let warp_profile = "/etc/hiawan/warp.json";
-            if Path::new(&path).exists() {
-                let _ = fs::remove_file(&path);
-            }
-            // 1) WARP-регистрация: генерирует ключ, получает device_id/токен/IP.
-            let register =
-                format!("/usr/bin/hiawan-ctl warp register --profile {warp_profile} --apply");
-            let (ok, text) = run(&register);
-            if !ok {
-                event(ctx.ring, now, "warp: register failed");
-                return control_ext::render_operation_response(
-                    false,
-                    &format!(
-                        "warp register failed: {}",
-                        text.lines().last().unwrap_or("")
-                    ),
-                );
-            }
-            // 2) MASQUE-enroll: P-256 + endpoint + daemon config, профиль 0600.
-            let enroll =
-                format!("/usr/bin/hiawan-ctl warp masque register --config {path} --apply");
-            let (ok, text) = run(&enroll);
-            if !ok {
-                event(ctx.ring, now, "warp: masque enroll failed");
-                return control_ext::render_operation_response(
-                    false,
-                    &format!(
-                        "masque enroll failed: {}",
-                        text.lines().last().unwrap_or("")
-                    ),
-                );
-            }
-            // Delete выключает masque в spec — включаем его обратно, иначе
-            // warp_command(true) упадёт с «не включён в spec.json».
-            match hiawan_steerd::warp_profile_state::set_masque(&spec_text, true, &path) {
-                Ok(text) => {
-                    if let Err(e) = super::write_0600(&ctx.scfg.spec_path, &text) {
-                        return control_ext::render_operation_response(
-                            false,
-                            &format!("spec: {e}"),
-                        );
-                    }
-                }
-                Err(e) => return control_ext::render_operation_response(false, &e),
-            }
-            event(ctx.ring, now, &format!("warp: профиль создан {path}"));
-            // Сразу поднимаем туннель, чтобы кнопка Down стала активной без
-            // дополнительного apply и не оставалось ошибочное состояние.
-            let _ = super::warp_command(ctx.scfg, ctx.warp, true, now);
-            // `up` сообщает только об успехе команды, а не о QUIC-handshake.
-            // Проба отличает рабочий туннель от «up» с нулевыми счётчиками.
-            let probe = format!(
-                "/usr/bin/hiawan-ctl warp masque probe --config {path} --timeout 10 --apply"
-            );
-            let (probe_ok, probe_text) = run(&probe);
-            if !probe_ok {
-                let detail = probe_text
-                    .lines()
-                    .last()
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or("QUIC-рукопожатие не удалось");
-                // Откат: снимаем PBR и выключаем masque, иначе весь помеченный
-                // трафик уходит в неработающий туннель и интернет пропадает.
-                let _ = super::warp_command(ctx.scfg, ctx.warp, false, now);
-                if let Ok(text) =
-                    hiawan_steerd::warp_profile_state::set_masque(&spec_text, false, &path)
-                {
-                    let _ = super::write_0600(&ctx.scfg.spec_path, &text);
-                }
-                event(
-                    ctx.ring,
-                    now,
-                    "warp: QUIC не установился, fail-open через WAN",
-                );
-                return format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}}",
-                    serde_json::json!({
-                        "ok": true,
-                        "message": format!("профиль создан: {path}, MASQUE не подключился"),
-                        "warning": format!(
-                            "{detail}. PBR снят, интернет идёт через WAN; проверьте UDP/443 и эндпоинт."
-                        )
-                    })
-                );
-            }
-            control_ext::render_operation_response(
-                true,
-                &format!("профиль создан: {path}; туннель {}", ctx.warp.state),
-            )
+            event(ctx.ring, now, "warp: profile creation started");
+            spawn_create(spec_path, path);
+            control_ext::render_operation_response(true, "profile creation started")
         }
         ExtendedRequest::WarpProfileDelete => {
             let spec_text = fs::read_to_string(&ctx.scfg.spec_path).unwrap_or_default();
@@ -196,8 +327,8 @@ mod tests {
     }
 
     #[test]
-    fn run_reports_exit_status() {
-        assert!(run("true").0);
-        assert!(!run("false").0);
+    fn run_logged_reports_exit_status() {
+        assert!(run_logged("true").0);
+        assert!(!run_logged("false").0);
     }
 }

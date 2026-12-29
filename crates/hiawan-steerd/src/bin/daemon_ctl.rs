@@ -251,9 +251,9 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
         | ExtendedRequest::ZapretAutoSet { .. }
         | ExtendedRequest::ZapretAutoRemove { .. } => super::handle_zapret_auto(req, ctx, now),
         ExtendedRequest::DnsTest { .. } => daemon_dns::handle(req, ctx, now),
-        ExtendedRequest::WarpProfileCreate | ExtendedRequest::WarpProfileDelete => {
-            daemon_warp::handle(req, ctx, now)
-        }
+        ExtendedRequest::WarpProfileCreate
+        | ExtendedRequest::WarpProfileDelete
+        | ExtendedRequest::WarpProfileStatus => daemon_warp::handle(req, ctx, now),
         ExtendedRequest::FptnUp
         | ExtendedRequest::FptnDown
         | ExtendedRequest::FptnInstall

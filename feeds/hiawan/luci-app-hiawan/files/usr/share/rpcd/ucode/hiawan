@@ -199,6 +199,9 @@ const methods = {
 	warp_profile_delete: {
 		call: function() { return ctl('warp.profile_delete'); }
 	},
+	warp_profile_status: {
+		call: function() { return ctl('warp.profile_status'); }
+	},
 	fptn_up: {
 		call: function() { return ctl('fptn.up'); }
 	},

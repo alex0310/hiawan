@@ -100,6 +100,7 @@ pub enum ExtendedRequest {
     Zapret2Status,
     WarpProfileCreate,
     WarpProfileDelete,
+    WarpProfileStatus,
     /// Сохранить кольцевой журнал в файл /etc/hiawan/logs/ (имя генерирует демон).
     LogsSave,
     /// Очистить кольцевой журнал в памяти.
