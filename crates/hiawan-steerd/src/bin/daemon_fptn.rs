@@ -36,7 +36,7 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
         ExtendedRequest::FptnPkgStatus => super::daemon_pkg::status_json(super::daemon_pkg::FPTN),
         ExtendedRequest::FptnInstall => {
             event(ctx.ring, now, "fptn: install started");
-            super::daemon_pkg::handle_action(super::daemon_pkg::FPTN, "install")
+            super::daemon_pkg::handle_action(super::daemon_pkg::FPTN, "install", None)
         }
         ExtendedRequest::FptnRemove => {
             if super::daemon_pkg::busy(super::daemon_pkg::FPTN) {
@@ -50,7 +50,7 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             ctx.supervisor.plugins.remove("fptn");
             hiawan_steerd::plugins::cleanup_plugin_socket("fptn");
             event(ctx.ring, now, "fptn: remove started");
-            super::daemon_pkg::handle_action(super::daemon_pkg::FPTN, "remove")
+            super::daemon_pkg::handle_action(super::daemon_pkg::FPTN, "remove", None)
         }
         ExtendedRequest::FptnCheckNet {
             sni,

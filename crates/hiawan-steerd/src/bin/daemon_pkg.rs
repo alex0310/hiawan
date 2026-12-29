@@ -108,7 +108,11 @@ pub(crate) fn busy(target: Target) -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) fn start_action(target: Target, action: &'static str) -> bool {
+pub(crate) fn start_action(
+    target: Target,
+    action: &'static str,
+    pre: Option<Box<dyn FnOnce() + Send>>,
+) -> bool {
     {
         let mut guard = match states().lock() {
             Ok(g) => g,
@@ -132,6 +136,9 @@ pub(crate) fn start_action(target: Target, action: &'static str) -> bool {
             "installation"
         };
         let _ = fs::write(target.log, format!("{}: {started} started\n", target.id));
+        if let Some(pre) = pre {
+            pre();
+        }
         let ok = run_action(target, action)
             && if action == "install" {
                 installed(target)
@@ -188,8 +195,12 @@ pub(crate) fn status_json(target: Target) -> String {
     format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{value}}}")
 }
 
-pub(crate) fn handle_action(target: Target, action: &'static str) -> String {
-    if !start_action(target, action) {
+pub(crate) fn handle_action(
+    target: Target,
+    action: &'static str,
+    pre: Option<Box<dyn FnOnce() + Send>>,
+) -> String {
+    if !start_action(target, action, pre) {
         return control_ext::render_operation_response(false, "operation already in progress");
     }
     control_ext::render_operation_response(

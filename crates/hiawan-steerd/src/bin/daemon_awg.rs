@@ -100,8 +100,8 @@ fn awg_config_edit_body(scfg: &hiawan_steerd::supervisor::SupervisorConfig) -> s
     serde_json::json!({ "ok": true, "name": name, "config": cfg })
 }
 
-fn stop_awg_for_remove(ctx: &ExtContext<'_>) {
-    let Some(cfg) = awg_config(ctx.scfg) else {
+fn stop_awg_for_remove(scfg: &hiawan_steerd::supervisor::SupervisorConfig) {
+    let Some(cfg) = awg_config(scfg) else {
         return;
     };
     if !is_up(&cfg.iface) {
@@ -114,7 +114,7 @@ fn stop_awg_for_remove(ctx: &ExtContext<'_>) {
     let _ = oneshot::run_bootstrap(
         Path::new(PLUGIN_RUN_BASE),
         &bootstrap,
-        ctx.scfg,
+        scfg,
         &oneshot::SystemOneShotExecutor,
         &mut |m| lines.push(m.to_string()),
     );
@@ -125,7 +125,7 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
     match req {
         ExtendedRequest::WarpPkgStatus => super::daemon_pkg::status_json(super::daemon_pkg::WARP),
         ExtendedRequest::WarpInstall => {
-            super::daemon_pkg::handle_action(super::daemon_pkg::WARP, "install")
+            super::daemon_pkg::handle_action(super::daemon_pkg::WARP, "install", None)
         }
         ExtendedRequest::WarpRemove => {
             if super::daemon_pkg::busy(super::daemon_pkg::WARP) {
@@ -134,13 +134,25 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
                     "operation already in progress",
                 );
             }
-            let _ = super::warp_command(ctx.scfg, ctx.warp, false, now);
+            let scfg = ctx.scfg.clone();
+            ctx.warp.mark_down(now);
             event(ctx.ring, now, "warp: remove started");
-            super::daemon_pkg::handle_action(super::daemon_pkg::WARP, "remove")
+            // Сначала опускаем туннель и снимаем PBR/fw4-правила (это может
+            // занимать десятки секунд), и только потом удаляем пакет —
+            // в фоновом потоке, чтобы RPC LuCI не упирался в XHR timeout.
+            super::daemon_pkg::handle_action(
+                super::daemon_pkg::WARP,
+                "remove",
+                Some(Box::new(move || {
+                    let text = fs::read_to_string(&scfg.spec_path).unwrap_or_default();
+                    let mut warp = hiawan_steerd::warp_runtime::WarpRuntime::from_spec_text(&text);
+                    let _ = super::warp_command(&scfg, &mut warp, false, now);
+                })),
+            )
         }
         ExtendedRequest::AwgPkgStatus => super::daemon_pkg::status_json(super::daemon_pkg::AWG),
         ExtendedRequest::AwgInstall => {
-            super::daemon_pkg::handle_action(super::daemon_pkg::AWG, "install")
+            super::daemon_pkg::handle_action(super::daemon_pkg::AWG, "install", None)
         }
         ExtendedRequest::AwgRemove => {
             if super::daemon_pkg::busy(super::daemon_pkg::AWG) {
@@ -149,9 +161,13 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
                     "operation already in progress",
                 );
             }
-            stop_awg_for_remove(ctx);
+            let scfg = ctx.scfg.clone();
             event(ctx.ring, now, "awg: remove started");
-            super::daemon_pkg::handle_action(super::daemon_pkg::AWG, "remove")
+            super::daemon_pkg::handle_action(
+                super::daemon_pkg::AWG,
+                "remove",
+                Some(Box::new(move || stop_awg_for_remove(&scfg))),
+            )
         }
         ExtendedRequest::WarpConfig => frame(warp_config_body(ctx, true)),
         ExtendedRequest::WarpConfigEdit => frame(warp_config_body(ctx, false)),
