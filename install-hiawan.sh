@@ -239,6 +239,39 @@ download_file() {
     esac
 }
 
+download_api_file() {
+    # API-эндпоинт /releases/assets/<id> отдаёт бинарник только с Accept:
+    # application/octet-stream и редиректит на release-assets.githubusercontent.com.
+    # Это обход сетей, где github.com:443 недоступен, а api.github.com работает.
+    if have curl; then
+        curl -fsSL --connect-timeout 15 --max-time 300 \
+            -H "Accept: application/octet-stream" -o "$2" "$1"
+    elif have uclient-fetch; then
+        uclient-fetch -q -T 180 --header="Accept: application/octet-stream" \
+            -O "$2" "$1"
+    elif have wget; then
+        wget -q -T 60 --header="Accept: application/octet-stream" \
+            -O "$2" "$1"
+    else
+        return 1
+    fi
+}
+
+github_api_asset_download() {
+    out=$1
+    [ -n "$VERSION" ] || return 1
+    json=$(fetch_url "https://api.github.com/repos/$REPO/releases/tags/v$VERSION" 2>/dev/null) || json=""
+    [ -n "$json" ] || return 1
+    asset_id=$(printf '%s' "$json" |
+        sed 's#"url":"https://api.github.com/repos/[^"]*/releases/assets/#\n#g' |
+        grep -F "\"name\":\"$ASSET\"" |
+        sed -n 's/^\([0-9][0-9]*\).*/\1/p' | head -n 1)
+    [ -n "$asset_id" ] || return 1
+    log "Прямая загрузка не удалась; скачивание через GitHub API (asset $asset_id)..."
+    download_api_file \
+        "https://api.github.com/repos/$REPO/releases/assets/$asset_id" "$out"
+}
+
 latest_version() {
     json=$(fetch_url "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null) || json=""
     if [ -n "$json" ]; then
@@ -325,8 +358,15 @@ download_asset() {
     detect_downloader
     [ -n "$DL" ] || die "Нет curl/wget/uclient-fetch для скачивания"
     log "Скачивание: $ASSET_URL"
-    download_file "$ASSET_URL" "$ZIP_PATH" || die "Не удалось скачать архив: $ASSET_URL"
-    [ -s "$ZIP_PATH" ] || die "Скачан пустой файл"
+    if download_file "$ASSET_URL" "$ZIP_PATH" && [ -s "$ZIP_PATH" ]; then
+        return 0
+    fi
+    rm -f "$ZIP_PATH"
+    warn "Не удалось скачать напрямую; пробую через GitHub API..."
+    if github_api_asset_download "$ZIP_PATH" && [ -s "$ZIP_PATH" ]; then
+        return 0
+    fi
+    die "Не удалось скачать архив: $ASSET_URL"
 }
 
 zip_cat() {
