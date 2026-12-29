@@ -69,12 +69,16 @@ impl Forwarder {
     }
 
     /// Пробовать серверы по порядку: первый рабочий отвечает, остальные —
-    /// аварийный резерв. Ошибка одного upstream не обрывает запрос.
+    /// аварийный резерв. Ошибка одного upstream и ответ с кодом ошибки
+    /// (NXDOMAIN/SERVFAIL/REFUSED) не обрывают запрос: пробуем следующий
+    /// сервер, а ошибочный ответ оставляем только как fallback, если все
+    /// upstream-ы не дали успешного ответа.
     fn forward_upstream(&self, query: &[u8]) -> io::Result<Option<Vec<u8>>> {
         if self.cfg.upstreams.is_empty() {
             return Ok(None);
         }
         let mut last_err = None;
+        let mut error_resp = None;
         for upstream in &self.cfg.upstreams {
             let result = match upstream.clone() {
                 Upstream::Udp(addr) => forward_udp(addr, query),
@@ -87,10 +91,20 @@ impl Forwarder {
                 } => self.forward_doh_cached(addr, &host, &path, &sni, query),
             };
             match result {
-                Ok(Some(resp)) => return Ok(Some(resp)),
+                Ok(Some(resp)) => {
+                    if dns_wire::rcode(&resp) == 0 {
+                        return Ok(Some(resp));
+                    }
+                    if error_resp.is_none() {
+                        error_resp = Some(resp);
+                    }
+                }
                 Ok(None) => continue,
                 Err(e) => last_err = Some(e),
             }
+        }
+        if error_resp.is_some() {
+            return Ok(error_resp);
         }
         match last_err {
             Some(e) => Err(e),

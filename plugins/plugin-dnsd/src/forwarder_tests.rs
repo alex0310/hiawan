@@ -317,3 +317,70 @@ fn forward_upstream_reports_empty_pool() {
     let fwd = Forwarder::new(cfg, "/tmp/no-such-dns.sock".into());
     assert_eq!(fwd.forward_upstream(&[0u8; 12]).unwrap(), None);
 }
+
+fn resp_with_rcode(id: u16, rcode: u8) -> Vec<u8> {
+    let mut p = sample_resp(id);
+    p[3] = (p[3] & 0xF0) | (rcode & 0x0F);
+    p
+}
+
+#[test]
+fn forward_upstream_skips_error_rcode_response() {
+    let bad = StdUdp::bind("127.0.0.1:0").unwrap();
+    let bad_addr = bad.local_addr().unwrap();
+    bad.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let bad_srv = thread::spawn(move || {
+        let mut buf = [0u8; 1500];
+        let (_n, src) = bad.recv_from(&mut buf).unwrap();
+        bad.send_to(&resp_with_rcode(0x1111, 3), src).unwrap();
+    });
+    let good = StdUdp::bind("127.0.0.1:0").unwrap();
+    let good_addr = good.local_addr().unwrap();
+    good.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let good_srv = thread::spawn(move || {
+        let mut buf = [0u8; 1500];
+        let (_n, src) = good.recv_from(&mut buf).unwrap();
+        good.send_to(&sample_resp(0x2222), src).unwrap();
+    });
+
+    let cfg = DnsdConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        upstreams: vec![
+            crate::config::Upstream::Udp(bad_addr),
+            crate::config::Upstream::Udp(good_addr),
+        ],
+        fakeip: None,
+    };
+    let fwd = Forwarder::new(cfg, "/tmp/no-such-dns.sock".into());
+    let resp = fwd.forward_upstream(&[0u8; 12]).unwrap().unwrap();
+    assert_eq!(&resp[..2], &[0x22, 0x22]);
+    assert_eq!(dns_wire::rcode(&resp), 0);
+    bad_srv.join().unwrap();
+    good_srv.join().unwrap();
+}
+
+#[test]
+fn forward_upstream_returns_error_response_when_all_fail_with_rcode() {
+    let bad = StdUdp::bind("127.0.0.1:0").unwrap();
+    let bad_addr = bad.local_addr().unwrap();
+    bad.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let srv = thread::spawn(move || {
+        for _ in 0..2 {
+            let mut buf = [0u8; 1500];
+            let (_n, src) = bad.recv_from(&mut buf).unwrap();
+            bad.send_to(&resp_with_rcode(0x3333, 3), src).unwrap();
+        }
+    });
+    let cfg = DnsdConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        upstreams: vec![
+            crate::config::Upstream::Udp(bad_addr),
+            crate::config::Upstream::Udp(bad_addr),
+        ],
+        fakeip: None,
+    };
+    let fwd = Forwarder::new(cfg, "/tmp/no-such-dns.sock".into());
+    let resp = fwd.forward_upstream(&[0u8; 12]).unwrap().unwrap();
+    assert_eq!(dns_wire::rcode(&resp), 3);
+    srv.join().unwrap();
+}
