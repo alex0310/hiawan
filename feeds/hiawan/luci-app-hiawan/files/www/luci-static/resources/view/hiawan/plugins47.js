@@ -646,7 +646,10 @@ var PluginsView = view.extend({
 				showZapret(res);
 				if (res.busy)
 					setTimeout(pollZapret, 2000);
-			}).catch(function(e) { zapretPane.textContent = 'Zapret2 | status error: ' + e });
+			}).catch(function(e) {
+				zapretPane.textContent = 'Zapret2 | status error: ' + e;
+				setTimeout(pollZapret, 3000);
+			});
 		}
 
 		function installZapret() {

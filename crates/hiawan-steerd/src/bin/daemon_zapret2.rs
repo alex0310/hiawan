@@ -4,6 +4,8 @@
 use super::*;
 use hiawan_steerd::control_ext::ExtendedRequest;
 use serde_json::{json, Value};
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
@@ -27,7 +29,7 @@ const ZAPRET2_DEPS: &[&str] = &[
 /// Перед установкой освобождаем page cache и tmpfs: на роутерах с 58 МБ RAM
 /// распаковка архива + apk add в одной транзакции упиралась в OOM.
 const PREPARE_CMD: &str =
-    "sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; rm -rf /tmp/zapret2-install.*";
+    "sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; /etc/init.d/zapret2 stop >/dev/null 2>&1 || true; rm -rf /tmp/zapret2-install.*";
 const CLEANUP_CMD: &str = "rm -f /var/cache/apk/APKINDEX.* 2>/dev/null";
 const REMOVE_CMD: &str =
     "/etc/init.d/zapret2 stop; /etc/init.d/zapret2 disable; apk del zapret2 luci-app-zapret2";
@@ -87,22 +89,42 @@ fn finished(op: &'static str, ok: bool, message: String) {
     }
 }
 
+fn log_append(line: &str) {
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(INSTALL_LOG)
+    {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+/// Запуск шага установки с построчной записью вывода в INSTALL_LOG.
+fn run_logged(cmd: &str) -> bool {
+    log_append(&format!("$ {cmd}"));
+    let wrapped = format!("( {cmd} ) >>{INSTALL_LOG} 2>&1");
+    match Command::new("sh").args(["-c", &wrapped]).status() {
+        Ok(status) => status.success(),
+        Err(e) => {
+            log_append(&format!("spawn failed: {e}"));
+            false
+        }
+    }
+}
+
 /// Установщик и bootstrap должны использовать curl: на OpenWrt `wget`
 /// это `uclient-fetch`, который не может открыть HTTPS к github.com.
-fn ensure_curl() -> (bool, String) {
+fn ensure_curl() -> bool {
     let present = Command::new("sh")
         .args(["-c", "command -v curl >/dev/null 2>&1"])
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
     if present {
-        return (true, String::new());
+        return true;
     }
-    let (ok, text) = run("apk add --no-cache curl");
-    if !ok {
-        return (false, format!("curl install failed\n{text}"));
-    }
-    (true, format!("curl installed\n{text}"))
+    log_append("curl not found; installing...");
+    run_logged("apk add --no-cache curl")
 }
 
 fn run(cmd: &str) -> (bool, String) {
@@ -131,7 +153,33 @@ pub(crate) fn installed_version(output: &str) -> Option<String> {
     None
 }
 
+fn parse_db_version(db: &str, pkg: &str) -> Option<String> {
+    for block in db.split("\n\n") {
+        let mut name = None;
+        let mut ver = None;
+        for line in block.lines() {
+            if let Some(v) = line.strip_prefix("P:") {
+                name = Some(v);
+            } else if let Some(v) = line.strip_prefix("V:") {
+                ver = Some(v);
+            }
+        }
+        if name == Some(pkg) {
+            return Some(ver.unwrap_or("unknown").to_string());
+        }
+    }
+    None
+}
+
+fn installed_fast() -> Option<String> {
+    let db = std::fs::read_to_string("/lib/apk/db/installed").ok()?;
+    parse_db_version(&db, "zapret2")
+}
+
 fn installed() -> Option<String> {
+    if let Some(ver) = installed_fast() {
+        return Some(ver);
+    }
     let present = Command::new("apk")
         .args(["info", "-e", "zapret2"])
         .output()
@@ -200,12 +248,23 @@ fn status_value() -> Value {
         .lock()
         .map(|v| v.clone())
         .unwrap_or_else(|e| e.into_inner().clone());
-    let ver = installed();
+    // Во время установки не запускаем apk/init.d: их блокировка и медленный
+    // форк на 58 МБ роутере приводили к XHR timeout при поллинге статуса.
+    let ver = if s.busy {
+        installed_fast()
+    } else {
+        installed()
+    };
+    let service = if s.busy {
+        "installing".to_string()
+    } else {
+        service_status()
+    };
     let tail = std::fs::read_to_string(INSTALL_LOG)
         .unwrap_or_default()
         .lines()
         .rev()
-        .take(12)
+        .take(40)
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
@@ -215,7 +274,7 @@ fn status_value() -> Value {
         "installed": ver.is_some(),
         "configured": Path::new("/etc/config/zapret2").exists(),
         "version": ver,
-        "service": service_status(),
+        "service": service,
         "busy": s.busy,
         "operation": s.op,
         "ok": s.ok,
@@ -304,19 +363,12 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             event(ctx.ring, now, "zapret2: install started");
             started("install");
             thread::spawn(|| {
+                let _ = std::fs::write(INSTALL_LOG, "zapret2: installation started\n");
                 let _ = run(PREPARE_CMD);
                 let missing = missing_zapret2_deps(&installed_package_names());
-                let (deps_ok, deps_text) = run(&zapret2_deps_command(&missing));
-                let (curl_ok, curl_text) = if deps_ok {
-                    ensure_curl()
-                } else {
-                    (false, String::new())
-                };
-                let (mut ok, text) = if deps_ok && curl_ok {
-                    run(INSTALL_CMD)
-                } else {
-                    (false, String::new())
-                };
+                let deps_ok = run_logged(&zapret2_deps_command(&missing));
+                let curl_ok = deps_ok && ensure_curl();
+                let mut ok = deps_ok && curl_ok && run_logged(INSTALL_CMD);
                 // Установщик может вернуть ненулевой код из-за проверки сервиса,
                 // хотя пакеты установлены и демон запущен — верим фактическому
                 // состоянию, а не коду возврата скрипта.
@@ -327,8 +379,7 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
                     let _ = run(CLEANUP_CMD);
                 }
                 let message = if ok { "installed" } else { "install failed" };
-                let full = format!("{message}\n{deps_text}{curl_text}{text}");
-                let _ = std::fs::write(INSTALL_LOG, full);
+                log_append(message);
                 finished("install", ok, message.to_string());
             });
             control_ext::render_operation_response(true, "installation started")
@@ -385,9 +436,21 @@ mod tests {
     #[test]
     fn helpers_do_not_panic() {
         assert!(run("true").0);
+        assert!(run_logged("true"));
         let _ = installed();
         let v = status_value();
         assert!(v.get("busy").is_some());
+    }
+
+    #[test]
+    fn db_version_parse_reads_apk_db() {
+        let db = "P:busybox\nV:1.37\n\nP:zapret2\nV:1.0.9-r1\n";
+        assert_eq!(parse_db_version(db, "zapret2"), Some("1.0.9-r1".into()));
+        assert_eq!(parse_db_version(db, "absent"), None);
+        assert_eq!(
+            parse_db_version("P:zapret2\n", "zapret2"),
+            Some("unknown".into())
+        );
     }
 
     #[test]
