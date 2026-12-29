@@ -215,7 +215,7 @@ fn run_loop_stops_on_shutdown() {
 }
 
 #[test]
-fn cached_tls_connection_mismatch_is_discarded() {
+fn cached_tls_connections_are_keyed_per_upstream() {
     use crate::config::Upstream;
     use std::net::TcpListener;
 
@@ -239,32 +239,29 @@ fn cached_tls_connection_mismatch_is_discarded() {
         fakeip: None,
     };
     let fwd = Forwarder::new(cfg, "/tmp/no-such-dns.sock".into());
-    let conn = crate::upstream_tls::connect_tls(addr, "localhost", timeout).unwrap();
-    *fwd.dot_conn.borrow_mut() = Some(conn);
-
     let other: SocketAddr = "127.0.0.1:2".parse().unwrap();
+
+    let dot_key = (addr, "localhost".to_string(), String::new());
+    let conn = crate::upstream_tls::connect_tls(addr, "localhost", timeout).unwrap();
+    fwd.conns.borrow_mut().insert(dot_key.clone(), conn);
     assert!(fwd
         .try_dot_cached(other, "localhost", &[0u8; 12], timeout)
         .unwrap()
         .is_none());
-    assert!(fwd.dot_conn.borrow().is_none());
+    assert!(fwd.conns.borrow().contains_key(&dot_key));
 
+    let doh_key = (
+        addr,
+        "localhost".to_string(),
+        "example.com/dns-query".to_string(),
+    );
     let conn = crate::upstream_tls::connect_tls(addr, "localhost", timeout).unwrap();
-    *fwd.dot_conn.borrow_mut() = Some(conn);
-    assert!(fwd
-        .try_dot_cached(addr, "other.example", &[0u8; 12], timeout)
-        .unwrap()
-        .is_none());
-    assert!(fwd.dot_conn.borrow().is_none());
-
-    let conn = crate::upstream_tls::connect_tls(addr, "localhost", timeout).unwrap();
-    *fwd.dot_conn.borrow_mut() = Some(conn);
+    fwd.conns.borrow_mut().insert(doh_key.clone(), conn);
     assert!(fwd
         .try_doh_cached(other, "localhost", "example.com", "/dns-query", &[0u8; 12])
         .unwrap()
         .is_none());
-    let conn = crate::upstream_tls::connect_tls(addr, "localhost", timeout).unwrap();
-    *fwd.dot_conn.borrow_mut() = Some(conn);
+    assert!(fwd.conns.borrow().contains_key(&doh_key));
     assert!(fwd
         .try_doh_cached(
             addr,
@@ -275,7 +272,8 @@ fn cached_tls_connection_mismatch_is_discarded() {
         )
         .unwrap()
         .is_none());
-    assert!(fwd.dot_conn.borrow().is_none());
+    assert!(fwd.conns.borrow().contains_key(&doh_key));
+    let _ = fwd.try_doh_cached(addr, "localhost", "example.com", "/dns-query", &[0u8; 12]);
     drop(server);
 }
 

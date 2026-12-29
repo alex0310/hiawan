@@ -5,6 +5,7 @@ use crate::dns_wire;
 use hiawan_plugin_sdk::json;
 use hiawan_plugin_sdk::uds::UdsNdjsonClient;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
@@ -31,10 +32,12 @@ impl std::fmt::Display for RunError {
 
 impl std::error::Error for RunError {}
 
+type ConnKey = (SocketAddr, String, String);
+
 pub struct Forwarder {
     pub cfg: DnsdConfig,
     pub dns_sock_path: String,
-    dot_conn: RefCell<Option<crate::upstream_tls::TlsConn>>,
+    conns: RefCell<HashMap<ConnKey, crate::upstream_tls::TlsConn>>,
 }
 
 impl Forwarder {
@@ -42,7 +45,7 @@ impl Forwarder {
         Forwarder {
             cfg,
             dns_sock_path,
-            dot_conn: RefCell::new(None),
+            conns: RefCell::new(HashMap::new()),
         }
     }
 
@@ -134,7 +137,8 @@ impl Forwarder {
         let mut conn = crate::upstream_tls::connect_tls(addr, sni, timeout)?;
         let resp = crate::upstream_tls::forward_dot_conn(&mut conn.stream, query, timeout)?;
         if resp.is_some() {
-            *self.dot_conn.borrow_mut() = Some(conn);
+            let key = (addr, sni.to_string(), String::new());
+            self.conns.borrow_mut().insert(key, conn);
         }
         Ok(resp)
     }
@@ -146,18 +150,15 @@ impl Forwarder {
         query: &[u8],
         timeout: Duration,
     ) -> io::Result<Option<Option<Vec<u8>>>> {
-        let mut cache = self.dot_conn.borrow_mut();
-        let Some(conn) = cache.as_mut() else {
+        let key = (addr, sni.to_string(), String::new());
+        let mut cache = self.conns.borrow_mut();
+        let Some(conn) = cache.get_mut(&key) else {
             return Ok(None);
         };
-        if conn.addr != addr || conn.sni != sni {
-            *cache = None;
-            return Ok(None);
-        }
         match crate::upstream_tls::forward_dot_conn(&mut conn.stream, query, timeout) {
             Ok(r) => Ok(Some(r)),
             Err(_) => {
-                *cache = None;
+                cache.remove(&key);
                 Ok(None)
             }
         }
@@ -178,7 +179,8 @@ impl Forwarder {
         let mut conn = crate::upstream_tls::connect_tls(addr, sni, timeout)?;
         let resp = crate::upstream_tls::forward_doh_conn(&mut conn.stream, host, path, query)?;
         if resp.is_some() {
-            *self.dot_conn.borrow_mut() = Some(conn);
+            let key = (addr, sni.to_string(), format!("{host}{path}"));
+            self.conns.borrow_mut().insert(key, conn);
         }
         Ok(resp)
     }
@@ -191,18 +193,15 @@ impl Forwarder {
         path: &str,
         query: &[u8],
     ) -> io::Result<Option<Option<Vec<u8>>>> {
-        let mut cache = self.dot_conn.borrow_mut();
-        let Some(conn) = cache.as_mut() else {
+        let key = (addr, sni.to_string(), format!("{host}{path}"));
+        let mut cache = self.conns.borrow_mut();
+        let Some(conn) = cache.get_mut(&key) else {
             return Ok(None);
         };
-        if conn.addr != addr || conn.sni != sni {
-            *cache = None;
-            return Ok(None);
-        }
         match crate::upstream_tls::forward_doh_conn(&mut conn.stream, host, path, query) {
             Ok(r) => Ok(Some(r)),
             Err(_) => {
-                *cache = None;
+                cache.remove(&key);
                 Ok(None)
             }
         }
