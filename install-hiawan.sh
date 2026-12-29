@@ -768,6 +768,12 @@ install_main_packages() {
         install_local_batch "$P_STEERD"
         rm -f "$P_STEERD"
     fi
+    if [ "$INSTALL_LUCI" = 1 ]; then
+        rm -rf /tmp/luci-modulecache /tmp/luci-modulecache.* /tmp/luci-indexcache* 2>/dev/null || true
+        if [ -x /etc/init.d/rpcd ]; then
+            /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+        fi
+    fi
     sync 2>/dev/null || true
     echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
     log "Пакеты установлены."

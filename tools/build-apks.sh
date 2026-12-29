@@ -57,6 +57,8 @@ default_postinst
 EOF
     if [ "$name" = "hiawan-steerd" ]; then
         printf '%s\n' '[ -n "${IPKG_INSTROOT}" ] || /etc/init.d/hiawan enable' >>"$scripts/post-install"
+    elif [ "$name" = "luci-app-hiawan" ]; then
+        printf '%s\n' '[ -n "${IPKG_INSTROOT}" ] || [ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd restart >/dev/null 2>&1 || true' >>"$scripts/post-install"
     fi
     cat >"$scripts/pre-deinstall" <<EOF
 #!/bin/sh

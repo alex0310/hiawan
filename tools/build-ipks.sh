@@ -110,7 +110,8 @@ if [ -d "$LUCI_FILES" ]; then
     cp -a "$LUCI_FILES/." "$D/"
     find "$D" -type f -exec chmod 0644 {} +
     mkpkg luci-app-hiawan "LuCI app for Hiawan (JSON-only)" \
-        "hiawan-ctl luci-base rpcd-mod-ucode" "" all
+        "hiawan-ctl luci-base rpcd-mod-ucode" \
+        '[ -n "${IPKG_INSTROOT}" ] || [ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd restart >/dev/null 2>&1 || true' all
 fi
 
 (cd "$OUT" && sha256sum ./*.ipk >SHA256SUMS)
