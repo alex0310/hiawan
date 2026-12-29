@@ -33,6 +33,12 @@ var callFptnDown = rpc.declare({ object: 'hiawan', method: 'fptn_down', expect: 
 var callFptnInstall = rpc.declare({ object: 'hiawan', method: 'fptn_install', expect: { '': {} } });
 var callFptnRemove = rpc.declare({ object: 'hiawan', method: 'fptn_remove', expect: { '': {} } });
 var callFptnPkgStatus = rpc.declare({ object: 'hiawan', method: 'fptn_pkg_status', expect: { '': {} } });
+var callWarpInstall = rpc.declare({ object: 'hiawan', method: 'warp_install', expect: { '': {} } });
+var callWarpRemove = rpc.declare({ object: 'hiawan', method: 'warp_remove', expect: { '': {} } });
+var callWarpPkgStatus = rpc.declare({ object: 'hiawan', method: 'warp_pkg_status', expect: { '': {} } });
+var callAwgInstall = rpc.declare({ object: 'hiawan', method: 'awg_install', expect: { '': {} } });
+var callAwgRemove = rpc.declare({ object: 'hiawan', method: 'awg_remove', expect: { '': {} } });
+var callAwgPkgStatus = rpc.declare({ object: 'hiawan', method: 'awg_pkg_status', expect: { '': {} } });
 var callFptnTokenDelete = rpc.declare({ object: 'hiawan', method: 'fptn_token_delete', params: [ 'name' ], expect: { '': {} } });
 var callDnsTest = rpc.declare({ object: 'hiawan', method: 'dns_test', params: [ 'address', 'index' ], expect: { '': {} } });
 var callLogs = rpc.declare({ object: 'hiawan', method: 'logs', expect: { '': {} } });
@@ -43,7 +49,7 @@ var callAwgConfigEdit = rpc.declare({ object: 'hiawan', method: 'awg_config_edit
 
 // Официальный бот FPTN выдаёт access_token (см. README fptn-project/fptn).
 var FPTN_BOT_URL = 'https://t.me/fptn_bot';
-var PROBE_DOMAIN = 'youtube.com';
+var PROBE_DOMAIN = 'rutracker.org';
 
 var stateTargets = {};
 var statePlugins = [];
@@ -87,6 +93,107 @@ function button(label, fn) {
 
 var resultPane = null;
 function showResult(v) { if (resultPane) resultPane.textContent = fmt(v); }
+
+// Общий блок Install/Remove + анимация прогресса для FPTN/WARP/AWG на вкладке On/Off.
+function makePkgUi(opts) {
+	var installed = !!opts.installed;
+	var busy = false;
+	var pane = E('div', { 'class': 'hiawan-output hiawan-card' },
+		opts.label + ' | ' + (installed ? 'installed' : 'not installed'));
+	var progressLabel = E('span', {}, '');
+	var progress = E('div', { 'class': 'hiawan-progress' }, [
+		E('div', { 'class': 'hiawan-progress-label' }, [
+			E('span', { 'class': 'hiawan-spinner' }), progressLabel
+		]),
+		E('div', { 'class': 'hiawan-progress-track' }, [
+			E('div', { 'class': 'hiawan-progress-fill' })
+		])
+	]);
+	var installBtn = null;
+	var removeBtn = null;
+
+	function updateButtons() {
+		if (!installBtn)
+			return;
+		installBtn.disabled = busy || installed;
+		removeBtn.disabled = busy || !installed;
+	}
+
+	function setProgress(active, op) {
+		busy = !!active;
+		if (active) {
+			progressLabel.textContent = (op === 'remove' ? 'Removing ' : 'Installing ') +
+				opts.label + '…';
+			progress.className = 'hiawan-progress hiawan-progress-active';
+		} else {
+			progress.className = 'hiawan-progress';
+		}
+		updateButtons();
+	}
+
+	function show(res) {
+		installed = !!(res && res.installed);
+		if (opts.onInstalled)
+			opts.onInstalled(installed);
+		var parts = [ opts.label, installed ? 'installed' : 'not installed' ];
+		if (res && res.busy)
+			parts.push((res.operation === 'remove' ? 'removing' : 'installing') + '...');
+		if (res && !res.ok && res.message)
+			parts.push(res.message);
+		pane.textContent = parts.join(' | ');
+		if (res && res.busy)
+			setProgress(true, res.operation);
+		else
+			setProgress(false);
+	}
+
+	function poll() {
+		return opts.status().then(function(res) {
+			show(res);
+			if (res && res.busy)
+				setTimeout(poll, 2000);
+		}).catch(function(e) {
+			pane.textContent = opts.label + ' | status error: ' + e;
+			setTimeout(poll, 3000);
+		});
+	}
+
+	function action(kind, confirmText, call) {
+		if (!window.confirm(confirmText))
+			return;
+		setProgress(true, kind);
+		pane.textContent = opts.label + ' | ' + (kind === 'remove' ? 'removing...' : 'installing...');
+		return call().then(function(res) {
+			showResult(res);
+			if (res && res.ok === false)
+				setProgress(false);
+			return poll();
+		}).catch(function(e) {
+			setProgress(false);
+			pane.textContent = opts.label + ' | ' + kind + ' error: ' + e;
+			showResult({ error: String(e) });
+			setTimeout(poll, 3000);
+		});
+	}
+
+	installBtn = button('Install ' + opts.label, function() {
+		return action('install', opts.installConfirm, opts.install);
+	});
+	removeBtn = button('Remove ' + opts.label, function() {
+		return action('remove', opts.removeConfirm, opts.remove);
+	});
+	removeBtn.className = 'cbi-button cbi-button-action hiawan-danger';
+	updateButtons();
+	return {
+		pane: pane,
+		progress: progress,
+		installBtn: installBtn,
+		removeBtn: removeBtn,
+		show: show,
+		poll: poll,
+		installed: function() { return installed; }
+	};
+}
 
 // Всплывающий редактор JSON: Delete (красная) + Save, закрытие по × или ESC.
 function openJsonEditor(title, initialText, onDelete, onSave) {
@@ -185,7 +292,6 @@ var PluginsView = view.extend({
 		stateTargets = data.targets || {};
 		statePlugins = data.plugins || [];
 		var zapret2 = data.zapret2 || {};
-		var fptnInstalled = !!(targets.fptn && targets.fptn.installed);
 
 		var table = E('table', { 'class': 'cbi-section-table hiawan-route-table', 'style': 'width:100%;font-size:1.05em' });
 		table.appendChild(E('tr', {}, [
@@ -695,75 +801,6 @@ var PluginsView = view.extend({
 			});
 		}
 
-		function showFptnPkg(res) {
-			var installed = !!(res && res.installed);
-			fptnInstalled = installed;
-			if (targets && targets.fptn)
-				targets.fptn.installed = installed;
-			else if (targets)
-				targets.fptn = { installed: installed, configured: false };
-			if (typeof pluginTabs !== 'undefined' && pluginTabs)
-				pluginTabs.setVisible('FPTN', installed);
-			var parts = [ 'FPTN' ];
-			parts.push(installed ? 'installed' : 'not installed');
-			if (res && res.busy)
-				parts.push((res.operation === 'remove' ? 'removing' : 'installing') + '...');
-			if (res && !res.ok && res.message)
-				parts.push(res.message);
-			fptnPkgPane.textContent = parts.join(' | ');
-			if (res && res.busy)
-				setFptnPkgProgress(true, res.operation);
-			else
-				setFptnPkgProgress(false);
-		}
-
-		function pollFptnPkg() {
-			return callFptnPkgStatus().then(function(res) {
-				showFptnPkg(res);
-				if (res && res.busy)
-					setTimeout(pollFptnPkg, 2000);
-			}).catch(function(e) {
-				fptnPkgPane.textContent = 'FPTN | status error: ' + e;
-				setTimeout(pollFptnPkg, 3000);
-			});
-		}
-
-		function installFptn() {
-			if (!window.confirm('Install FPTN plugin from the official Hiawan release?'))
-				return;
-			setFptnPkgProgress(true, 'install');
-			fptnPkgPane.textContent = 'FPTN | installing...';
-			return callFptnInstall().then(function(res) {
-				showResult(res);
-				if (res && res.ok === false)
-					setFptnPkgProgress(false);
-				return pollFptnPkg();
-			}).catch(function(e) {
-				setFptnPkgProgress(false);
-				fptnPkgPane.textContent = 'FPTN | install error: ' + e;
-				showResult({ error: String(e) });
-				setTimeout(pollFptnPkg, 3000);
-			});
-		}
-
-		function removeFptn() {
-			if (!window.confirm('Remove FPTN plugin from the router?'))
-				return;
-			setFptnPkgProgress(true, 'remove');
-			fptnPkgPane.textContent = 'FPTN | removing...';
-			return callFptnRemove().then(function(res) {
-				showResult(res);
-				if (res && res.ok === false)
-					setFptnPkgProgress(false);
-				return pollFptnPkg();
-			}).catch(function(e) {
-				setFptnPkgProgress(false);
-				fptnPkgPane.textContent = 'FPTN | remove error: ' + e;
-				showResult({ error: String(e) });
-				setTimeout(pollFptnPkg, 3000);
-			});
-		}
-
 		function verify() {
 			return callExplain(query.value.trim()).then(showResult);
 		}
@@ -834,7 +871,7 @@ var PluginsView = view.extend({
 		}
 		var zapretLogBox = E('pre', {
 			'class': 'hiawan-output',
-			'style': 'display:none;max-height:18em;overflow:auto;white-space:pre-wrap;margin-top:0.5em'
+			'style': 'display:none;max-height:36em;overflow:auto;white-space:pre-wrap;margin-top:0.5em'
 		}, '');
 		var zapretLogOpen = false;
 		var zapretLastFinished = 0;
@@ -847,39 +884,60 @@ var PluginsView = view.extend({
 		var zapretInstallBtn = button('Install Zapret2', installZapret);
 		var zapretRemoveBtn = button('Remove Zapret2', removeZapret);
 		zapretRemoveBtn.className = 'cbi-button cbi-button-action hiawan-danger';
-		var fptnPkgPane = E('div', { 'class': 'hiawan-output hiawan-card' },
-			'FPTN | ' + (fptnInstalled ? 'installed' : 'not installed'));
-		var fptnProgressLabel = E('span', {}, '');
-		var fptnProgress = E('div', { 'class': 'hiawan-progress' }, [
-			E('div', { 'class': 'hiawan-progress-label' }, [
-				E('span', { 'class': 'hiawan-spinner' }), fptnProgressLabel
-			]),
-			E('div', { 'class': 'hiawan-progress-track' }, [
-				E('div', { 'class': 'hiawan-progress-fill' })
-			])
-		]);
-		var fptnPkgBusy = false;
-		function updateFptnPkgButtons() {
-			if (typeof fptnInstallBtn === 'undefined' || !fptnInstallBtn)
-				return;
-			fptnInstallBtn.disabled = fptnPkgBusy || fptnInstalled;
-			fptnRemoveBtn.disabled = fptnPkgBusy || !fptnInstalled;
-		}
-		function setFptnPkgProgress(active, op) {
-			fptnPkgBusy = !!active;
-			if (active) {
-				fptnProgressLabel.textContent = op === 'remove' ? 'Removing FPTN…' : 'Installing FPTN…';
-				fptnProgress.className = 'hiawan-progress hiawan-progress-active';
-			} else {
-				fptnProgress.className = 'hiawan-progress';
+		var fptnPkg = makePkgUi({
+			label: 'FPTN',
+			installed: !!(targets.fptn && targets.fptn.installed),
+			status: callFptnPkgStatus,
+			install: callFptnInstall,
+			remove: callFptnRemove,
+			installConfirm: 'Install FPTN plugin from the official Hiawan release?',
+			removeConfirm: 'Remove FPTN plugin from the router?',
+			onInstalled: function(installed) {
+				if (targets) {
+					if (targets.fptn)
+						targets.fptn.installed = installed;
+					else
+						targets.fptn = { installed: installed, configured: false };
+				}
+				if (pluginTabs)
+					pluginTabs.setVisible('FPTN', installed);
 			}
-			updateFptnPkgButtons();
-		}
-		var fptnInstallBtn = button('Install FPTN', installFptn);
-		var fptnRemoveBtn = button('Remove FPTN', removeFptn);
-		fptnRemoveBtn.className = 'cbi-button cbi-button-action hiawan-danger';
+		});
+		var warpPkg = makePkgUi({
+			label: 'WARP',
+			installed: !!(targets.masque && targets.masque.installed),
+			status: callWarpPkgStatus,
+			install: callWarpInstall,
+			remove: callWarpRemove,
+			installConfirm: 'Install WARP support (MASQUE + WireGuard) from the official Hiawan release?',
+			removeConfirm: 'Remove WARP support (hiawan-masque) from the router?',
+			onInstalled: function(installed) {
+				if (targets)
+					targets.masque = { installed: installed };
+				if (pluginTabs)
+					pluginTabs.setVisible('WARP', installed);
+			}
+		});
+		var awgPkg = makePkgUi({
+			label: 'WireGuard / AmneziaWG',
+			installed: !!(targets.awg && targets.awg.installed),
+			status: callAwgPkgStatus,
+			install: callAwgInstall,
+			remove: callAwgRemove,
+			installConfirm: 'Install WireGuard / AmneziaWG plugin from the official Hiawan release?',
+			removeConfirm: 'Remove WireGuard / AmneziaWG plugin from the router?',
+			onInstalled: function(installed) {
+				if (targets) {
+					if (targets.awg)
+						targets.awg.installed = installed;
+					else
+						targets.awg = { installed: installed, configured: false };
+				}
+				if (pluginTabs)
+					pluginTabs.setVisible('WireGuard / AmneziaWG', installed);
+			}
+		});
 
-		var warpStatus = data.status.warp || {};
 		var warpLine = E('div', { 'class': 'hiawan-output hiawan-card' }, '');
 		var warpView = E('pre', { 'class': 'hiawan-output',
 			'style': 'max-height:16em;overflow:auto;white-space:pre-wrap' }, '—');
@@ -1219,7 +1277,7 @@ var PluginsView = view.extend({
 			dnsServerBody
 		]);
 
-		var logBox = E('pre', { 'class': 'hiawan-output', 'style': 'max-height:24em;overflow:auto;white-space:pre-wrap' }, '');
+		var logBox = E('pre', { 'class': 'hiawan-output', 'style': 'max-height:48em;overflow:auto;white-space:pre-wrap' }, '');
 		var logFilter = E('select', { 'class': 'cbi-input-select' }, [
 			E('option', { 'value': 'errors' }, 'Errors only (WARN/ERROR)'),
 			E('option', { 'value': 'all' }, 'All logs')
@@ -1271,12 +1329,24 @@ var PluginsView = view.extend({
 				]),
 				zapretProgress,
 				E('hr', { 'class': 'hiawan-sep' }),
-				fptnPkgPane,
+				fptnPkg.pane,
 				E('div', { 'style': 'margin-top:0.6em' }, [
-					fptnInstallBtn, ' ', fptnRemoveBtn
+					fptnPkg.installBtn, ' ', fptnPkg.removeBtn
 				]),
-				fptnProgress,
-				E('div', { 'class': 'cbi-value-description' }, 'Установка и удаление Zapret2 и FPTN. Анимация прогресса отображается здесь; лог Zapret2 — во вкладке Log Zapret2.')
+				fptnPkg.progress,
+				E('hr', { 'class': 'hiawan-sep' }),
+				warpPkg.pane,
+				E('div', { 'style': 'margin-top:0.6em' }, [
+					warpPkg.installBtn, ' ', warpPkg.removeBtn
+				]),
+				warpPkg.progress,
+				E('hr', { 'class': 'hiawan-sep' }),
+				awgPkg.pane,
+				E('div', { 'style': 'margin-top:0.6em' }, [
+					awgPkg.installBtn, ' ', awgPkg.removeBtn
+				]),
+				awgPkg.progress,
+				E('div', { 'class': 'cbi-value-description' }, 'Установка и удаление Zapret2, FPTN, WARP и WireGuard / AmneziaWG. Анимация прогресса отображается здесь; лог Zapret2 — во вкладке Log Zapret2.')
 			] },
 			{ label: 'DNS daemon', content: [
 				dnsdLine, E('br'),
@@ -1287,10 +1357,6 @@ var PluginsView = view.extend({
 					'Address: ', dnsAddrInput, ' ', dnsAddBtn, ' ', dnsCancelBtn, ' ', dnsSaveBtn
 				]),
 				E('div', { 'class': 'cbi-value-description' }, 'Активный сервер — первый в списке. Протокол определяется автоматически по адресу. "Use" переключает активный сервер (нужен Save & Apply).')
-			] },
-			{ label: 'Log Zapret2', content: [
-				zapretLogBtn,
-				zapretLogBox
 			] },
 			{ label: 'FPTN', content: [
 				fptnLine, E('br'),
@@ -1320,6 +1386,10 @@ var PluginsView = view.extend({
 				E('br'), warpCreateBtn,
 				E('br'), warpWarn
 			] },
+			{ label: 'Log Zapret2', content: [
+				zapretLogBtn,
+				zapretLogBox
+			] },
 			{ label: 'Log', content: [
 				'Filter: ', logFilter, ' ', button('Refresh', refreshLogs), ' ',
 				button('Save to file', saveLogs), ' ', button('Delete logs', clearLogs),
@@ -1339,9 +1409,12 @@ var PluginsView = view.extend({
 			]),
 			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Result'), resultPane ])
 		]);
-		pluginTabs.setVisible('FPTN', fptnInstalled);
-		updateFptnPkgButtons();
-		pollFptnPkg();
+		pluginTabs.setVisible('FPTN', fptnPkg.installed());
+		pluginTabs.setVisible('WireGuard / AmneziaWG', awgPkg.installed());
+		pluginTabs.setVisible('WARP', warpPkg.installed());
+		fptnPkg.poll();
+		warpPkg.poll();
+		awgPkg.poll();
 		showZapret(zapret2);
 		pollZapret();
 		showWarp(warpStatus);

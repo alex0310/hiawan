@@ -325,6 +325,30 @@ fn fptn_admin_methods_are_parsed() {
         Some(ExtendedRequest::FptnPkgStatus)
     );
     assert_eq!(
+        parse(r#"{"method":"warp.install"}"#),
+        Some(ExtendedRequest::WarpInstall)
+    );
+    assert_eq!(
+        parse(r#"{"method":"warp.remove"}"#),
+        Some(ExtendedRequest::WarpRemove)
+    );
+    assert_eq!(
+        parse(r#"{"method":"warp.pkg_status"}"#),
+        Some(ExtendedRequest::WarpPkgStatus)
+    );
+    assert_eq!(
+        parse(r#"{"method":"awg.install"}"#),
+        Some(ExtendedRequest::AwgInstall)
+    );
+    assert_eq!(
+        parse(r#"{"method":"awg.remove"}"#),
+        Some(ExtendedRequest::AwgRemove)
+    );
+    assert_eq!(
+        parse(r#"{"method":"awg.pkg_status"}"#),
+        Some(ExtendedRequest::AwgPkgStatus)
+    );
+    assert_eq!(
         parse(
             r#"{"method":"fptn.check_network","params":{"sni":"google.com","bypass_method":"obfuscation","preferred_server":"Turkey-1","timeout_ms":5000}}"#
         ),

@@ -207,13 +207,7 @@ pub(crate) fn detect_targets(
     let probe = SystemProbe;
     let text = fs::read_to_string(&scfg.spec_path).unwrap_or_default();
     let spec: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-    let masque = spec
-        .get("masque")
-        .and_then(|m| m.get("enabled"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-        || probe.path_exists("/etc/hiawan/warp-masque.json")
-        || probe.path_exists("/etc/hiawan/warp.json");
+    let masque = probe.path_exists("/usr/sbin/hiawan-masque");
     let fptn_installed = probe.path_exists("/usr/libexec/hiawan/plugin-fptn");
     let fptn_configured = plugin_configured(&spec, "fptn");
     let zapret2 = probe.path_exists(ZAPRET2_INIT)

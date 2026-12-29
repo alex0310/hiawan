@@ -10,6 +10,7 @@ mod daemon_lists;
 #[path = "daemon_logs.rs"]
 mod daemon_logs;
 mod daemon_ops;
+mod daemon_pkg;
 #[path = "daemon_route_test.rs"]
 mod daemon_route_test;
 #[path = "daemon_snapshots.rs"]
@@ -143,7 +144,13 @@ pub fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>) -> String {
         ExtendedRequest::WarpConfig
         | ExtendedRequest::WarpConfigEdit
         | ExtendedRequest::WarpConfigSave { .. }
+        | ExtendedRequest::WarpInstall
+        | ExtendedRequest::WarpRemove
+        | ExtendedRequest::WarpPkgStatus
         | ExtendedRequest::AwgConfigEdit
+        | ExtendedRequest::AwgInstall
+        | ExtendedRequest::AwgRemove
+        | ExtendedRequest::AwgPkgStatus
         | ExtendedRequest::AwgUp
         | ExtendedRequest::AwgDown
         | ExtendedRequest::AwgStatus => daemon_awg::handle(req, ctx, now),

@@ -1,0 +1,307 @@
+#!/bin/sh
+# Установка/удаление дополнительных компонентов Hiawan из release-архива:
+#   hiawan-plugin-pkg fptn install|remove   — hiawan-plugin-fptn
+#   hiawan-plugin-pkg warp install|remove   — hiawan-masque + kmod-tun/wireguard
+#   hiawan-plugin-pkg awg  install|remove   — hiawan-plugin-awg + wireguard
+# Используется кнопками Install/Remove в LuCI (через hiawan-steerd).
+set -eu
+
+REPO="alex0310/hiawan"
+TARGET=${1:-}
+ACTION=${2:-}
+
+have() { command -v "$1" >/dev/null 2>&1; }
+log() { printf '%s\n' "$*"; }
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+case "$TARGET" in
+	fptn)
+		LOCAL_PKG="hiawan-plugin-fptn"
+		MARKER="/usr/libexec/hiawan/plugin-fptn"
+		FEED_PKGS=""
+		OPTIONAL_PKGS=""
+		;;
+	warp)
+		LOCAL_PKG="hiawan-masque"
+		MARKER="/usr/sbin/hiawan-masque"
+		FEED_PKGS="kmod-tun wireguard-tools kmod-wireguard"
+		OPTIONAL_PKGS=""
+		;;
+	awg)
+		LOCAL_PKG="hiawan-plugin-awg"
+		MARKER="/usr/libexec/hiawan/plugin-awg"
+		FEED_PKGS="wireguard-tools kmod-wireguard"
+		OPTIONAL_PKGS="kmod-amneziawg amneziawg-tools"
+		;;
+	*)
+		die "usage: $0 fptn|warp|awg install|remove"
+		;;
+esac
+case "$ACTION" in
+	install|remove) ;;
+	*) die "usage: $0 fptn|warp|awg install|remove" ;;
+esac
+
+[ -f /etc/openwrt_release ] || die "/etc/openwrt_release not found"
+. /etc/openwrt_release
+OWRT=${DISTRIB_RELEASE:-}
+ARCH_OS=${DISTRIB_ARCH:-}
+if have apk && [ -f /etc/apk/arch ]; then
+	MGR=apk
+	FMT=apk
+	ARCH=$(tr -d '\r\n' < /etc/apk/arch)
+elif have opkg; then
+	MGR=opkg
+	FMT=ipk
+	ARCH=$ARCH_OS
+else
+	die "apk/opkg not found"
+fi
+[ -n "$OWRT" ] && [ -n "$ARCH" ] || die "cannot detect OpenWrt release/arch"
+
+PKG_UPDATED=0
+TMP=""
+
+cleanup() {
+	[ -z "$TMP" ] || rm -rf "$TMP"
+}
+trap cleanup EXIT HUP INT TERM
+
+pkg_installed() {
+	if [ "$MGR" = apk ]; then
+		apk info -e "$1" >/dev/null 2>&1
+	else
+		opkg list-installed 2>/dev/null | awk -v p="$1" '$1 == p { f=1 } END { exit !f }'
+	fi
+}
+
+pkg_update_once() {
+	[ "$PKG_UPDATED" = 1 ] && return 0
+	if [ "$MGR" = apk ]; then
+		apk update || die "apk update failed"
+	else
+		opkg update || die "opkg update failed"
+	fi
+	PKG_UPDATED=1
+}
+
+pkg_available() {
+	if [ "$MGR" = apk ]; then
+		apk search -x "$1" 2>/dev/null | grep -q "^$1-"
+	else
+		opkg list 2>/dev/null | grep -q "^$1 "
+	fi
+}
+
+pkg_add_feed() {
+	[ $# -gt 0 ] || return 0
+	pkg_update_once
+	if [ "$MGR" = apk ]; then
+		apk add --no-cache "$@" || die "apk add $* failed"
+	else
+		opkg install "$@" || die "opkg install $* failed"
+	fi
+}
+
+pkg_del() {
+	[ "$#." = "0." ] && return 0
+	if [ "$MGR" = apk ]; then
+		apk del "$@" || die "apk del $* failed"
+	else
+		opkg remove "$@" || die "opkg remove $* failed"
+	fi
+}
+
+fetch_text() {
+	if have curl; then
+		curl -fsSL --connect-timeout 15 --max-time 60 "$1"
+	elif have uclient-fetch; then
+		uclient-fetch -q -T 30 -O - "$1"
+	elif have wget; then
+		wget -q -T 30 -O - "$1"
+	else
+		return 1
+	fi
+}
+
+download_url() {
+	if have curl; then
+		curl -fsSL --connect-timeout 15 --max-time 300 -o "$2" "$1"
+	elif have uclient-fetch; then
+		uclient-fetch -q -T 180 -O "$2" "$1"
+	elif have wget; then
+		wget -q -T 60 -O "$2" "$1"
+	else
+		return 1
+	fi
+}
+
+download_api_url() {
+	if have curl; then
+		curl -fsSL --connect-timeout 15 --max-time 300 \
+			-H "Accept: application/octet-stream" -o "$2" "$1"
+	elif have uclient-fetch; then
+		uclient-fetch -q -T 180 --header="Accept: application/octet-stream" -O "$2" "$1"
+	elif have wget; then
+		wget -q -T 60 --header="Accept: application/octet-stream" -O "$2" "$1"
+	else
+		return 1
+	fi
+}
+
+ensure_unzip() {
+	if have unzip; then
+		UNZIP="unzip"
+		return 0
+	fi
+	if busybox unzip -l "$1" >/dev/null 2>&1; then
+		UNZIP="busybox unzip"
+		return 0
+	fi
+	log "Installing unzip..."
+	if [ "$MGR" = apk ]; then
+		pkg_update_once
+		apk add --no-cache unzip || die "cannot install unzip"
+	else
+		pkg_update_once
+		opkg install unzip || die "cannot install unzip"
+	fi
+	have unzip || die "unzip not available"
+	UNZIP="unzip"
+}
+
+prepare_release_zip() {
+	if [ "$MGR" = apk ]; then
+		v=$(apk list --installed 2>/dev/null |
+			awk '$1 ~ /^hiawan-steerd-/ { sub(/^hiawan-steerd-/, "", $1); print $1; exit }')
+	else
+		v=$(opkg list-installed 2>/dev/null | awk '$1 == "hiawan-steerd" { print $3; exit }')
+	fi
+	[ -n "$v" ] || die "hiawan-steerd is not installed"
+	ver=$v
+	case "$v" in
+		*-r[0-9]*) ver=${v%-r*} ;;
+	esac
+	[ -n "$ver" ] || die "cannot determine Hiawan release version"
+
+	ASSET="hiawan-$ver-$OWRT-$ARCH-$FMT.zip"
+	URL="https://github.com/$REPO/releases/download/v$ver/$ASSET"
+	ZIP="$TMP/$ASSET"
+
+	log "Downloading $ASSET..."
+	if ! download_url "$URL" "$ZIP" || [ ! -s "$ZIP" ]; then
+		rm -f "$ZIP"
+		log "Direct download failed; trying GitHub API..."
+		json=$(fetch_text "https://api.github.com/repos/$REPO/releases/tags/v$ver") ||
+			die "cannot read release metadata for v$ver"
+		asset_id=$(printf '%s' "$json" |
+			sed 's#"url":"https://api.github.com/repos/[^"]*/releases/assets/#\n#g' |
+			grep -F "\"name\":\"$ASSET\"" |
+			sed -n 's/^\([0-9][0-9]*\).*/\1/p' | head -n 1)
+		[ -n "$asset_id" ] || die "asset $ASSET not found in release v$ver"
+		log "Downloading via GitHub API (asset $asset_id)..."
+		download_api_url "https://api.github.com/repos/$REPO/releases/assets/$asset_id" "$ZIP" ||
+			die "failed to download $ASSET"
+	fi
+	[ -s "$ZIP" ] || die "downloaded archive is empty"
+	ensure_unzip "$ZIP"
+}
+
+extract_local_pkg() {
+	name=$1
+	entry=$($UNZIP -Z1 "$ZIP" | grep -E "^${name}[-_]" | grep -E "\.${FMT}$" | head -n 1)
+	[ -n "$entry" ] || die "$name package not found in archive"
+	pkg="$TMP/$(basename "$entry")"
+	$UNZIP -p "$ZIP" "$entry" > "$pkg" || die "failed to extract $entry"
+	[ -s "$pkg" ] || die "extracted package is empty"
+	printf '%s\n' "$pkg"
+}
+
+install_local_pkg() {
+	pkg=$1
+	log "Installing $LOCAL_PKG..."
+	if [ "$MGR" = apk ]; then
+		if ! apk add --no-cache --force-non-repository "$pkg"; then
+			log "Retrying installation with force-overwrite/untrusted..."
+			apk add --no-cache --allow-untrusted --force-non-repository \
+				--force-reinstall --force-overwrite "$pkg" ||
+				die "apk add $LOCAL_PKG failed"
+		fi
+	else
+		opkg install "$pkg" ||
+			opkg install --force-reinstall --force-overwrite "$pkg" ||
+			die "opkg install $LOCAL_PKG failed"
+	fi
+}
+
+install_feed_deps() {
+	need=""
+	for p in $FEED_PKGS; do
+		pkg_installed "$p" || need="$need $p"
+	done
+	# shellcheck disable=SC2086
+	[ -z "${need# }" ] || pkg_add_feed $need
+
+	if [ -n "$OPTIONAL_PKGS" ]; then
+		pkg_update_once
+		have_opt=""
+		for p in $OPTIONAL_PKGS; do
+			if ! pkg_installed "$p" && pkg_available "$p"; then
+				have_opt="$have_opt $p"
+			fi
+		done
+		if [ -n "${have_opt# }" ]; then
+			# shellcheck disable=SC2086
+			pkg_add_feed $have_opt || log "WARNING: optional packages failed: $have_opt"
+		else
+			log "AmneziaWG packages are not available in feeds; WireGuard only"
+		fi
+	fi
+}
+
+install_component() {
+	if pkg_installed "$LOCAL_PKG" && [ -e "$MARKER" ]; then
+		log "$LOCAL_PKG already installed"
+		return 0
+	fi
+	TMP="/tmp/hiawan-pkg-$TARGET.$$"
+	mkdir -p "$TMP" || die "cannot create $TMP"
+
+	install_feed_deps
+	prepare_release_zip
+	pkg=$(extract_local_pkg "$LOCAL_PKG")
+	install_local_pkg "$pkg"
+	[ -e "$MARKER" ] || die "$MARKER missing after install"
+	log "$LOCAL_PKG installed"
+}
+
+remove_component() {
+	log "Removing $LOCAL_PKG..."
+	if [ "$TARGET" = warp ]; then
+		[ -x /etc/init.d/hiawan-masque ] && /etc/init.d/hiawan-masque stop >/dev/null 2>&1 || true
+	fi
+	if pkg_installed "$LOCAL_PKG"; then
+		pkg_del "$LOCAL_PKG"
+	else
+		log "$LOCAL_PKG is not installed"
+	fi
+	case "$TARGET" in
+		fptn)
+			rm -f "$MARKER" "$MARKER.json" "$MARKER.minisig" "$MARKER.json.minisig" \
+				/usr/bin/fptn-tcp-probe
+			;;
+		warp)
+			rm -f /usr/sbin/hiawan-masque /etc/init.d/hiawan-masque
+			;;
+		awg)
+			rm -f "$MARKER" "$MARKER.json" "$MARKER.minisig" "$MARKER.json.minisig"
+			;;
+	esac
+	[ ! -e "$MARKER" ] || die "failed to remove $MARKER"
+	log "$LOCAL_PKG removed"
+}
+
+case "$ACTION" in
+	install) install_component ;;
+	remove) remove_component ;;
+esac

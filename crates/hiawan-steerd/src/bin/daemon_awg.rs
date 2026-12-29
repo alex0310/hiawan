@@ -100,8 +100,59 @@ fn awg_config_edit_body(scfg: &hiawan_steerd::supervisor::SupervisorConfig) -> s
     serde_json::json!({ "ok": true, "name": name, "config": cfg })
 }
 
+fn stop_awg_for_remove(ctx: &ExtContext<'_>) {
+    let Some(cfg) = awg_config(ctx.scfg) else {
+        return;
+    };
+    if !is_up(&cfg.iface) {
+        return;
+    }
+    let has_v6 = cfg.address.iter().any(|a| a.contains(':'));
+    let mut lines = Vec::new();
+    sync_route(&cfg.iface, false, has_v6, &mut lines);
+    let bootstrap = AwgBootstrap::Down(cfg.iface.clone());
+    let _ = oneshot::run_bootstrap(
+        Path::new(PLUGIN_RUN_BASE),
+        &bootstrap,
+        ctx.scfg,
+        &oneshot::SystemOneShotExecutor,
+        &mut |m| lines.push(m.to_string()),
+    );
+    let _ = sync_firewall_zone(&cfg.iface, false, &mut |m| lines.push(m.to_string()));
+}
+
 pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -> String {
     match req {
+        ExtendedRequest::WarpPkgStatus => super::daemon_pkg::status_json(super::daemon_pkg::WARP),
+        ExtendedRequest::WarpInstall => {
+            super::daemon_pkg::handle_action(super::daemon_pkg::WARP, "install")
+        }
+        ExtendedRequest::WarpRemove => {
+            if super::daemon_pkg::busy(super::daemon_pkg::WARP) {
+                return control_ext::render_operation_response(
+                    false,
+                    "operation already in progress",
+                );
+            }
+            let _ = super::warp_command(ctx.scfg, ctx.warp, false, now);
+            event(ctx.ring, now, "warp: remove started");
+            super::daemon_pkg::handle_action(super::daemon_pkg::WARP, "remove")
+        }
+        ExtendedRequest::AwgPkgStatus => super::daemon_pkg::status_json(super::daemon_pkg::AWG),
+        ExtendedRequest::AwgInstall => {
+            super::daemon_pkg::handle_action(super::daemon_pkg::AWG, "install")
+        }
+        ExtendedRequest::AwgRemove => {
+            if super::daemon_pkg::busy(super::daemon_pkg::AWG) {
+                return control_ext::render_operation_response(
+                    false,
+                    "operation already in progress",
+                );
+            }
+            stop_awg_for_remove(ctx);
+            event(ctx.ring, now, "awg: remove started");
+            super::daemon_pkg::handle_action(super::daemon_pkg::AWG, "remove")
+        }
         ExtendedRequest::WarpConfig => frame(warp_config_body(ctx, true)),
         ExtendedRequest::WarpConfigEdit => frame(warp_config_body(ctx, false)),
         ExtendedRequest::AwgConfigEdit => frame(awg_config_edit_body(ctx.scfg)),

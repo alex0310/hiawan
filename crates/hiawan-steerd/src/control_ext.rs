@@ -187,6 +187,12 @@ pub fn parse_request(v: &Value) -> Option<ExtendedRequest> {
             Some(ExtendedRequest::WarpConfigSave { text })
         }
         "warp.config_edit" => Some(ExtendedRequest::WarpConfigEdit),
+        "warp.install" => Some(ExtendedRequest::WarpInstall),
+        "warp.remove" => Some(ExtendedRequest::WarpRemove),
+        "warp.pkg_status" => Some(ExtendedRequest::WarpPkgStatus),
+        "awg.install" => Some(ExtendedRequest::AwgInstall),
+        "awg.remove" => Some(ExtendedRequest::AwgRemove),
+        "awg.pkg_status" => Some(ExtendedRequest::AwgPkgStatus),
         "awg.config_edit" => Some(ExtendedRequest::AwgConfigEdit),
         "awg.up" => Some(ExtendedRequest::AwgUp),
         "awg.down" => Some(ExtendedRequest::AwgDown),

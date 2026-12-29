@@ -140,7 +140,7 @@ define Package/hiawan-steerd/install
 	$(INSTALL_BIN) $(PREBUILT_STEERD) $(1)/usr/sbin/hiawan-steerd
 	$(INSTALL_BIN) ./files/hiawan-fptn-firewall $(1)/usr/sbin/hiawan-fptn-firewall
 	$(INSTALL_BIN) ./files/hiawan-cleanup $(1)/usr/sbin/hiawan-cleanup
-	$(INSTALL_BIN) ./files/hiawan-fptn-pkg $(1)/usr/sbin/hiawan-fptn-pkg
+	$(INSTALL_BIN) ./files/hiawan-plugin-pkg $(1)/usr/sbin/hiawan-plugin-pkg
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/hiawan.init $(1)/etc/init.d/hiawan
 	$(INSTALL_DIR) $(1)/etc/config

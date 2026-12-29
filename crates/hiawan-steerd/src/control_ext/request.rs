@@ -79,8 +79,14 @@ pub enum ExtendedRequest {
     },
     /// Профиль WARP/MASQUE с секретами для модального редактора.
     WarpConfigEdit,
+    WarpInstall,
+    WarpRemove,
+    WarpPkgStatus,
     /// Конфигурация AWG с раскрытыми `file:`-секретами для модального редактора.
     AwgConfigEdit,
+    AwgInstall,
+    AwgRemove,
+    AwgPkgStatus,
     /// Подъём/опускание AWG и его статус (one-shot конфигуратор).
     AwgUp,
     AwgDown,
