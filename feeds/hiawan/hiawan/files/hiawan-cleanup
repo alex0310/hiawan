@@ -74,6 +74,9 @@ if command -v uci >/dev/null 2>&1 && [ -f /etc/config/dhcp ] &&
     if uci -q get dhcp.@dnsmasq[0].server 2>/dev/null | grep -q '127\.0\.0\.1#5353'; then
         uci -q del_list dhcp.@dnsmasq[0].server='127.0.0.1#5353' >/dev/null 2>&1 ||
             uci -q delete dhcp.@dnsmasq[0].server >/dev/null 2>&1 || true
+        if [ "$(uci -q get dhcp.@dnsmasq[0].noresolv 2>/dev/null)" = "1" ]; then
+            uci -q delete dhcp.@dnsmasq[0].noresolv >/dev/null 2>&1 || true
+        fi
         dns_changed=1
     fi
     if [ "$(uci -q get dhcp.@dnsmasq[0].strictorder 2>/dev/null)" = "1" ]; then

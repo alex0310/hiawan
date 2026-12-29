@@ -13,11 +13,19 @@ pub fn uci_commands(ready: bool) -> Vec<Vec<String>> {
     let server = format!("{DNSMASQ}.server");
     let strict = format!("{DNSMASQ}.strictorder");
     let mut out = vec![
-        vec!["uci".into(), "-q".into(), "delete".into(), noresolv],
+        vec!["uci".into(), "-q".into(), "delete".into(), noresolv.clone()],
         vec!["uci".into(), "-q".into(), "delete".into(), server.clone()],
         vec!["uci".into(), "-q".into(), "delete".into(), strict],
     ];
     if ready {
+        // noresolv обязателен: иначе dnsmasq параллельно/по fallback шлёт
+        // запросы провайдерским DNS из resolv.conf.auto и может вернуть
+        // подменённый/заблокированный ответ (например, для rutracker.org).
+        out.push(vec![
+            "uci".into(),
+            "set".into(),
+            format!("{DNSMASQ}.noresolv=1"),
+        ]);
         out.push(vec![
             "uci".into(),
             "set".into(),
@@ -53,6 +61,7 @@ mod tests {
                 cmd(&["uci", "-q", "delete", "dhcp.@dnsmasq[0].noresolv"]),
                 cmd(&["uci", "-q", "delete", "dhcp.@dnsmasq[0].server"]),
                 cmd(&["uci", "-q", "delete", "dhcp.@dnsmasq[0].strictorder"]),
+                cmd(&["uci", "set", "dhcp.@dnsmasq[0].noresolv=1"]),
                 cmd(&["uci", "set", "dhcp.@dnsmasq[0].strictorder=1"]),
                 cmd(&["uci", "add_list", "dhcp.@dnsmasq[0].server=127.0.0.1#5353",]),
                 cmd(&["uci", "commit", "dhcp"]),
