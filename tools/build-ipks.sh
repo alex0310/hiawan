@@ -74,14 +74,14 @@ mkdir -p "$D/CONTROL"
 pkg_stage_steerd "$D"
 printf '/etc/config/hiawan\n/etc/hiawan/spec.json\n' >"$D/CONTROL/conffiles"
 mkpkg hiawan-steerd "Hiawan steerd daemon" \
-    "hiawan-ctl ip-full nftables kmod-nft-queue kmod-nft-netdev" \
+    "hiawan-ctl ip-full nftables kmod-nft-queue kmod-nft-netdev curl" \
     '[ -n "${IPKG_INSTROOT}" ] || /etc/init.d/hiawan enable'
 
 D="$WORK/hiawan-ctl"
 mkdir -p "$D/CONTROL"
 pkg_stage_ctl "$D"
 mkpkg hiawan-ctl "Hiawan control CLI" \
-    "ca-bundle ip-full nftables"
+    "ca-bundle ip-full nftables curl"
 
 D="$WORK/hiawan-masque"
 mkdir -p "$D/CONTROL"

@@ -725,7 +725,7 @@ check_flow_offload() {
 
 install_deps() {
     ensure_pkg_index || true
-    deps="ca-bundle ip-full nftables kmod-nft-queue kmod-nft-netdev"
+    deps="ca-bundle ip-full nftables kmod-nft-queue kmod-nft-netdev curl"
     if [ "$INSTALL_LUCI" = 1 ]; then deps="$deps rpcd-mod-ucode"; fi
     for dep in $deps; do
         if pkg_installed "$dep"; then continue; fi

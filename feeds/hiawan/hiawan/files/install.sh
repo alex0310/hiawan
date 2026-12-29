@@ -39,7 +39,7 @@ for f in "$KMOD" "$STEERD" "$CTL" "$DNSD"; do
     }
 done
 
-for dep in ip-full nftables kmod-nft-queue kmod-nft-netdev ca-bundle; do
+for dep in ip-full nftables kmod-nft-queue kmod-nft-netdev ca-bundle curl; do
     if [ "$MGR" = apk ]; then
         apk info -e "$dep" >/dev/null 2>&1 && continue
         apk add --no-cache "$dep" || exit 1
