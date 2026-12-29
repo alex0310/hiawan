@@ -30,6 +30,9 @@ var callWarpProfile = rpc.declare({ object: 'hiawan', method: 'warp_profile_crea
 var callWarpProfileDelete = rpc.declare({ object: 'hiawan', method: 'warp_profile_delete', expect: { '': {} } });
 var callFptnUp = rpc.declare({ object: 'hiawan', method: 'fptn_up', expect: { '': {} } });
 var callFptnDown = rpc.declare({ object: 'hiawan', method: 'fptn_down', expect: { '': {} } });
+var callFptnInstall = rpc.declare({ object: 'hiawan', method: 'fptn_install', expect: { '': {} } });
+var callFptnRemove = rpc.declare({ object: 'hiawan', method: 'fptn_remove', expect: { '': {} } });
+var callFptnPkgStatus = rpc.declare({ object: 'hiawan', method: 'fptn_pkg_status', expect: { '': {} } });
 var callFptnTokenDelete = rpc.declare({ object: 'hiawan', method: 'fptn_token_delete', params: [ 'name' ], expect: { '': {} } });
 var callDnsTest = rpc.declare({ object: 'hiawan', method: 'dns_test', params: [ 'address', 'index' ], expect: { '': {} } });
 var callLogs = rpc.declare({ object: 'hiawan', method: 'logs', expect: { '': {} } });
@@ -182,6 +185,7 @@ var PluginsView = view.extend({
 		stateTargets = data.targets || {};
 		statePlugins = data.plugins || [];
 		var zapret2 = data.zapret2 || {};
+		var fptnInstalled = !!(targets.fptn && targets.fptn.installed);
 
 		var table = E('table', { 'class': 'cbi-section-table hiawan-route-table', 'style': 'width:100%;font-size:1.05em' });
 		table.appendChild(E('tr', {}, [
@@ -691,6 +695,75 @@ var PluginsView = view.extend({
 			});
 		}
 
+		function showFptnPkg(res) {
+			var installed = !!(res && res.installed);
+			fptnInstalled = installed;
+			if (targets && targets.fptn)
+				targets.fptn.installed = installed;
+			else if (targets)
+				targets.fptn = { installed: installed, configured: false };
+			if (typeof pluginTabs !== 'undefined' && pluginTabs)
+				pluginTabs.setVisible('FPTN', installed);
+			var parts = [ 'FPTN' ];
+			parts.push(installed ? 'installed' : 'not installed');
+			if (res && res.busy)
+				parts.push((res.operation === 'remove' ? 'removing' : 'installing') + '...');
+			if (res && !res.ok && res.message)
+				parts.push(res.message);
+			fptnPkgPane.textContent = parts.join(' | ');
+			if (res && res.busy)
+				setFptnPkgProgress(true, res.operation);
+			else
+				setFptnPkgProgress(false);
+		}
+
+		function pollFptnPkg() {
+			return callFptnPkgStatus().then(function(res) {
+				showFptnPkg(res);
+				if (res && res.busy)
+					setTimeout(pollFptnPkg, 2000);
+			}).catch(function(e) {
+				fptnPkgPane.textContent = 'FPTN | status error: ' + e;
+				setTimeout(pollFptnPkg, 3000);
+			});
+		}
+
+		function installFptn() {
+			if (!window.confirm('Install FPTN plugin from the official Hiawan release?'))
+				return;
+			setFptnPkgProgress(true, 'install');
+			fptnPkgPane.textContent = 'FPTN | installing...';
+			return callFptnInstall().then(function(res) {
+				showResult(res);
+				if (res && res.ok === false)
+					setFptnPkgProgress(false);
+				return pollFptnPkg();
+			}).catch(function(e) {
+				setFptnPkgProgress(false);
+				fptnPkgPane.textContent = 'FPTN | install error: ' + e;
+				showResult({ error: String(e) });
+				setTimeout(pollFptnPkg, 3000);
+			});
+		}
+
+		function removeFptn() {
+			if (!window.confirm('Remove FPTN plugin from the router?'))
+				return;
+			setFptnPkgProgress(true, 'remove');
+			fptnPkgPane.textContent = 'FPTN | removing...';
+			return callFptnRemove().then(function(res) {
+				showResult(res);
+				if (res && res.ok === false)
+					setFptnPkgProgress(false);
+				return pollFptnPkg();
+			}).catch(function(e) {
+				setFptnPkgProgress(false);
+				fptnPkgPane.textContent = 'FPTN | remove error: ' + e;
+				showResult({ error: String(e) });
+				setTimeout(pollFptnPkg, 3000);
+			});
+		}
+
 		function verify() {
 			return callExplain(query.value.trim()).then(showResult);
 		}
@@ -774,6 +847,37 @@ var PluginsView = view.extend({
 		var zapretInstallBtn = button('Install Zapret2', installZapret);
 		var zapretRemoveBtn = button('Remove Zapret2', removeZapret);
 		zapretRemoveBtn.className = 'cbi-button cbi-button-action hiawan-danger';
+		var fptnPkgPane = E('div', { 'class': 'hiawan-output hiawan-card' },
+			'FPTN | ' + (fptnInstalled ? 'installed' : 'not installed'));
+		var fptnProgressLabel = E('span', {}, '');
+		var fptnProgress = E('div', { 'class': 'hiawan-progress' }, [
+			E('div', { 'class': 'hiawan-progress-label' }, [
+				E('span', { 'class': 'hiawan-spinner' }), fptnProgressLabel
+			]),
+			E('div', { 'class': 'hiawan-progress-track' }, [
+				E('div', { 'class': 'hiawan-progress-fill' })
+			])
+		]);
+		var fptnPkgBusy = false;
+		function updateFptnPkgButtons() {
+			if (typeof fptnInstallBtn === 'undefined' || !fptnInstallBtn)
+				return;
+			fptnInstallBtn.disabled = fptnPkgBusy || fptnInstalled;
+			fptnRemoveBtn.disabled = fptnPkgBusy || !fptnInstalled;
+		}
+		function setFptnPkgProgress(active, op) {
+			fptnPkgBusy = !!active;
+			if (active) {
+				fptnProgressLabel.textContent = op === 'remove' ? 'Removing FPTN…' : 'Installing FPTN…';
+				fptnProgress.className = 'hiawan-progress hiawan-progress-active';
+			} else {
+				fptnProgress.className = 'hiawan-progress';
+			}
+			updateFptnPkgButtons();
+		}
+		var fptnInstallBtn = button('Install FPTN', installFptn);
+		var fptnRemoveBtn = button('Remove FPTN', removeFptn);
+		fptnRemoveBtn.className = 'cbi-button cbi-button-action hiawan-danger';
 
 		var warpStatus = data.status.warp || {};
 		var warpLine = E('div', { 'class': 'hiawan-output hiawan-card' }, '');
@@ -886,35 +990,73 @@ var PluginsView = view.extend({
 			var menu = E('ul', { 'class': 'cbi-tabmenu' });
 			var container = E('div', { 'class': 'cbi-tabcontainer' });
 			var tabs = [];
+			var active = 0;
 			var savedTab = 0;
 			try { savedTab = parseInt(window.localStorage.getItem('hiawan-plugin-tab-47') || '0', 10) || 0 } catch (e) {}
 			if (savedTab < 0 || savedTab >= items.length) savedTab = 0;
+
+			function activate(idx) {
+				if (idx < 0 || idx >= tabs.length || tabs[idx].hidden)
+					return;
+				active = idx;
+				try { window.localStorage.setItem('hiawan-plugin-tab-47', String(idx)) } catch (e) {}
+				tabs.forEach(function(t, j) {
+					t.li.className = j === active ? 'cbi-tab' : 'cbi-tab-disabled';
+					t.pane.style.display = (j === active && !t.hidden) ? '' : 'none';
+				});
+			}
+
 			items.forEach(function(it, idx) {
 				var id = 'hiawan-plugin-tab-' + idx;
-				var active = idx === savedTab;
 				var link = E('a', { 'href': '#' }, it.label);
 				var li = E('li', {
-					'class': active ? 'cbi-tab' : 'cbi-tab-disabled',
+					'class': 'cbi-tab-disabled',
 					'data-tab': id
 				}, link);
 				var pane = E('div', {
 					'class': 'cbi-tabcontainer-content',
 					'data-tab-content': id,
-					'style': active ? '' : 'display:none'
+					'style': 'display:none'
 				}, it.content);
 				link.addEventListener('click', function(ev) {
 					ev.preventDefault();
-					try { window.localStorage.setItem('hiawan-plugin-tab-47', String(idx)) } catch (e) {}
-					tabs.forEach(function(t, j) {
-						t.li.className = j === idx ? 'cbi-tab' : 'cbi-tab-disabled';
-						t.pane.style.display = j === idx ? '' : 'none';
-					});
+					activate(idx);
 				});
-				tabs.push({ li: li, pane: pane });
+				tabs.push({ li: li, pane: pane, hidden: false });
 				menu.appendChild(li);
 				container.appendChild(pane);
 			});
-			return E('div', {}, [menu, container]);
+			activate(savedTab);
+
+			return {
+				el: E('div', {}, [menu, container]),
+				setVisible: function(label, visible) {
+					var idx = -1;
+					for (var i = 0; i < tabs.length; i++) {
+						if (items[i].label === label) { idx = i; break; }
+					}
+					if (idx < 0)
+						return;
+					var wasActive = active === idx;
+					tabs[idx].hidden = !visible;
+					tabs[idx].li.style.display = visible ? '' : 'none';
+					if (!visible) {
+						tabs[idx].pane.style.display = 'none';
+						if (wasActive) {
+							var next = -1;
+							for (var j = 0; j < tabs.length; j++) {
+								if (!tabs[j].hidden) { next = j; break; }
+							}
+							if (next >= 0)
+								activate(next);
+						}
+					} else if (tabs[active].hidden) {
+						activate(idx);
+					} else {
+						tabs[idx].pane.style.display = active === idx ? '' : 'none';
+					}
+				}
+			};
 		}
 
 		function dnsServers(spec) {
@@ -1128,7 +1270,13 @@ var PluginsView = view.extend({
 					zapretInstallBtn, ' ', zapretRemoveBtn
 				]),
 				zapretProgress,
-				E('div', { 'class': 'cbi-value-description' }, 'Установка и удаление Zapret2. Анимация прогресса отображается здесь; подробный лог — во вкладке Zapret2.')
+				E('hr', { 'class': 'hiawan-sep' }),
+				fptnPkgPane,
+				E('div', { 'style': 'margin-top:0.6em' }, [
+					fptnInstallBtn, ' ', fptnRemoveBtn
+				]),
+				fptnProgress,
+				E('div', { 'class': 'cbi-value-description' }, 'Установка и удаление Zapret2 и FPTN. Анимация прогресса отображается здесь; лог Zapret2 — во вкладке Log Zapret2.')
 			] },
 			{ label: 'DNS daemon', content: [
 				dnsdLine, E('br'),
@@ -1140,7 +1288,7 @@ var PluginsView = view.extend({
 				]),
 				E('div', { 'class': 'cbi-value-description' }, 'Активный сервер — первый в списке. Протокол определяется автоматически по адресу. "Use" переключает активный сервер (нужен Save & Apply).')
 			] },
-			{ label: 'Zapret2', content: [
+			{ label: 'Log Zapret2', content: [
 				zapretLogBtn,
 				zapretLogBox
 			] },
@@ -1183,7 +1331,7 @@ var PluginsView = view.extend({
 			busyBanner,
 			E('style', {}, '.hiawan-card{display:inline-block;margin:0.35em 0;padding:0.55em 0.8em;border:1px solid #d4d4d4;border-radius:6px;background:#f9f9f9;font-size:0.95em}.cbi-modal{width:90%;max-width:600px}.cbi-modal textarea.cbi-input-textarea{width:100%;font-family:monospace}.hiawan-sep{border:none;border-top:1px solid #d4d4d4;margin:0.9em 0 0.6em}.hiawan-zapret-warning{display:none;margin:0.6em 0;padding:0.6em 0.8em;border:1px solid #c00;border-radius:6px;background:#fff1f1;color:#a00;font-size:0.95em}.hiawan-zapret-badge{color:#a00;font-weight:bold;white-space:nowrap}.hiawan-drag{display:inline-block;min-width:1.6em;text-align:center;cursor:grab;white-space:nowrap;padding:0.15em 0.35em;border:1px solid #ccc;border-radius:3px;background:#f9f9f9;user-select:none;font-weight:bold}.hiawan-drag-off{display:none}.hiawan-drag-active{color:#0066cc;background:#eaf4ff;border-color:#0066cc;cursor:grabbing}.hiawan-danger{color:#c00;border-color:#c00}.hiawan-route-row{cursor:default}.hiawan-route-table{border-collapse:collapse}.hiawan-route-table th,.hiawan-route-table td{border:1px solid #ccc;padding:0.35em 0.5em;vertical-align:middle;text-align:center}.hiawan-left{text-align:left}.hiawan-route-table th{background:#f5f5f5;font-weight:bold}.hiawan-route-table .hiawan-drop-target{outline:2px solid #0066cc;background:#eaf4ff}.cbi-button.hiawan-edit{background:#0066cc;color:#fff;border-color:#0066cc}.cbi-button.hiawan-copy{background:#eef3ff;border-color:#8899cc}.cbi-button.hiawan-delete{background:#fff1f1;border-color:#c00;color:#a00}.hiawan-warp-warning{display:none;margin:0.6em 0;padding:0.6em 0.8em;border:1px solid #c00;border-radius:6px;background:#fff1f1;color:#a00;font-size:0.95em}@keyframes hiawan-spin{to{transform:rotate(360deg)}}.hiawan-spinner{display:inline-block;width:1.1em;height:1.1em;border:2px solid #bcd8ff;border-top-color:#0066cc;border-radius:50%;animation:hiawan-spin 0.7s linear infinite;vertical-align:middle}.hiawan-busy-pane{display:flex;align-items:center;gap:0.5em}.hiawan-busy-banner{position:fixed;top:0.6em;right:0.6em;z-index:2000;display:none;align-items:center;gap:0.5em;padding:0.45em 0.9em;border:1px solid #0066cc;border-radius:6px;background:#eaf4ff;color:#004488;box-shadow:0 2px 8px rgba(0,0,0,.15);font-size:0.95em}.hiawan-busy .cbi-button,.hiawan-busy .cbi-tabmenu a{opacity:.6;pointer-events:none}.hiawan-progress{display:none;margin:0.7em 0;padding:0.6em 0.8em;border:1px solid #bcd8ff;border-radius:6px;background:#f4f9ff}.hiawan-progress.hiawan-progress-active{display:block}.hiawan-progress-label{display:flex;align-items:center;gap:0.5em;margin-bottom:0.5em;color:#004488;font-weight:bold}.hiawan-progress-track{position:relative;height:0.55em;border-radius:999px;background:#dbe9ff;overflow:hidden}.hiawan-progress-fill{position:absolute;top:0;bottom:0;width:38%;border-radius:999px;background:linear-gradient(90deg,#0066cc,#6fb1ff);animation:hiawan-progress-slide 1.1s ease-in-out infinite}@keyframes hiawan-progress-slide{0%{left:-40%}50%{left:45%}100%{left:102%}}'),
 			E('h2', {}, 'Подключение плагинов'),
-			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Plugins'), table, pluginTabs ]),
+			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Plugins'), table, pluginTabs.el ]),
 			E('hr', { 'style': 'border:0;border-top:3px solid #888;margin:1em 0' }),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, 'Verify'), query, button('Explain', verify), button('Test', routeTest),
@@ -1191,6 +1339,9 @@ var PluginsView = view.extend({
 			]),
 			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Result'), resultPane ])
 		]);
+		pluginTabs.setVisible('FPTN', fptnInstalled);
+		updateFptnPkgButtons();
+		pollFptnPkg();
 		showZapret(zapret2);
 		pollZapret();
 		showWarp(warpStatus);

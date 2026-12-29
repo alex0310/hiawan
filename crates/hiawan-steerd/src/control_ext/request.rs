@@ -104,6 +104,9 @@ pub enum ExtendedRequest {
     },
     FptnUp,
     FptnDown,
+    FptnInstall,
+    FptnRemove,
+    FptnPkgStatus,
     /// Полная сетевая диагностика FPTN (логин → DNS → WS → IP).
     FptnCheckNet {
         sni: String,

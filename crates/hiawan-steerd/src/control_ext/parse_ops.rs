@@ -43,6 +43,9 @@ pub fn parse_fptn_request(method: &str, v: &Value) -> Option<ExtendedRequest> {
     match method {
         "fptn.up" => Some(ExtendedRequest::FptnUp),
         "fptn.down" => Some(ExtendedRequest::FptnDown),
+        "fptn.install" => Some(ExtendedRequest::FptnInstall),
+        "fptn.remove" => Some(ExtendedRequest::FptnRemove),
+        "fptn.pkg_status" => Some(ExtendedRequest::FptnPkgStatus),
         "fptn.check_network" => {
             let params = v.get("params");
             let text = |key: &str| {

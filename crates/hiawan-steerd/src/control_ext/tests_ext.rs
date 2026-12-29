@@ -313,6 +313,18 @@ fn fptn_admin_methods_are_parsed() {
         Some(ExtendedRequest::FptnDown)
     );
     assert_eq!(
+        parse(r#"{"method":"fptn.install"}"#),
+        Some(ExtendedRequest::FptnInstall)
+    );
+    assert_eq!(
+        parse(r#"{"method":"fptn.remove"}"#),
+        Some(ExtendedRequest::FptnRemove)
+    );
+    assert_eq!(
+        parse(r#"{"method":"fptn.pkg_status"}"#),
+        Some(ExtendedRequest::FptnPkgStatus)
+    );
+    assert_eq!(
         parse(
             r#"{"method":"fptn.check_network","params":{"sni":"google.com","bypass_method":"obfuscation","preferred_server":"Turkey-1","timeout_ms":5000}}"#
         ),

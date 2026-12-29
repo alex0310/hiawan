@@ -205,6 +205,15 @@ const methods = {
 	fptn_down: {
 		call: function() { return ctl('fptn.down'); }
 	},
+	fptn_install: {
+		call: function() { return ctl('fptn.install'); }
+	},
+	fptn_remove: {
+		call: function() { return ctl('fptn.remove'); }
+	},
+	fptn_pkg_status: {
+		call: function() { return ctl('fptn.pkg_status'); }
+	},
 	fptn_token_delete: {
 		args: { name: 'fptn0' },
 		call: function(req) { return ctl('fptn.token_delete', { name: req.args.name }); }

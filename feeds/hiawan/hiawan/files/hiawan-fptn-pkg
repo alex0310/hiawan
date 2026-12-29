@@ -1,0 +1,190 @@
+#!/bin/sh
+# Установка/удаление пакета hiawan-plugin-fptn из release-архива Hiawan.
+# Используется кнопками Install FPTN / Remove FPTN в LuCI (через hiawan-steerd).
+set -eu
+
+REPO="alex0310/hiawan"
+PKG_NAME="hiawan-plugin-fptn"
+PLUGIN="/usr/libexec/hiawan/plugin-fptn"
+ACTION=${1:-}
+
+have() { command -v "$1" >/dev/null 2>&1; }
+log() { printf '%s\n' "$*"; }
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+case "$ACTION" in
+	install|remove) ;;
+	*) die "usage: $0 install|remove" ;;
+esac
+
+[ -f /etc/openwrt_release ] || die "/etc/openwrt_release not found"
+. /etc/openwrt_release
+OWRT=${DISTRIB_RELEASE:-}
+ARCH_OS=${DISTRIB_ARCH:-}
+if have apk && [ -f /etc/apk/arch ]; then
+	MGR=apk
+	FMT=apk
+	ARCH=$(tr -d '\r\n' < /etc/apk/arch)
+elif have opkg; then
+	MGR=opkg
+	FMT=ipk
+	ARCH=$ARCH_OS
+else
+	die "apk/opkg not found"
+fi
+[ -n "$OWRT" ] && [ -n "$ARCH" ] || die "cannot detect OpenWrt release/arch"
+
+pkg_installed() {
+	if [ "$MGR" = apk ]; then
+		apk info -e "$PKG_NAME" >/dev/null 2>&1
+	else
+		opkg list-installed 2>/dev/null | awk -v p="$PKG_NAME" '$1 == p { f=1 } END { exit !f }'
+	fi
+}
+
+fetch_text() {
+	if have curl; then
+		curl -fsSL --connect-timeout 15 --max-time 60 "$1"
+	elif have uclient-fetch; then
+		uclient-fetch -q -T 30 -O - "$1"
+	elif have wget; then
+		wget -q -T 30 -O - "$1"
+	else
+		return 1
+	fi
+}
+
+download_url() {
+	if have curl; then
+		curl -fsSL --connect-timeout 15 --max-time 300 -o "$2" "$1"
+	elif have uclient-fetch; then
+		uclient-fetch -q -T 180 -O "$2" "$1"
+	elif have wget; then
+		wget -q -T 60 -O "$2" "$1"
+	else
+		return 1
+	fi
+}
+
+download_api_url() {
+	if have curl; then
+		curl -fsSL --connect-timeout 15 --max-time 300 \
+			-H "Accept: application/octet-stream" -o "$2" "$1"
+	elif have uclient-fetch; then
+		uclient-fetch -q -T 180 --header="Accept: application/octet-stream" -O "$2" "$1"
+	elif have wget; then
+		wget -q -T 60 --header="Accept: application/octet-stream" -O "$2" "$1"
+	else
+		return 1
+	fi
+}
+
+ensure_unzip() {
+	if have unzip; then
+		UNZIP="unzip"
+		return 0
+	fi
+	if busybox unzip -l "$1" >/dev/null 2>&1; then
+		UNZIP="busybox unzip"
+		return 0
+	fi
+	log "Installing unzip..."
+	if [ "$MGR" = apk ]; then
+		apk update >/dev/null 2>&1 || true
+		apk add --no-cache unzip || die "cannot install unzip"
+	else
+		opkg update >/dev/null 2>&1 || true
+		opkg install unzip || die "cannot install unzip"
+	fi
+	have unzip || die "unzip not available"
+	UNZIP="unzip"
+}
+
+install_fptn() {
+	if pkg_installed && [ -x "$PLUGIN" ]; then
+		log "$PKG_NAME already installed"
+		return 0
+	fi
+
+	if [ "$MGR" = apk ]; then
+		v=$(apk list --installed 2>/dev/null |
+			awk '$1 ~ /^hiawan-steerd-/ { sub(/^hiawan-steerd-/, "", $1); print $1; exit }')
+	else
+		v=$(opkg list-installed 2>/dev/null | awk '$1 == "hiawan-steerd" { print $3; exit }')
+	fi
+	[ -n "$v" ] || die "hiawan-steerd is not installed"
+	ver=$v
+	case "$v" in
+		*-r[0-9]*) ver=${v%-r*} ;;
+	esac
+	[ -n "$ver" ] || die "cannot determine Hiawan release version"
+
+	ASSET="hiawan-$ver-$OWRT-$ARCH-$FMT.zip"
+	URL="https://github.com/$REPO/releases/download/v$ver/$ASSET"
+	TMP="/tmp/hiawan-fptn-pkg.$$"
+	mkdir -p "$TMP" || die "cannot create $TMP"
+	trap 'rm -rf "$TMP"' EXIT HUP INT TERM
+	ZIP="$TMP/$ASSET"
+
+	log "Downloading $ASSET..."
+	if ! download_url "$URL" "$ZIP" || [ ! -s "$ZIP" ]; then
+		rm -f "$ZIP"
+		log "Direct download failed; trying GitHub API..."
+		json=$(fetch_text "https://api.github.com/repos/$REPO/releases/tags/v$ver") ||
+			die "cannot read release metadata for v$ver"
+		asset_id=$(printf '%s' "$json" |
+			sed 's#"url":"https://api.github.com/repos/[^"]*/releases/assets/#\n#g' |
+			grep -F "\"name\":\"$ASSET\"" |
+			sed -n 's/^\([0-9][0-9]*\).*/\1/p' | head -n 1)
+		[ -n "$asset_id" ] || die "asset $ASSET not found in release v$ver"
+		log "Downloading via GitHub API (asset $asset_id)..."
+		download_api_url "https://api.github.com/repos/$REPO/releases/assets/$asset_id" "$ZIP" ||
+			die "failed to download $ASSET"
+	fi
+	[ -s "$ZIP" ] || die "downloaded archive is empty"
+
+	ensure_unzip "$ZIP"
+	entry=$($UNZIP -Z1 "$ZIP" | grep -E "^${PKG_NAME}[-_]" | grep -E "\.${FMT}$" | head -n 1)
+	[ -n "$entry" ] || die "$PKG_NAME package not found in $ASSET"
+	PKG="$TMP/$(basename "$entry")"
+	$UNZIP -p "$ZIP" "$entry" > "$PKG" || die "failed to extract $entry"
+	[ -s "$PKG" ] || die "extracted package is empty"
+
+	log "Installing $PKG_NAME..."
+	if [ "$MGR" = apk ]; then
+		if ! apk add --no-cache --force-non-repository "$PKG"; then
+			log "Retrying installation with force-overwrite/untrusted..."
+			apk add --no-cache --allow-untrusted --force-non-repository \
+				--force-reinstall --force-overwrite "$PKG" ||
+				die "apk add $PKG_NAME failed"
+		fi
+	else
+		opkg install "$PKG" ||
+			opkg install --force-reinstall --force-overwrite "$PKG" ||
+			die "opkg install $PKG_NAME failed"
+	fi
+	[ -x "$PLUGIN" ] || die "$PLUGIN missing after install"
+	log "FPTN plugin installed"
+}
+
+remove_fptn() {
+	log "Removing $PKG_NAME..."
+	if pkg_installed; then
+		if [ "$MGR" = apk ]; then
+			apk del "$PKG_NAME" || die "apk del $PKG_NAME failed"
+		else
+			opkg remove "$PKG_NAME" || die "opkg remove $PKG_NAME failed"
+		fi
+	else
+		log "$PKG_NAME is not installed"
+	fi
+	rm -f "$PLUGIN" "$PLUGIN.json" "$PLUGIN.minisig" \
+		"$PLUGIN.json.minisig" /usr/bin/fptn-tcp-probe
+	[ ! -e "$PLUGIN" ] || die "failed to remove $PLUGIN"
+	log "FPTN plugin removed"
+}
+
+case "$ACTION" in
+	install) install_fptn ;;
+	remove) remove_fptn ;;
+esac
