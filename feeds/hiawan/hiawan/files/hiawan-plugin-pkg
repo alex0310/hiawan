@@ -9,6 +9,7 @@ set -eu
 REPO="alex0310/hiawan"
 TARGET=${1:-}
 ACTION=${2:-}
+AWG_FEED_ROOT="https://2grey.github.io/awg-openwrt"
 
 have() { command -v "$1" >/dev/null 2>&1; }
 log() { printf '%s\n' "$*"; }
@@ -45,6 +46,7 @@ esac
 [ -f /etc/openwrt_release ] || die "/etc/openwrt_release not found"
 . /etc/openwrt_release
 OWRT=${DISTRIB_RELEASE:-}
+DIST_TARGET=${DISTRIB_TARGET:-}
 ARCH_OS=${DISTRIB_ARCH:-}
 if have apk && [ -f /etc/apk/arch ]; then
 	MGR=apk
@@ -111,6 +113,59 @@ pkg_del() {
 	else
 		opkg remove "$@" || die "opkg remove $* failed"
 	fi
+}
+
+# Подключить подписанный внешний feed 2Grey/awg-openwrt с kmod-amneziawg и
+# amneziawg-tools для текущих OpenWrt/архитектуры. Официальные фиды OpenWrt
+# этих пакетов не содержат.
+ensure_awg_feed() {
+	[ -n "$OWRT" ] && [ -n "$DIST_TARGET" ] || return 1
+	base="$AWG_FEED_ROOT/$OWRT/$DIST_TARGET"
+	if [ "$MGR" = apk ]; then
+		key=/etc/apk/keys/awg-openwrt-feed.pem
+		if [ ! -s "$key" ]; then
+			mkdir -p /etc/apk/keys
+			tmpk="$key.tmp.$$"
+			download_url "$AWG_FEED_ROOT/keys/awg-openwrt-feed.pem" "$tmpk" || {
+				rm -f "$tmpk"
+				return 1
+			}
+			chmod 0644 "$tmpk" && mv "$tmpk" "$key" || {
+				rm -f "$tmpk"
+				return 1
+			}
+		fi
+		if [ -d /etc/apk/repositories.d ]; then
+			repofile=/etc/apk/repositories.d/customfeeds.list
+		else
+			repofile=/etc/apk/repositories
+		fi
+		line="$base/packages.adb"
+		if [ ! -f "$repofile" ] || ! grep -Fqx "$line" "$repofile"; then
+			printf '%s\n' "$line" >> "$repofile" || return 1
+		fi
+	else
+		tmpk="/tmp/awg-openwrt-feed.$$.pub"
+		download_url "$AWG_FEED_ROOT/keys/awg-openwrt-feed.pub" "$tmpk" || {
+			rm -f "$tmpk"
+			return 1
+		}
+		if have opkg-key; then
+			opkg-key add "$tmpk" >/dev/null 2>&1 || {
+				rm -f "$tmpk"
+				return 1
+			}
+		fi
+		rm -f "$tmpk"
+		repofile=/etc/opkg/customfeeds.conf
+		line="src/gz awg $base"
+		mkdir -p /etc/opkg
+		if [ ! -f "$repofile" ] || ! grep -Fq "$base" "$repofile"; then
+			printf '%s\n' "$line" >> "$repofile" || return 1
+		fi
+	fi
+	log "AmneziaWG feed configured: $base"
+	return 0
 }
 
 fetch_text() {
@@ -235,6 +290,9 @@ install_local_pkg() {
 }
 
 install_feed_deps() {
+	if [ "$TARGET" = awg ]; then
+		ensure_awg_feed || log "WARNING: failed to configure AmneziaWG feed"
+	fi
 	need=""
 	for p in $FEED_PKGS; do
 		pkg_installed "$p" || need="$need $p"
@@ -243,21 +301,29 @@ install_feed_deps() {
 	[ -z "${need# }" ] || pkg_add_feed $need
 
 	if [ -n "$OPTIONAL_PKGS" ]; then
-		have_opt=""
-		if pkg_update_once; then
-			for p in $OPTIONAL_PKGS; do
-				if ! pkg_installed "$p" && pkg_available "$p"; then
-					have_opt="$have_opt $p"
-				fi
-			done
-			if [ -n "${have_opt# }" ]; then
-				# shellcheck disable=SC2086
-				pkg_add_feed $have_opt || log "WARNING: optional packages failed: $have_opt"
-			else
-				log "AmneziaWG packages are not available in feeds; WireGuard only"
-			fi
+		missing_opt=""
+		for p in $OPTIONAL_PKGS; do
+			pkg_installed "$p" || missing_opt="$missing_opt $p"
+		done
+		if [ -z "${missing_opt# }" ]; then
+			log "AmneziaWG packages already installed"
 		else
-			log "WARNING: package feed update failed; AmneziaWG packages skipped, WireGuard only"
+			have_opt=""
+			if pkg_update_once; then
+				for p in $missing_opt; do
+					if pkg_available "$p"; then
+						have_opt="$have_opt $p"
+					fi
+				done
+				if [ -n "${have_opt# }" ]; then
+					# shellcheck disable=SC2086
+					pkg_add_feed $have_opt || log "WARNING: optional packages failed: $have_opt"
+				else
+					log "AmneziaWG packages are not available in feeds; WireGuard only"
+				fi
+			else
+				log "WARNING: package feed update failed; AmneziaWG packages skipped, WireGuard only"
+			fi
 		fi
 	fi
 }
