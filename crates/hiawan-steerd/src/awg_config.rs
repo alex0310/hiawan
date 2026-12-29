@@ -131,6 +131,47 @@ pub fn extract_awg_config(spec: &Spec) -> Option<AwgPluginConfig> {
     })
 }
 
+/// Убрать из spec.json AWG-output'ы, правила на них и `plugins.allow` awg.
+/// Иначе после удаления плагина apply падает на отсутствующем манифесте, а
+/// Host List продолжает показывать маршрут на несуществующий выход.
+pub fn disable_awg_routing(spec_text: &str) -> Result<String, String> {
+    let mut spec: serde_json::Value =
+        serde_json::from_str(spec_text).map_err(|e| format!("spec: {e}"))?;
+    let obj = spec
+        .as_object_mut()
+        .ok_or_else(|| "spec: не объект".to_string())?;
+    let mut names: Vec<String> = Vec::new();
+    if let Some(outputs) = obj
+        .get_mut("outputs")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        names = outputs
+            .iter()
+            .filter(|(_, o)| o.get("plugin").and_then(serde_json::Value::as_str) == Some("awg"))
+            .map(|(n, _)| n.clone())
+            .collect();
+        outputs.retain(|_, o| o.get("plugin").and_then(serde_json::Value::as_str) != Some("awg"));
+    }
+    if let Some(rules) = obj
+        .get_mut("rules")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        rules.retain(|r| {
+            r.get("out")
+                .and_then(serde_json::Value::as_str)
+                .is_none_or(|out| out != "awg" && !names.iter().any(|n| n == out))
+        });
+    }
+    if let Some(allow) = obj
+        .get_mut("plugins")
+        .and_then(|p| p.get_mut("allow"))
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        allow.retain(|v| v.as_str() != Some("awg"));
+    }
+    serde_json::to_string(&spec).map_err(|e| format!("spec: {e}"))
+}
+
 /// fw4-зона туннеля AWG. Без неё LAN→awg0 упирается в `fw4 forward policy
 /// drop`, а без masquerade пир видит чужой LAN source вместо адреса туннеля
 /// (та же причина, что чинили для tun-fptn0 и hiawan-masque0).
@@ -332,5 +373,21 @@ mod ip_tests {
         );
         assert_eq!(alternate_ipv4("bad"), None);
         assert_eq!(alternate_ipv4("1.2.3.4.5"), None);
+    }
+
+    #[test]
+    fn disable_routing_removes_awg_outputs_rules_and_allow() {
+        let spec = r#"{"version":2,"lists":{"x":{"domains_file":"/etc/hiawan/lists/x.txt"}},"outputs":{"direct":{"kind":"direct"},"awg0":{"kind":"plugin","plugin":"awg","iface":"awg0"}},"plugins":{"allow":["dnsd","awg"]},"rules":[{"name":"list-x","to":"x","out":"awg0"},{"name":"all","out":"direct"}]}"#;
+        let out = disable_awg_routing(spec).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(v["outputs"].get("awg0").is_none());
+        assert!(v["outputs"].get("direct").is_some());
+        let rules = v["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0]["out"], "direct");
+        assert_eq!(v["plugins"]["allow"], serde_json::json!(["dnsd"]));
+        assert!(v["lists"]["x"].is_object());
+        assert!(disable_awg_routing("bad").is_err());
+        assert!(disable_awg_routing("[]").is_err());
     }
 }

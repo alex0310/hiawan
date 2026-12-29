@@ -176,7 +176,17 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             super::daemon_pkg::handle_action(
                 super::daemon_pkg::AWG,
                 "remove",
-                Some(Box::new(move || stop_awg_for_remove(&scfg))),
+                Some(Box::new(move || {
+                    stop_awg_for_remove(&scfg);
+                    // После удаления плагина убираем AWG-выход, правила на него
+                    // и plugins.allow awg: иначе apply не находит манифест, а в
+                    // Host List остаётся маршрут на несуществующий выход.
+                    if let Ok(current) = fs::read_to_string(&scfg.spec_path) {
+                        if let Ok(next) = hiawan_steerd::awg_config::disable_awg_routing(&current) {
+                            let _ = super::write_0600(&scfg.spec_path, &next);
+                        }
+                    }
+                })),
             )
         }
         ExtendedRequest::WarpConfig => frame(warp_config_body(ctx, true)),

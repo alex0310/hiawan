@@ -149,7 +149,7 @@ var HostListView = view.extend({
 			}
 			if (targets.zapret2 && targets.zapret2.installed)
 				sel.appendChild(E('option', { 'value': 'zapret2' }, 'Zapret2 (DPI Bypass 0x40000000)'));
-			if (targets.awg && targets.awg.configured)
+			if (targets.awg && targets.awg.installed && targets.awg.configured)
 				sel.appendChild(E('option', { 'value': 'awg' }, 'WireGuard / AmneziaWG'));
 		}
 		// rule.out -> значение селекта. bind_target() пишет WARP как `masque`.
@@ -172,7 +172,7 @@ var HostListView = view.extend({
 			if (v === 'zapret2')
 				return !(targets.zapret2 && targets.zapret2.installed);
 			if (v === 'awg')
-				return !(targets.awg && targets.awg.configured);
+				return !(targets.awg && targets.awg.installed && targets.awg.configured);
 			return false;
 		}
 		// Маршрут списка из spec.rules — единственный источник правды.
