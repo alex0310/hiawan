@@ -162,6 +162,19 @@ var HostListView = view.extend({
 			if (awgName && out === awgName) return 'awg';
 			return out;
 		}
+		// Недоступный после удаления компонент не должен показываться как
+		// активный маршрут (например, WARP после Remove WARP).
+		function targetUnavailable(v) {
+			if (v === 'warp')
+				return !(targets.masque && targets.masque.installed);
+			if (v === 'fptn')
+				return !(targets.fptn && targets.fptn.installed);
+			if (v === 'zapret2')
+				return !(targets.zapret2 && targets.zapret2.installed);
+			if (v === 'awg')
+				return !(targets.awg && targets.awg.configured);
+			return false;
+		}
 		// Маршрут списка из spec.rules — единственный источник правды.
 		function targetFor(name) {
 			var out = '';
@@ -169,7 +182,8 @@ var HostListView = view.extend({
 				if (r.for === name || r.to === name)
 					out = r.out || '';
 			});
-			return targetValue(out);
+			var v = targetValue(out);
+			return targetUnavailable(v) ? '' : v;
 		}
 		function targetLabel(v) {
 			var map = {

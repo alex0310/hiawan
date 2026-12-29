@@ -136,10 +136,12 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             }
             let scfg = ctx.scfg.clone();
             ctx.warp.mark_down(now);
+            ctx.warp.enabled = false;
             event(ctx.ring, now, "warp: remove started");
             // Сначала опускаем туннель и снимаем PBR/fw4-правила (это может
-            // занимать десятки секунд), и только потом удаляем пакет —
-            // в фоновом потоке, чтобы RPC LuCI не упирался в XHR timeout.
+            // занимать десятки секунд), затем отключаем masque и убираем его
+            // маршрут/выход из spec, и только потом удаляем пакет —
+            // всё в фоновом потоке, чтобы RPC LuCI не упирался в XHR timeout.
             super::daemon_pkg::handle_action(
                 super::daemon_pkg::WARP,
                 "remove",
@@ -147,6 +149,14 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
                     let text = fs::read_to_string(&scfg.spec_path).unwrap_or_default();
                     let mut warp = hiawan_steerd::warp_runtime::WarpRuntime::from_spec_text(&text);
                     let _ = super::warp_command(&scfg, &mut warp, false, now);
+                    if let Ok(current) = fs::read_to_string(&scfg.spec_path) {
+                        let cfg_path = warp_cfg_path(&warp_spec(&scfg));
+                        if let Ok(next) = hiawan_steerd::warp_profile_state::disable_masque_routing(
+                            &current, &cfg_path,
+                        ) {
+                            let _ = super::write_0600(&scfg.spec_path, &next);
+                        }
+                    }
                 })),
             )
         }

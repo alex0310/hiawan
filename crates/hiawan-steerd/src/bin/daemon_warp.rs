@@ -281,8 +281,9 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
                     }
                 }
             }
-            // Выключаем masque: иначе следующий apply поднимет туннель без профиля.
-            match hiawan_steerd::warp_profile_state::set_masque(&spec_text, false, &path) {
+            // Выключаем masque и убираем маршруты на него: иначе следующий apply
+            // поднимет туннель без профиля или оставит правило на мёртвый выход.
+            match hiawan_steerd::warp_profile_state::disable_masque_routing(&spec_text, &path) {
                 Ok(text) => {
                     if let Err(e) = super::write_0600(&ctx.scfg.spec_path, &text) {
                         errors.push(format!("spec: {e}"));

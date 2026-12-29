@@ -23,6 +23,30 @@ pub fn set_masque(spec_text: &str, enabled: bool, config: &str) -> Result<String
     }
 }
 
+/// Отключить MASQUE и убрать маршруты/выход WARP из spec.json.
+/// Используется при удалении WARP-пакета или профиля: иначе в Host List
+/// остаётся правило на несуществующий выход `masque`.
+pub fn disable_masque_routing(spec_text: &str, config: &str) -> Result<String, String> {
+    let mut spec: Value = serde_json::from_str(spec_text).map_err(|e| format!("spec: {e}"))?;
+    let obj = spec
+        .as_object_mut()
+        .ok_or_else(|| "spec: не объект".to_string())?;
+    if let Some(rules) = obj.get_mut("rules").and_then(Value::as_array_mut) {
+        rules.retain(|r| r.get("out").and_then(Value::as_str) != Some("masque"));
+    }
+    if let Some(outputs) = obj.get_mut("outputs").and_then(Value::as_object_mut) {
+        outputs.remove("masque");
+    }
+    obj.insert(
+        "masque".to_string(),
+        json!({ "enabled": false, "config": config }),
+    );
+    match serde_json::to_string(&spec) {
+        Ok(text) => Ok(text),
+        Err(e) => Err(format!("spec: {e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,6 +72,22 @@ mod tests {
         assert_eq!(v["masque"]["enabled"], false);
         assert_eq!(v["masque"]["config"], "/etc/hiawan/warp-masque.json");
         assert_eq!(v["version"], 2);
+    }
+
+    #[test]
+    fn disable_routing_removes_masque_rule_and_output() {
+        let spec = r#"{"version":2,"dns":{"cache":true},"lists":{"a":{"domains_file":"/etc/hiawan/lists/a.txt"}},"outputs":{"direct":{"kind":"direct"},"masque":{"kind":"interface","device":"hiawan-masque0"}},"rules":[{"name":"list-a","to":"a","out":"masque"},{"name":"all","out":"direct"}],"masque":{"config":"/etc/hiawan/warp-masque.json","enabled":true}}"#;
+        let out = disable_masque_routing(spec, "/etc/hiawan/warp-masque.json").unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["masque"]["enabled"], false);
+        assert_eq!(v["masque"]["config"], "/etc/hiawan/warp-masque.json");
+        assert!(v["outputs"].get("masque").is_none());
+        let rules = v["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0]["name"], "all");
+        assert!(v["lists"]["a"].is_object());
+        assert!(disable_masque_routing("not json", "/x").is_err());
+        assert!(disable_masque_routing("[]", "/x").is_err());
     }
 
     #[test]
