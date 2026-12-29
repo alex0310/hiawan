@@ -85,14 +85,12 @@ pub fn apply_spec(
         } else {
             "обнаружен"
         };
-        log_warn(
-            ring,
-            now_ms,
-            &format!(
-                "coexistence: zapret2={level_msg}, reasons={:?}",
-                coex.reasons
-            ),
-        );
+        // Предупреждение о сосуществовании относится к Zapret2 — держим его
+        // во вкладке Log Zapret2, а не в общем журнале демона.
+        logging::log_zapret(&format!(
+            "coexistence: zapret2={level_msg}, reasons={:?}",
+            coex.reasons
+        ));
     }
     let built = route_policy::build_from_spec(std::path::Path::new(&cfg.spec_path));
     let started = std::time::Instant::now();
