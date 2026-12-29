@@ -611,10 +611,8 @@ var PluginsView = view.extend({
 			var line;
 			if (res.busy) {
 				zapretPane.classList.add('hiawan-busy-pane');
-				zapretPane.textContent = '';
-				zapretPane.appendChild(E('span', { 'class': 'hiawan-spinner' }));
-				zapretPane.appendChild(document.createTextNode(
-					' ' + (res.operation || 'operation') + ' in progress...'));
+				line = 'Zapret2 | ' + (res.operation === 'remove' ? 'removing' : 'installing') + '...';
+				setZapretProgress(true, res.operation);
 				zapretLogBox.textContent = (res.log_tail || res.message ||
 					(res.operation || 'Operation') + ' in progress...');
 			} else {
@@ -628,12 +626,15 @@ var PluginsView = view.extend({
 				if (!res.ok && res.message)
 					parts.push(res.message);
 				line = parts.join(' | ');
+				setZapretProgress(false);
 			}
 			zapretPane.textContent = line;
 			var tail = res.log_tail || res.message || '';
 			zapretLogBox.textContent = tail;
 			if (tail)
 				zapretPane.title = tail;
+			else
+				zapretPane.removeAttribute('title');
 			var finished = res.finished_ms || 0;
 			if (!res.busy && finished > 0 && finished !== zapretLastFinished) {
 				zapretLastFinished = finished;
@@ -655,22 +656,38 @@ var PluginsView = view.extend({
 		function installZapret() {
 			if (!window.confirm('Install Zapret2 from the official repository?'))
 				return;
+			setZapretProgress(true, 'install');
 			setZapretLog(true);
 			zapretLogBox.textContent = 'Starting installation...';
 			return callZapretInstall().then(function(res) {
 				showResult(res);
+				if (res && res.ok === false)
+					setZapretProgress(false);
 				return pollZapret();
+			}).catch(function(e) {
+				setZapretProgress(false);
+				zapretPane.textContent = 'Zapret2 | install error: ' + e;
+				showResult({ error: String(e) });
+				setTimeout(pollZapret, 3000);
 			});
 		}
 
 		function removeZapret() {
 			if (!window.confirm('Remove Zapret2 and its LuCI app?'))
 				return;
+			setZapretProgress(true, 'remove');
 			setZapretLog(true);
 			zapretLogBox.textContent = 'Removing Zapret2...';
 			return callZapretRemove().then(function(res) {
 				showResult(res);
+				if (res && res.ok === false)
+					setZapretProgress(false);
 				return pollZapret();
+			}).catch(function(e) {
+				setZapretProgress(false);
+				zapretPane.textContent = 'Zapret2 | remove error: ' + e;
+				showResult({ error: String(e) });
+				setTimeout(pollZapret, 3000);
 			});
 		}
 
@@ -721,6 +738,27 @@ var PluginsView = view.extend({
 			dnsDisableBtn.disabled = !running;
 		}
 		var zapretPane = E('div', { 'class': 'hiawan-output hiawan-card' }, 'Zapret2 | loading...');
+		var zapretProgressLabel = E('span', {}, '');
+		var zapretProgress = E('div', { 'class': 'hiawan-progress' }, [
+			E('div', { 'class': 'hiawan-progress-label' }, [
+				E('span', { 'class': 'hiawan-spinner' }), zapretProgressLabel
+			]),
+			E('div', { 'class': 'hiawan-progress-track' }, [
+				E('div', { 'class': 'hiawan-progress-fill' })
+			])
+		]);
+		function setZapretProgress(active, op) {
+			if (active) {
+				zapretProgressLabel.textContent = op === 'remove' ? 'Removing Zapret2…' : 'Installing Zapret2…';
+				zapretProgress.className = 'hiawan-progress hiawan-progress-active';
+				zapretInstallBtn.disabled = true;
+				zapretRemoveBtn.disabled = true;
+			} else {
+				zapretProgress.className = 'hiawan-progress';
+				zapretInstallBtn.disabled = false;
+				zapretRemoveBtn.disabled = false;
+			}
+		}
 		var zapretLogBox = E('pre', {
 			'class': 'hiawan-output',
 			'style': 'display:none;max-height:18em;overflow:auto;white-space:pre-wrap;margin-top:0.5em'
@@ -733,8 +771,9 @@ var PluginsView = view.extend({
 			zapretLogBtn.textContent = zapretLogOpen ? 'Hide log' : 'Show log';
 		}
 		var zapretLogBtn = button('Show log', function() { setZapretLog(!zapretLogOpen); });
-		var ZapretRemoveBtn = button('Remove Zapret2', removeZapret);
-		ZapretRemoveBtn.className = 'cbi-button cbi-button-action hiawan-danger';
+		var zapretInstallBtn = button('Install Zapret2', installZapret);
+		var zapretRemoveBtn = button('Remove Zapret2', removeZapret);
+		zapretRemoveBtn.className = 'cbi-button cbi-button-action hiawan-danger';
 
 		var warpStatus = data.status.warp || {};
 		var warpLine = E('div', { 'class': 'hiawan-output hiawan-card' }, '');
@@ -1083,6 +1122,14 @@ var PluginsView = view.extend({
 		renderLogs(data.logs || []);
 
 		var pluginTabs = makeTabs([
+			{ label: 'On/Off', content: [
+				zapretPane,
+				E('div', { 'style': 'margin-top:0.6em' }, [
+					zapretInstallBtn, ' ', zapretRemoveBtn
+				]),
+				zapretProgress,
+				E('div', { 'class': 'cbi-value-description' }, 'Установка и удаление Zapret2. Анимация прогресса отображается здесь; подробный лог — во вкладке Zapret2.')
+			] },
 			{ label: 'DNS daemon', content: [
 				dnsdLine, E('br'),
 				dnsEnableBtn, ' ', dnsDisableBtn,
@@ -1094,8 +1141,7 @@ var PluginsView = view.extend({
 				E('div', { 'class': 'cbi-value-description' }, 'Активный сервер — первый в списке. Протокол определяется автоматически по адресу. "Use" переключает активный сервер (нужен Save & Apply).')
 			] },
 			{ label: 'Zapret2', content: [
-				zapretPane,
-				button('Install Zapret2', installZapret), button('Remove Zapret2', removeZapret), zapretLogBtn,
+				zapretLogBtn,
 				zapretLogBox
 			] },
 			{ label: 'FPTN', content: [
@@ -1135,7 +1181,7 @@ var PluginsView = view.extend({
 
 		var root = E('div', {}, [
 			busyBanner,
-			E('style', {}, '.hiawan-card{display:inline-block;margin:0.35em 0;padding:0.55em 0.8em;border:1px solid #d4d4d4;border-radius:6px;background:#f9f9f9;font-size:0.95em}.cbi-modal{width:90%;max-width:600px}.cbi-modal textarea.cbi-input-textarea{width:100%;font-family:monospace}.hiawan-sep{border:none;border-top:1px solid #d4d4d4;margin:0.9em 0 0.6em}.hiawan-zapret-warning{display:none;margin:0.6em 0;padding:0.6em 0.8em;border:1px solid #c00;border-radius:6px;background:#fff1f1;color:#a00;font-size:0.95em}.hiawan-zapret-badge{color:#a00;font-weight:bold;white-space:nowrap}.hiawan-drag{display:inline-block;min-width:1.6em;text-align:center;cursor:grab;white-space:nowrap;padding:0.15em 0.35em;border:1px solid #ccc;border-radius:3px;background:#f9f9f9;user-select:none;font-weight:bold}.hiawan-drag-off{display:none}.hiawan-drag-active{color:#0066cc;background:#eaf4ff;border-color:#0066cc;cursor:grabbing}.hiawan-danger{color:#c00;border-color:#c00}.hiawan-route-row{cursor:default}.hiawan-route-table{border-collapse:collapse}.hiawan-route-table th,.hiawan-route-table td{border:1px solid #ccc;padding:0.35em 0.5em;vertical-align:middle;text-align:center}.hiawan-left{text-align:left}.hiawan-route-table th{background:#f5f5f5;font-weight:bold}.hiawan-route-table .hiawan-drop-target{outline:2px solid #0066cc;background:#eaf4ff}.cbi-button.hiawan-edit{background:#0066cc;color:#fff;border-color:#0066cc}.cbi-button.hiawan-copy{background:#eef3ff;border-color:#8899cc}.cbi-button.hiawan-delete{background:#fff1f1;border-color:#c00;color:#a00}.hiawan-warp-warning{display:none;margin:0.6em 0;padding:0.6em 0.8em;border:1px solid #c00;border-radius:6px;background:#fff1f1;color:#a00;font-size:0.95em}@keyframes hiawan-spin{to{transform:rotate(360deg)}}.hiawan-spinner{display:inline-block;width:1.1em;height:1.1em;border:2px solid #bcd8ff;border-top-color:#0066cc;border-radius:50%;animation:hiawan-spin 0.7s linear infinite;vertical-align:middle}.hiawan-busy-pane{display:flex;align-items:center;gap:0.5em}.hiawan-busy-banner{position:fixed;top:0.6em;right:0.6em;z-index:2000;display:none;align-items:center;gap:0.5em;padding:0.45em 0.9em;border:1px solid #0066cc;border-radius:6px;background:#eaf4ff;color:#004488;box-shadow:0 2px 8px rgba(0,0,0,.15);font-size:0.95em}.hiawan-busy .cbi-button,.hiawan-busy .cbi-tabmenu a{opacity:.6;pointer-events:none}'),
+			E('style', {}, '.hiawan-card{display:inline-block;margin:0.35em 0;padding:0.55em 0.8em;border:1px solid #d4d4d4;border-radius:6px;background:#f9f9f9;font-size:0.95em}.cbi-modal{width:90%;max-width:600px}.cbi-modal textarea.cbi-input-textarea{width:100%;font-family:monospace}.hiawan-sep{border:none;border-top:1px solid #d4d4d4;margin:0.9em 0 0.6em}.hiawan-zapret-warning{display:none;margin:0.6em 0;padding:0.6em 0.8em;border:1px solid #c00;border-radius:6px;background:#fff1f1;color:#a00;font-size:0.95em}.hiawan-zapret-badge{color:#a00;font-weight:bold;white-space:nowrap}.hiawan-drag{display:inline-block;min-width:1.6em;text-align:center;cursor:grab;white-space:nowrap;padding:0.15em 0.35em;border:1px solid #ccc;border-radius:3px;background:#f9f9f9;user-select:none;font-weight:bold}.hiawan-drag-off{display:none}.hiawan-drag-active{color:#0066cc;background:#eaf4ff;border-color:#0066cc;cursor:grabbing}.hiawan-danger{color:#c00;border-color:#c00}.hiawan-route-row{cursor:default}.hiawan-route-table{border-collapse:collapse}.hiawan-route-table th,.hiawan-route-table td{border:1px solid #ccc;padding:0.35em 0.5em;vertical-align:middle;text-align:center}.hiawan-left{text-align:left}.hiawan-route-table th{background:#f5f5f5;font-weight:bold}.hiawan-route-table .hiawan-drop-target{outline:2px solid #0066cc;background:#eaf4ff}.cbi-button.hiawan-edit{background:#0066cc;color:#fff;border-color:#0066cc}.cbi-button.hiawan-copy{background:#eef3ff;border-color:#8899cc}.cbi-button.hiawan-delete{background:#fff1f1;border-color:#c00;color:#a00}.hiawan-warp-warning{display:none;margin:0.6em 0;padding:0.6em 0.8em;border:1px solid #c00;border-radius:6px;background:#fff1f1;color:#a00;font-size:0.95em}@keyframes hiawan-spin{to{transform:rotate(360deg)}}.hiawan-spinner{display:inline-block;width:1.1em;height:1.1em;border:2px solid #bcd8ff;border-top-color:#0066cc;border-radius:50%;animation:hiawan-spin 0.7s linear infinite;vertical-align:middle}.hiawan-busy-pane{display:flex;align-items:center;gap:0.5em}.hiawan-busy-banner{position:fixed;top:0.6em;right:0.6em;z-index:2000;display:none;align-items:center;gap:0.5em;padding:0.45em 0.9em;border:1px solid #0066cc;border-radius:6px;background:#eaf4ff;color:#004488;box-shadow:0 2px 8px rgba(0,0,0,.15);font-size:0.95em}.hiawan-busy .cbi-button,.hiawan-busy .cbi-tabmenu a{opacity:.6;pointer-events:none}.hiawan-progress{display:none;margin:0.7em 0;padding:0.6em 0.8em;border:1px solid #bcd8ff;border-radius:6px;background:#f4f9ff}.hiawan-progress.hiawan-progress-active{display:block}.hiawan-progress-label{display:flex;align-items:center;gap:0.5em;margin-bottom:0.5em;color:#004488;font-weight:bold}.hiawan-progress-track{position:relative;height:0.55em;border-radius:999px;background:#dbe9ff;overflow:hidden}.hiawan-progress-fill{position:absolute;top:0;bottom:0;width:38%;border-radius:999px;background:linear-gradient(90deg,#0066cc,#6fb1ff);animation:hiawan-progress-slide 1.1s ease-in-out infinite}@keyframes hiawan-progress-slide{0%{left:-40%}50%{left:45%}100%{left:102%}}'),
 			E('h2', {}, 'Подключение плагинов'),
 			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'Plugins'), table, pluginTabs ]),
 			E('hr', { 'style': 'border:0;border-top:3px solid #888;margin:1em 0' }),

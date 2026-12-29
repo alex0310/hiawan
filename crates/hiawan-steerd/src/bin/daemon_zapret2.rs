@@ -65,6 +65,10 @@ fn state() -> &'static Mutex<State> {
     STATE.get_or_init(|| Mutex::new(new_state()))
 }
 
+fn is_busy() -> bool {
+    state().lock().map(|s| s.busy).unwrap_or(false)
+}
+
 fn started(op: &'static str) {
     if let Ok(mut s) = state().lock() {
         *s = State {
@@ -256,7 +260,11 @@ fn status_value() -> Value {
         installed()
     };
     let service = if s.busy {
-        "installing".to_string()
+        if s.op == "remove" {
+            "removing".to_string()
+        } else {
+            "installing".to_string()
+        }
     } else {
         service_status()
     };
@@ -360,6 +368,12 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{v}}}")
         }
         ExtendedRequest::Zapret2Install => {
+            if is_busy() {
+                return control_ext::render_operation_response(
+                    false,
+                    "operation already in progress",
+                );
+            }
             event(ctx.ring, now, "zapret2: install started");
             started("install");
             thread::spawn(|| {
@@ -385,13 +399,22 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             control_ext::render_operation_response(true, "installation started")
         }
         ExtendedRequest::Zapret2Remove => {
+            if is_busy() {
+                return control_ext::render_operation_response(
+                    false,
+                    "operation already in progress",
+                );
+            }
             event(ctx.ring, now, "zapret2: remove started");
             started("remove");
-            let (ok, text) = run(REMOVE_CMD);
-            let message = if ok { "removed" } else { "remove failed" };
-            let _ = std::fs::write(INSTALL_LOG, format!("{message}\n{text}"));
-            finished("remove", ok, message.to_string());
-            control_ext::render_operation_response(ok, message)
+            thread::spawn(|| {
+                let _ = std::fs::write(INSTALL_LOG, "zapret2: removal started\n");
+                let ok = run_logged(REMOVE_CMD);
+                let message = if ok { "removed" } else { "remove failed" };
+                log_append(message);
+                finished("remove", ok, message.to_string());
+            });
+            control_ext::render_operation_response(true, "removal started")
         }
         _ => control_ext::render_operation_response(false, "unsupported zapret2 operation"),
     }
