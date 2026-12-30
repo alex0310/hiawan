@@ -30,14 +30,17 @@ pub fn exceeded(total_bytes: u64) -> bool {
     total_bytes > TOTAL_BUDGET_BYTES
 }
 
-/// Эффективный потолок на малооперативной памяти: не более половины
-/// доступной RAM, но никогда выше фиксированного предела ТЗ.
+/// Эффективный потолок на малооперативной памяти: не выше доступной RAM,
+/// но никогда выше фиксированного предела ТЗ. Кандидат на запуск уже
+/// резервирует `PLUGIN_SLOT_BYTES`, поэтому допустимо использовать всю
+/// `MemAvailable`, а не половину (на 58 МБ роутерах половина от ~9 МБ
+/// блокировала запуск FPTN при реальном RSS плагина ~2 МБ).
 /// `0` означает «MemAvailable неизвестна» → возвращается полный лимит.
 pub fn effective_budget_bytes(available_bytes: u64) -> u64 {
     if available_bytes == 0 {
         return TOTAL_BUDGET_BYTES;
     }
-    TOTAL_BUDGET_BYTES.min(available_bytes / 2)
+    TOTAL_BUDGET_BYTES.min(available_bytes)
 }
 
 /// Уровень давления памяти для метрики `hiawan_pressure_level`:

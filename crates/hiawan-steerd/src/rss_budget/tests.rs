@@ -61,7 +61,7 @@ fn three_resident_plugins_do_not_fit() {
 #[test]
 fn effective_budget_shrinks_on_low_memory() {
     assert_eq!(effective_budget_bytes(0), TOTAL_BUDGET_BYTES);
-    assert_eq!(effective_budget_bytes(12 * 1024 * 1024), 6 * 1024 * 1024);
+    assert_eq!(effective_budget_bytes(12 * 1024 * 1024), 12 * 1024 * 1024);
     assert_eq!(
         effective_budget_bytes(100 * 1024 * 1024),
         TOTAL_BUDGET_BYTES
@@ -71,11 +71,15 @@ fn effective_budget_shrinks_on_low_memory() {
         Ok(())
     );
     assert_eq!(
+        admit_with_available(2_000_000, PLUGIN_SLOT_BYTES, 8 * 1024 * 1024),
+        Ok(())
+    );
+    assert_eq!(
         admit_with_available(2_000_000, PLUGIN_SLOT_BYTES, 6 * 1024 * 1024),
         Err(RssBudgetError {
             current_bytes: 2_000_000,
             candidate_bytes: PLUGIN_SLOT_BYTES,
-            limit_bytes: 3 * 1024 * 1024,
+            limit_bytes: 6 * 1024 * 1024,
         })
     );
 }
