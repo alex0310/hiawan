@@ -89,7 +89,7 @@ define Package/hiawan-plugin-fptn
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Hiawan FPTN plugin
-  DEPENDS:=+ca-bundle
+  DEPENDS:=+ca-bundle +kmod-tun
 endef
 
 define Package/hiawan-plugin-fptn/description

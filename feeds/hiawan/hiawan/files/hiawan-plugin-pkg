@@ -19,7 +19,7 @@ case "$TARGET" in
 	fptn)
 		LOCAL_PKG="hiawan-plugin-fptn"
 		MARKER="/usr/libexec/hiawan/plugin-fptn"
-		FEED_PKGS=""
+		FEED_PKGS="kmod-tun"
 		OPTIONAL_PKGS=""
 		;;
 	warp)

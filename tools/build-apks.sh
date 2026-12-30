@@ -168,6 +168,8 @@ for plugin in dnsd fptn box awg; do
     pkg_stage_plugin "$plugin" "$D"
     if [ "$plugin" = awg ]; then
         deps="ip-full kmod-wireguard"
+    elif [ "$plugin" = fptn ]; then
+        deps="ca-bundle kmod-tun"
     else
         deps="ca-bundle"
     fi
