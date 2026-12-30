@@ -53,8 +53,7 @@ done
 ask_yes_no() {
     prompt="$1"; default="$2"; answer=""
     if [ "$ASSUME_YES" = 1 ]; then
-        [ "$default" = yes ]
-        return $?
+        return 0
     fi
     [ -r /dev/tty ] || return 1
     printf '%s ' "$prompt" >/dev/tty
