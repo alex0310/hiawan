@@ -3,6 +3,7 @@
 
 use super::*;
 use hiawan_steerd::control_ext::ExtendedRequest;
+use hiawan_steerd::zapret2_pkg;
 use serde_json::{json, Value};
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -14,25 +15,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const INSTALL_LOG: &str = "/tmp/hiawan-zapret2-install.log";
 const INSTALL_CMD: &str = "curl -fsSL -o /tmp/hiawan-install-zapret2.sh https://raw.githubusercontent.com/alex0310/zapret2-openwrt/main/install-zapret2.sh && sh /tmp/hiawan-install-zapret2.sh --no-update --yes --no-lang-ru --allow-unsupported --start";
-/// Пакеты, которые установщик zapret2 тянет из фида. Ставим их по одному
-/// заранее: одна большая транзакция `apk add` вместе с zapret2 на 58 МБ RAM
-/// уходила в OOM. `unzip` нужен распаковщику, `curl` — скачиванию архива.
-const ZAPRET2_DEPS: &[&str] = &[
-    "curl",
-    "gzip",
-    "libnetfilter-queue1",
-    "libnfnetlink0",
-    "luajit",
-    "ncat",
-    "unzip",
-];
 /// Перед установкой освобождаем page cache и tmpfs: на роутерах с 58 МБ RAM
 /// распаковка архива + apk add в одной транзакции упиралась в OOM.
 const PREPARE_CMD: &str =
     "sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; /etc/init.d/zapret2 stop >/dev/null 2>&1 || true; rm -rf /tmp/zapret2-install.*";
 const CLEANUP_CMD: &str = "rm -f /var/cache/apk/APKINDEX.* 2>/dev/null";
-const REMOVE_CMD: &str =
-    "/etc/init.d/zapret2 stop; /etc/init.d/zapret2 disable; apk del zapret2 luci-app-zapret2";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct State {
@@ -128,7 +115,7 @@ fn ensure_curl() -> bool {
         return true;
     }
     log_append("curl not found; installing...");
-    run_logged("apk add --no-cache curl")
+    run_logged(zapret2_pkg::curl_install_command(zapret2_pkg::uses_opkg()))
 }
 
 fn run(cmd: &str) -> (bool, String) {
@@ -142,47 +129,21 @@ fn run(cmd: &str) -> (bool, String) {
     }
 }
 
-/// Версия установленного zapret2 из вывода `apk list --installed`.
-pub(crate) fn installed_version(output: &str) -> Option<String> {
-    for line in output.lines() {
-        let name = line.split_whitespace().next().unwrap_or("");
-        let Some(rest) = name.strip_prefix("zapret2-") else {
-            continue;
-        };
-        if rest.is_empty() || !rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
-            continue;
-        }
-        return Some(rest.to_string());
-    }
-    None
-}
-
-fn parse_db_version(db: &str, pkg: &str) -> Option<String> {
-    for block in db.split("\n\n") {
-        let mut name = None;
-        let mut ver = None;
-        for line in block.lines() {
-            if let Some(v) = line.strip_prefix("P:") {
-                name = Some(v);
-            } else if let Some(v) = line.strip_prefix("V:") {
-                ver = Some(v);
-            }
-        }
-        if name == Some(pkg) {
-            return Some(ver.unwrap_or("unknown").to_string());
-        }
-    }
-    None
-}
-
 fn installed_fast() -> Option<String> {
-    let db = std::fs::read_to_string("/lib/apk/db/installed").ok()?;
-    parse_db_version(&db, "zapret2")
+    zapret2_pkg::installed_fast(zapret2_pkg::uses_opkg())
 }
 
 fn installed() -> Option<String> {
     if let Some(ver) = installed_fast() {
         return Some(ver);
+    }
+    if zapret2_pkg::uses_opkg() {
+        let (ok, text) = run("opkg list-installed zapret2 2>/dev/null");
+        return if ok {
+            zapret2_pkg::parse_opkg_list_version(&text, "zapret2")
+        } else {
+            None
+        };
     }
     let present = Command::new("apk")
         .args(["info", "-e", "zapret2"])
@@ -194,49 +155,10 @@ fn installed() -> Option<String> {
     }
     let out = Command::new("apk").args(["info", "zapret2"]).output();
     match out {
-        Ok(o) => installed_version(&String::from_utf8_lossy(&o.stdout))
+        Ok(o) => zapret2_pkg::parse_apk_list_version(&String::from_utf8_lossy(&o.stdout))
             .or_else(|| Some("unknown".to_string())),
         Err(_) => Some("unknown".to_string()),
     }
-}
-
-/// Имена установленных пакетов из `/lib/apk/db/installed` (`P:<name>`).
-fn parse_installed_packages(db: &str) -> Vec<String> {
-    db.lines()
-        .filter_map(|line| line.strip_prefix("P:"))
-        .map(str::to_owned)
-        .collect()
-}
-
-fn installed_package_names() -> Vec<String> {
-    std::fs::read_to_string("/lib/apk/db/installed")
-        .map(|db| parse_installed_packages(&db))
-        .unwrap_or_default()
-}
-
-fn missing_zapret2_deps(installed: &[String]) -> Vec<&'static str> {
-    ZAPRET2_DEPS
-        .iter()
-        .copied()
-        .filter(|name| {
-            !installed.iter().any(|have| {
-                have == name || (*name == "luajit" && matches!(have.as_str(), "luajit" | "luajit2"))
-            })
-        })
-        .collect()
-}
-
-/// Команда ставит зависимости по одной (`apk add` на пакет), а не одной
-/// большой транзакцией. `apk update` обновляет индекс один раз.
-fn zapret2_deps_command(missing: &[&str]) -> String {
-    let mut cmd =
-        String::from("sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; apk update || exit 1");
-    for pkg in missing {
-        cmd.push_str(&format!(
-            "; sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; apk add {pkg} || exit 1"
-        ));
-    }
-    cmd
 }
 
 fn service_status() -> String {
@@ -379,8 +301,10 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             thread::spawn(|| {
                 let _ = std::fs::write(INSTALL_LOG, "zapret2: installation started\n");
                 let _ = run(PREPARE_CMD);
-                let missing = missing_zapret2_deps(&installed_package_names());
-                let deps_ok = run_logged(&zapret2_deps_command(&missing));
+                let opkg = zapret2_pkg::uses_opkg();
+                let missing =
+                    zapret2_pkg::missing_zapret2_deps(&zapret2_pkg::installed_package_names(opkg));
+                let deps_ok = run_logged(&zapret2_pkg::deps_command(&missing, opkg));
                 let curl_ok = deps_ok && ensure_curl();
                 let mut ok = deps_ok && curl_ok && run_logged(INSTALL_CMD);
                 // Установщик может вернуть ненулевой код из-за проверки сервиса,
@@ -409,7 +333,20 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             started("remove");
             thread::spawn(|| {
                 let _ = std::fs::write(INSTALL_LOG, "zapret2: removal started\n");
-                let ok = run_logged(REMOVE_CMD);
+                let opkg = zapret2_pkg::uses_opkg();
+                let _ = run_logged(&zapret2_pkg::remove_command(opkg));
+                if installed().is_some() {
+                    let retry = if opkg {
+                        "opkg remove luci-app-zapret2; opkg remove zapret2"
+                    } else {
+                        "apk del luci-app-zapret2; apk del zapret2"
+                    };
+                    let _ = run_logged(retry);
+                }
+                let ok = installed().is_none();
+                if ok {
+                    let _ = run(CLEANUP_CMD);
+                }
                 let message = if ok { "removed" } else { "remove failed" };
                 log_append(message);
                 finished("remove", ok, message.to_string());
@@ -447,54 +384,11 @@ mod tests {
     }
 
     #[test]
-    fn installed_version_parses_apk_output() {
-        assert_eq!(
-            installed_version("zapret2-1.0.1-r1\nluci-app-zapret2-1.0.1-r1"),
-            Some("1.0.1-r1".into())
-        );
-        assert_eq!(installed_version("busybox-1.36"), None);
-        assert_eq!(installed_version("zapret2-bad"), None);
-    }
-
-    #[test]
     fn helpers_do_not_panic() {
         assert!(run("true").0);
         assert!(run_logged("true"));
         let _ = installed();
         let v = status_value();
         assert!(v.get("busy").is_some());
-    }
-
-    #[test]
-    fn db_version_parse_reads_apk_db() {
-        let db = "P:busybox\nV:1.37\n\nP:zapret2\nV:1.0.9-r1\n";
-        assert_eq!(parse_db_version(db, "zapret2"), Some("1.0.9-r1".into()));
-        assert_eq!(parse_db_version(db, "absent"), None);
-        assert_eq!(
-            parse_db_version("P:zapret2\n", "zapret2"),
-            Some("unknown".into())
-        );
-    }
-
-    #[test]
-    fn zapret2_deps_are_installed_individually() {
-        let have = parse_installed_packages("P:busybox\nV:1\n\nP:curl\n");
-        assert_eq!(have, vec!["busybox".to_string(), "curl".to_string()]);
-        let missing = missing_zapret2_deps(&have);
-        assert!(!missing.contains(&"curl"));
-        assert!(missing.contains(&"unzip"));
-        // В фиде OpenWrt 25.12 провайдер `luajit` ставится как `luajit2`.
-        let with_luajit2 = missing_zapret2_deps(&["luajit2".to_string()]);
-        assert!(!with_luajit2.contains(&"luajit"));
-        let cmd = zapret2_deps_command(&missing);
-        assert!(cmd.contains("apk update"));
-        for pkg in &missing {
-            assert!(cmd.contains(&format!("apk add {pkg}")));
-        }
-        let update_only = zapret2_deps_command(&[]);
-        assert!(update_only.contains("apk update"));
-        assert!(!update_only.contains("apk add "));
-        let _ = installed_package_names();
-        assert_eq!(missing_zapret2_deps(&[]).len(), ZAPRET2_DEPS.len());
     }
 }

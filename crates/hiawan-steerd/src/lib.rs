@@ -84,6 +84,8 @@ pub mod warp_profile_state;
 #[cfg(any(test, feature = "std-io"))]
 pub mod warp_runtime;
 #[cfg(any(test, feature = "std-io"))]
+pub mod zapret2_pkg;
+#[cfg(any(test, feature = "std-io"))]
 pub mod zapret_hostlist;
 
 extern crate alloc;
