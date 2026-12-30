@@ -500,7 +500,8 @@ var PluginsView = view.extend({
 				v.reason = 'туннель не установлен (phase: ' + phase + ')';
 			} else if (routed === false) {
 				v.reason = 'трафик пока идёт не через FPTN (output: ' +
-					(res.target_out || '-') + ', route_id: ' + res.route_id + ')';
+					(res.target_out || '-') + ', route_id: ' + res.route_id +
+					'). Настройте Host List: выберите FPTN для нужного списка';
 			} else if (routed === null) {
 				v.ok = true;
 				v.label = 'Connected';
