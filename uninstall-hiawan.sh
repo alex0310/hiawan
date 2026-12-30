@@ -135,6 +135,17 @@ remove_packages() {
     elif [ "$PKG_MGR" = opkg ]; then
         opkg remove $pkgs >/dev/null 2>&1 || warn "opkg remove завершился с ошибкой"
     fi
+    # Добиваем оставшиеся пакеты Hiawan по одному: opkg при пакетном remove
+    # может оставить зависимый пакет (например hiawan-ctl).
+    for p in $(list_hiawan_packages); do
+        if [ "$PKG_MGR" = apk ]; then
+            apk del "$p" >/dev/null 2>&1 || true
+        elif [ "$PKG_MGR" = opkg ]; then
+            opkg remove "$p" >/dev/null 2>&1 || true
+        fi
+    done
+    left=$(list_hiawan_packages | tr '\n' ' ')
+    [ -z "${left# }" ] || warn "не удалось удалить пакеты: $left"
     if have rmmod; then
         rmmod hiawan >/dev/null 2>&1 || true
     fi
