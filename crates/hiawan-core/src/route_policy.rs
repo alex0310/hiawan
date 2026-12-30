@@ -162,11 +162,22 @@ impl RoutePolicy {
     }
 
     /// Добавить домен (или суффикс вида `.example.com`) с заданным route_id.
-    /// Повторная запись перезаписывает прежнюю — последнее правило побеждает.
+    /// Первое правило побеждает: повторная запись не перезаписывает маршрут,
+    /// иначе более позднее правило (например, `list-inside-kvas` → FPTN)
+    /// перебивало бы ранее заданный Zapret2-маршрут.
     pub fn add_domain(&mut self, domain: &str, route_id: u8) {
-        let key = normalize_domain(domain);
-        if !key.is_empty() {
-            self.domains.insert(key, route_id);
+        let name = normalize_domain(domain);
+        if !name.is_empty() {
+            self.domains.entry(name).or_insert(route_id);
+        }
+    }
+
+    /// Явно переопределить домен (используется split-tunnel конфигурацией
+    /// FPTN, которая должна иметь приоритет над общими правилами).
+    pub fn override_domain(&mut self, domain: &str, route_id: u8) {
+        let name = normalize_domain(domain);
+        if !name.is_empty() {
+            self.domains.insert(name, route_id);
         }
     }
 
@@ -321,11 +332,13 @@ mod tests {
     }
 
     #[test]
-    fn later_rule_overwrites_earlier() {
+    fn first_rule_wins_and_override_domain_forces_split_tunnel() {
         let mut p = RoutePolicy::new(0);
         p.add_domain("a.example", 1);
         p.add_domain("A.EXAMPLE.", 2);
         assert_eq!(p.len(), 1);
+        assert_eq!(p.route_id_for("a.example"), 1);
+        p.override_domain("a.example", 2);
         assert_eq!(p.route_id_for("a.example"), 2);
         assert_eq!(p.default_route_id(), 0);
         assert_eq!(p.domains(), vec![("a.example", 2)]);

@@ -191,7 +191,7 @@ fn apply_split_tunnel(
                     }
                     let count = domains.len();
                     for domain in domains {
-                        policy.add_domain(&domain, if include { cfg.route_id } else { 0 });
+                        policy.override_domain(&domain, if include { cfg.route_id } else { 0 });
                     }
                     // Пустой список не должен отправлять в туннель весь трафик.
                     if !include && count > 0 {

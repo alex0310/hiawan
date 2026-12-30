@@ -304,3 +304,28 @@ mod awg_tests {
         assert_eq!(hiawan_core::mark::table_for_route(ROUTE_ID_AWG), Some(103));
     }
 }
+
+#[test]
+fn first_matching_rule_wins_over_later_fptn_list() {
+    let dir = temp_dir("first-match");
+    fs::write(dir.join("auto.txt"), "youtube.com\n").unwrap();
+    fs::write(dir.join("inside.txt"), "youtube.com\n").unwrap();
+    let spec = r#"{
+          "version":2,"lan":{"devices":["br-list"]},
+          "lists":{"auto":{"domains_file":"auto.txt"},"inside":{"domains_file":"inside.txt"}},
+          "outputs":{"direct":{"kind":"direct"},
+            "fptn":{"kind":"plugin","plugin":"fptn","access_token":"x"}},
+          "external":{"desync_marks":["0x40000000"]},
+          "plugins":{"allow":["fptn"]},
+          "rules":[
+            {"name":"list-auto","out":"direct","to":"auto"},
+            {"name":"list-inside","out":"fptn","to":"inside"},
+            {"name":"all","out":"direct","to":"all"}
+          ]
+        }"#;
+    let out = build_from_text(spec, &dir);
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    assert_eq!(out.policy.route_id_for("youtube.com"), 0);
+    assert_eq!(out.policy.desync_for("youtube.com"), Some(0x4000_0000));
+    let _ = fs::remove_dir_all(dir);
+}

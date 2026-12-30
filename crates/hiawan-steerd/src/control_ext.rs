@@ -316,10 +316,11 @@ pub fn list_path_is_safe(path: &str) -> bool {
     }
     let p = std::path::Path::new(path);
     if p.is_absolute() {
-        // Спека использует абсолютные пути внутри каталога списков; это
-        // единственные абсолютные пути, которые мы читаем для explain/list.
+        // Спека использует абсолютные пути внутри каталогов списков Hiawan
+        // и Zapret2; это единственные абсолютные пути, которые мы читаем.
         let text = p.to_string_lossy();
-        return text.starts_with("/etc/hiawan/lists/") && !text.contains("..");
+        return (text.starts_with("/etc/hiawan/lists/") || text.starts_with("/opt/zapret2/ipset/"))
+            && !text.contains("..");
     }
     !p.components().any(|c| {
         matches!(
