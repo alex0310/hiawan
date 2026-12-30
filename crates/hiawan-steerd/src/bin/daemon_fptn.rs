@@ -50,7 +50,20 @@ pub(crate) fn handle(req: ExtendedRequest, ctx: &mut ExtContext<'_>, now: u64) -
             ctx.supervisor.plugins.remove("fptn");
             hiawan_steerd::plugins::cleanup_plugin_socket("fptn");
             event(ctx.ring, now, "fptn: remove started");
-            super::daemon_pkg::handle_action(super::daemon_pkg::FPTN, "remove", None)
+            let scfg = ctx.scfg.clone();
+            super::daemon_pkg::handle_action(
+                super::daemon_pkg::FPTN,
+                "remove",
+                Some(Box::new(move || {
+                    // Убираем FPTN-выход, правила на него и allow fptn из spec:
+                    // иначе apply падает на отсутствующем manifest plugin-fptn.
+                    if let Ok(current) = fs::read_to_string(&scfg.spec_path) {
+                        if let Ok(next) = hiawan_steerd::fptn_admin::disable_routing(&current) {
+                            let _ = super::write_0600(&scfg.spec_path, &next);
+                        }
+                    }
+                })),
+            )
         }
         ExtendedRequest::FptnCheckNet {
             sni,
