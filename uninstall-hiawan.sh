@@ -131,12 +131,12 @@ remove_packages() {
     log "Пакеты к удалению: $pkgs"
     if [ "$DRY_RUN" = 1 ]; then return 0; fi
     if [ "$PKG_MGR" = apk ]; then
-        apk del $pkgs >/dev/null 2>&1 || warn "apk del завершился с ошибкой"
+        apk del $pkgs >/dev/null 2>&1 || true
     elif [ "$PKG_MGR" = opkg ]; then
-        opkg remove $pkgs >/dev/null 2>&1 || warn "opkg remove завершился с ошибкой"
+        opkg remove $pkgs >/dev/null 2>&1 || true
     fi
     # Добиваем оставшиеся пакеты Hiawan по одному: opkg при пакетном remove
-    # может оставить зависимый пакет (например hiawan-ctl).
+    # может оставить зависимый пакет (например hiawan-ctl) и вернуть ошибку.
     for p in $(list_hiawan_packages); do
         if [ "$PKG_MGR" = apk ]; then
             apk del "$p" >/dev/null 2>&1 || true
