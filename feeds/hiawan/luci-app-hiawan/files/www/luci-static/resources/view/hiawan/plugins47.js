@@ -98,6 +98,7 @@ function showResult(v) { if (resultPane) resultPane.textContent = fmt(v); }
 // Общий блок Install/Remove + анимация прогресса для FPTN/WARP/AWG на вкладке On/Off.
 function makePkgUi(opts) {
 	var installed = !!opts.installed;
+	var prevInstalled = installed;
 	var busy = false;
 	var pane = E('div', { 'class': 'hiawan-output hiawan-card' },
 		opts.label + ' | ' + (installed ? 'installed' : 'not installed'));
@@ -134,8 +135,10 @@ function makePkgUi(opts) {
 
 	function show(res) {
 		installed = !!(res && res.installed);
-		if (opts.onInstalled)
+		if (opts.onInstalled && installed !== prevInstalled) {
+			prevInstalled = installed;
 			opts.onInstalled(installed);
+		}
 		var parts = [ opts.label, installed ? 'installed' : 'not installed' ];
 		if (res && res.busy)
 			parts.push((res.operation === 'remove' ? 'removing' : 'installing') + '...');
@@ -303,46 +306,113 @@ var PluginsView = view.extend({
 		var verdictCells = {};
 		var managedCells = {};
 		var stateCells = {};
+		var rowCells = {};
 		PLUGINS.forEach(function(p) {
 			var t = targets[p.id] || {};
 			var run = state[p.id] || {};
 			var cell = E('td', {}, '-');
 			var managed = E('td', {}, run.ready ? 'ready' : (run.state || '-'));
 			var st = E('td', {}, String(run.state || '-'));
+			var inst = E('td', {}, t.installed ? 'yes' : 'no');
+			var cfg = E('td', {}, t.configured ? 'yes' : 'no');
 			verdictCells[p.id] = cell;
 			managedCells[p.id] = managed;
 			stateCells[p.id] = st;
+			rowCells[p.id] = { installed: inst, configured: cfg, managed: managed, state: st, verdict: cell };
 			table.appendChild(E('tr', {}, [
 				E('td', { 'class': 'hiawan-left' }, p.label),
-				E('td', {}, t.installed ? 'yes' : 'no'),
-				E('td', {}, t.configured ? 'yes' : 'no'),
-				managed,
-				st,
-				cell
+				inst, cfg, managed, st, cell
 			]));
 		});
 		var zapretCell = E('td', {}, '-');
 		verdictCells.zapret2 = zapretCell;
+		var zapretRow = {
+			installed: E('td', {}, zapret2.installed ? 'yes' : 'no'),
+			configured: E('td', {}, zapret2.configured ? 'yes' : 'no'),
+			managed: E('td', {}, zapret2.service === 'running' ? 'ready' : (zapret2.installed ? 'stopped' : '-')),
+			state: E('td', {}, String(zapret2.service || '-')),
+			verdict: zapretCell
+		};
 		table.appendChild(E('tr', {}, [
 			E('td', {}, 'Zapret2'),
-			E('td', {}, zapret2.installed ? 'yes' : 'no'),
-			E('td', {}, zapret2.configured ? 'yes' : 'no'),
-			E('td', {}, zapret2.service === 'running' ? 'ready' : (zapret2.installed ? 'stopped' : '-')),
-			E('td', {}, String(zapret2.service || '-')),
+			zapretRow.installed, zapretRow.configured, zapretRow.managed, zapretRow.state,
 			zapretCell
 		]));
 		var warpStatus = data.status.warp || {};
 		var warpCell = E('td', {}, '-');
 		verdictCells.warp = warpCell;
+		var warpRow = {
+			installed: E('td', {}, (targets.masque && targets.masque.installed) ? 'yes' : 'no'),
+			configured: E('td', {}, (spec.masque && spec.masque.enabled) ? 'yes' : 'no'),
+			managed: E('td', {}, warpStatus.state === 'up' ? 'ready'
+				: (warpStatus.state === 'error' ? 'error' : (warpStatus.enabled ? 'stopped' : '-'))),
+			state: E('td', {}, String(warpStatus.state || '-')),
+			verdict: warpCell
+		};
 		table.appendChild(E('tr', {}, [
 			E('td', {}, 'WARP'),
-			E('td', {}, (warpStatus.config || spec.masque) ? 'yes' : 'no'),
-			E('td', {}, (spec.masque && spec.masque.enabled) ? 'yes' : 'no'),
-			E('td', {}, warpStatus.state === 'up' ? 'ready'
-				: (warpStatus.state === 'error' ? 'error' : (warpStatus.enabled ? 'stopped' : '-'))),
-			E('td', {}, String(warpStatus.state || '-')),
+			warpRow.installed, warpRow.configured, warpRow.managed, warpRow.state,
 			warpCell
 		]));
+
+		function updateTableRows() {
+			PLUGINS.forEach(function(p) {
+				var c = rowCells[p.id];
+				if (!c)
+					return;
+				var t = targets[p.id] || {};
+				var run = state[p.id] || {};
+				c.installed.textContent = t.installed ? 'yes' : 'no';
+				c.configured.textContent = t.configured ? 'yes' : 'no';
+				c.managed.textContent = run.ready ? 'ready' : (run.state || '-');
+				c.state.textContent = String(run.state || '-');
+				if (!t.installed)
+					pluginCell(verdictCells[p.id], 'No', false);
+			});
+			if (zapretRow) {
+				zapretRow.installed.textContent = zapret2.installed ? 'yes' : 'no';
+				zapretRow.configured.textContent = zapret2.configured ? 'yes' : 'no';
+				zapretRow.managed.textContent = zapret2.service === 'running'
+					? 'ready' : (zapret2.installed ? 'stopped' : '-');
+				zapretRow.state.textContent = String(zapret2.service || '-');
+			}
+			if (warpRow) {
+				var ws = warpStatus || {};
+				warpRow.installed.textContent = (targets.masque && targets.masque.installed) ? 'yes' : 'no';
+				warpRow.configured.textContent = (spec.masque && spec.masque.enabled) ? 'yes' : 'no';
+				warpRow.managed.textContent = ws.state === 'up' ? 'ready'
+					: (ws.state === 'error' ? 'error' : (ws.enabled ? 'stopped' : '-'));
+				warpRow.state.textContent = String(ws.state || '-');
+			}
+		}
+
+		function refreshPluginTable() {
+			return Promise.all([
+				L.resolveDefault(callStatus(), {}),
+				L.resolveDefault(callTargets(), {}),
+				L.resolveDefault(callSpecGet(), {}),
+				L.resolveDefault(callPluginList(), {}),
+				L.resolveDefault(callZapretStatus(), {}),
+				L.resolveDefault(callWarpConfig(), {})
+			]).then(function(res) {
+				if (res[0])
+					data.status = res[0];
+				targets = (res[1] && res[1].available_targets) || {};
+				stateTargets = targets;
+				try { spec = JSON.parse((res[2] && res[2].text) || '{}'); } catch (e) { spec = {}; }
+				statePlugins = (res[3] && res[3].plugins) || [];
+				state = {};
+				statePlugins.forEach(function(p) { state[p.name] = p; });
+				if (res[4])
+					zapret2 = res[4];
+				if (res[5])
+					warpStatus = res[5];
+				updateTableRows();
+				showWarp(warpStatus);
+				showZapret(zapret2);
+				refreshAwgState();
+			}).catch(function() {});
+		}
 
 		var token = E('input', {
 			'type': 'password', 'class': 'cbi-input-text',
@@ -719,6 +789,13 @@ var PluginsView = view.extend({
 		}
 
 		function showZapret(res) {
+			if (zapretRow) {
+				zapretRow.installed.textContent = res.installed ? 'yes' : 'no';
+				zapretRow.configured.textContent = res.configured ? 'yes' : 'no';
+				zapretRow.managed.textContent = res.service === 'running'
+					? 'ready' : (res.installed ? 'stopped' : '-');
+				zapretRow.state.textContent = String(res.service || '-');
+			}
 			var line;
 			if (res.busy) {
 				zapretPane.classList.add('hiawan-busy-pane');
@@ -902,6 +979,8 @@ var PluginsView = view.extend({
 				}
 				if (pluginTabs)
 					pluginTabs.setVisible('FPTN', installed);
+				updateTableRows();
+				refreshPluginTable();
 			}
 		});
 		var warpPkg = makePkgUi({
@@ -917,6 +996,8 @@ var PluginsView = view.extend({
 					targets.masque = { installed: installed };
 				if (pluginTabs)
 					pluginTabs.setVisible('WARP', installed);
+				updateTableRows();
+				refreshPluginTable();
 			}
 		});
 		var awgPkg = makePkgUi({
@@ -936,6 +1017,8 @@ var PluginsView = view.extend({
 				}
 				if (pluginTabs)
 					pluginTabs.setVisible('WireGuard / AmneziaWG', installed);
+				updateTableRows();
+				refreshPluginTable();
 			}
 		});
 
